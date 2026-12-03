@@ -29,28 +29,37 @@ export interface CatchUpDeps {
   now: () => number
   initialDays?: number
   candlesOnly?: boolean
+  /** Çevrimdışı kalınan sürenin başlangıcı; yoksa kv 'lastAlive' kullanılır. */
+  offlineFrom?: number
 }
 
 const queues = new WeakMap<DatabaseSync, Promise<void>>()
 
 /** Aynı DB için çağrılar sıraya girer: ikincisi birincinin bitmesini bekler (hata sırayı bozmaz). */
 export function catchUp(d: CatchUpDeps): Promise<void> {
+  // Gap'ler çağrı anında, kuyruğa girmeden ve REST'ten önce yazılır: heartbeat lastAlive'ı ezemez, sonraki hata gap'i silmez.
+  if (!d.candlesOnly) recordOfflineGaps(d)
   const run = (queues.get(d.db) ?? Promise.resolve()).then(() => runCatchUp(d))
   queues.set(d.db, run.catch(() => {}))
   return run
 }
 
-async function runCatchUp(d: CatchUpDeps): Promise<void> {
-  // lastAlive heartbeat tarafından ezilmeden önce, çalışma başında okunur.
-  const startedAt = d.now()
-  const lastAlive = kvGet<number>(d.db, 'lastAlive')
+function recordOfflineGaps(d: CatchUpDeps): void {
+  const from = d.offlineFrom ?? kvGet<number>(d.db, 'lastAlive')
+  const to = d.now()
+  if (from === undefined || to - from < OFFLINE_GAP_MIN_MS) return
+  for (const stream of UNRECOVERABLE_STREAMS) addGap(d.db, { stream, fromTs: from, toTs: to, reason: 'offline' })
+}
 
+async function runCatchUp(d: CatchUpDeps): Promise<void> {
   // Hata olursa ingest tutulu kalır (ara bellek korunur); sonraki başarılı çağrı release eder.
   d.ingest.hold()
+  const toBySymbol = new Map<string, number>()
   for (const inst of d.instruments) {
     const last = lastCandleTs(d.db, inst.instId)
     const first = firstCandleTs(d.db, inst.instId)
     const to = tfStart(d.now(), '1m')
+    toBySymbol.set(inst.instId, to)
     const from = last !== null ? last + MIN : tfStart(d.now() - (d.initialDays ?? 400) * DAY, '1d')
     // Eskiden yeniye parçalar: ilerleme DB'de bitişik kalır, tekrar çalışma kaldığı yerden sürer.
     for (let chunkFrom = from; chunkFrom < to; chunkFrom += CHUNK_MS) {
@@ -65,19 +74,13 @@ async function runCatchUp(d: CatchUpDeps): Promise<void> {
   d.ingest.release()
   // Yarış penceresi: release öncesi/sonrası kapanan dakikalar.
   for (const inst of d.instruments) {
-    await fillMissing(d.rest, d.db, inst.instId, tfStart(d.now(), '1m') - RACE_WINDOW_MIN * MIN, tfStart(d.now(), '1m'))
+    await fillMissing(d.rest, d.db, inst.instId, toBySymbol.get(inst.instId)! - RACE_WINDOW_MIN * MIN, tfStart(d.now(), '1m'))
   }
   if (d.candlesOnly) return
 
   for (const inst of d.instruments) {
     await backfillOiHistory(d.rest, d.db, inst, d.now())
     await backfillFundingHistory(d.rest, d.db, inst, d.now())
-  }
-
-  if (lastAlive !== undefined && startedAt - lastAlive >= OFFLINE_GAP_MIN_MS) {
-    for (const stream of UNRECOVERABLE_STREAMS) {
-      addGap(d.db, { stream, fromTs: lastAlive, toTs: startedAt, reason: 'offline' })
-    }
   }
 }
 

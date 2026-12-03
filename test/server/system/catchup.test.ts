@@ -33,7 +33,7 @@ function setup(opts: { fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; wrap?: (f:
   recorder.start()
   const ingest = new CandleIngest({ bus, db, recorder, now: () => clock.t })
   ingest.start()
-  const run = (extra: { candlesOnly?: boolean } = {}) =>
+  const run = (extra: { candlesOnly?: boolean; offlineFrom?: number } = {}) =>
     catchUp({ rest, db, bus, ingest, instruments: [inst], now: () => clock.t, initialDays: 2, ...extra })
   return { clock, dayStart, toMin, store, rest, bus, db, ingest, run }
 }
@@ -59,6 +59,20 @@ describe('catchUp', () => {
     expect(hist.length).toBe(1)
     expect(hist[0].searchParams.get('after')).toBe(String(toMin))
     expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
+  })
+
+  it('yarış penceresi sembolün kendi to değerinden başlar: uzun geri doldurmada saat ilerlese de eksik kalmaz', async () => {
+    const { db, clock, run, dayStart, toMin } = setup({
+      storeMinutes: (tfStart(NOW0, '1m') - tfStart(NOW0 - 2 * DAY, '1d')) / MIN + 40,
+      wrap: base => (async (input, init) => {
+        clock.t = NOW0 + 25 * MIN // geri doldurma sırasında 25 dk geçti; canlı kapanış gelmiyor
+        return base(input, init)
+      }) as typeof fetch,
+    })
+    await run({ candlesOnly: true })
+    const end = tfStart(clock.t, '1m')
+    expect(end - toMin).toBeGreaterThan(10 * MIN)
+    expect(findMissingMinutes(db, I, dayStart, end)).toEqual([])
   })
 
   it('lastCandleTs gerisindeki delik doldurulur; en eski mumdan öteye istek gitmez', async () => {
@@ -165,6 +179,34 @@ describe('catchUp', () => {
     kvSet(b.db, 'lastAlive', NOW0 - 30_000)
     await b.run()
     expect(listGaps(b.db, 10)).toEqual([])
+  })
+
+  it('REST hatası gap satırlarını silmez', async () => {
+    const { db, run } = setup({ wrap: () => (async () => { throw new Error('down') }) as typeof fetch })
+    kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
+    await expect(run()).rejects.toThrow('down')
+    expect(listGaps(db, 10).length).toBe(4)
+  })
+
+  it('çağrıdan hemen sonra lastAlive ezilse de özgün çevrimdışı süre kaydedilir', async () => {
+    const { db, run } = setup()
+    kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
+    const p = run()
+    kvSet(db, 'lastAlive', NOW0)
+    await p
+    const gaps = listGaps(db, 10)
+    expect(gaps.length).toBe(4)
+    expect(gaps.every(g => g.fromTs === NOW0 - 10 * MIN)).toBe(true)
+  })
+
+  it('offlineFrom lastAlive’ı geçersiz kılar', async () => {
+    const { db, run } = setup()
+    kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
+    await run({ offlineFrom: NOW0 - 20 * MIN })
+    expect(listGaps(db, 10).every(g => g.fromTs === NOW0 - 20 * MIN)).toBe(true)
+    const b = setup()
+    await b.run({ offlineFrom: NOW0 - 20 * MIN })
+    expect(listGaps(b.db, 10).length).toBe(4)
   })
 
   it('lastAlive yoksa (ilk çalışma) gap yazılmaz', async () => {
