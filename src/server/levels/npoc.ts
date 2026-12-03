@@ -1,0 +1,98 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { InstrumentInfo, Level, LevelKind, Tf } from '../../shared/types.ts'
+import { DAY, tfEnd, tfStart } from '../../shared/time.ts'
+import { getCandles } from '../db/candles.ts'
+import { listProfiles, markTouched, upsertProfile } from '../db/levels.ts'
+import type { ProfileRow } from '../db/levels.ts'
+import { buildProfile, rowSizeFor } from '../market/profile.ts'
+
+export interface NpocLimits {
+  maxDistancePct: number
+  maxAgeDays: { D: number; W: number; M: number }
+}
+
+type Session = 'D' | 'W' | 'M'
+const SESSIONS: Session[] = ['D', 'W', 'M']
+const TF: Record<Session, Tf> = { D: '1d', W: '1w', M: '1M' }
+const KIND: Record<Session, LevelKind> = { D: 'NPOC_D', W: 'NPOC_W', M: 'NPOC_M' }
+const LABEL: Record<Session, string> = { D: 'nPOC-G', W: 'nPOC-H', M: 'nPOC-A' }
+
+/** Oturum bazlı hacim profilleri ve dokunulmamış POC (nPOC) takibi. */
+export class NpocTracker {
+  private readonly db: DatabaseSync
+  private readonly inst: InstrumentInfo
+
+  constructor(db: DatabaseSync, inst: InstrumentInfo) {
+    this.db = db
+    this.inst = inst
+  }
+
+  /** Yaş sınırı içindeki tamamlanmış oturumların eksik profillerini kurar; dokunulma zamanlarını işler. */
+  ensureProfiles(now: number, limits: NpocLimits): void {
+    const symbol = this.inst.instId
+    const touchStmt = this.db.prepare(
+      'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND l <= ? AND h >= ?')
+    for (const session of SESSIONS) {
+      const tf = TF[session]
+      const cutoff = now - limits.maxAgeDays[session] * DAY
+      const existing = new Map(listProfiles(this.db, symbol, session, cutoff).map(p => [p.sessionStart, p]))
+      let start = tfStart(cutoff, tf)
+      if (start < cutoff) start = tfEnd(start, tf)
+      for (; tfEnd(start, tf) <= now; start = tfEnd(start, tf)) {
+        const end = tfEnd(start, tf)
+        let row = existing.get(start)
+        if (!row) {
+          const candles = getCandles(this.db, symbol, start, end)
+          if (candles.length === 0) continue
+          const prof = buildProfile(candles, rowSizeFor(candles[0]!.o, this.inst.tickSz))
+          if (!prof) continue
+          row = { symbol, session, sessionStart: start, rowSize: prof.rowSize, poc: prof.poc, vah: prof.vah, val: prof.val, touchedAt: null }
+          upsertProfile(this.db, row)
+        }
+        if (row.touchedAt !== null) continue
+        const hit = touchStmt.get(symbol, end, row.poc, row.poc) as { ts: number | null }
+        if (hit.ts !== null) markTouched(this.db, symbol, session, start, hit.ts)
+      }
+    }
+  }
+
+  /** Biten oturumların dokunulmamış POC'larından [l, h] içinde kalanları işaretler ve döndürür. */
+  onForming(h: number, l: number, ts: number): ProfileRow[] {
+    const touched: ProfileRow[] = []
+    for (const session of SESSIONS) {
+      for (const p of listProfiles(this.db, this.inst.instId, session, 0)) {
+        if (p.touchedAt !== null || tfEnd(p.sessionStart, TF[session]) > ts) continue
+        if (l <= p.poc && p.poc <= h) {
+          markTouched(this.db, p.symbol, session, p.sessionStart, ts)
+          touched.push({ ...p, touchedAt: ts })
+        }
+      }
+    }
+    return touched
+  }
+
+  npocLevels(price: number, now: number, limits: NpocLimits): Level[] {
+    const out: Level[] = []
+    for (const session of SESSIONS) {
+      const cutoff = now - limits.maxAgeDays[session] * DAY
+      for (const p of listProfiles(this.db, this.inst.instId, session, cutoff)) {
+        if (p.touchedAt !== null) continue
+        if (Math.abs(p.poc - price) / price > limits.maxDistancePct / 100) continue
+        out.push({ id: `${KIND[session]}:${p.sessionStart}`, symbol: this.inst.instId, kind: KIND[session], family: 'npoc', price: p.poc, label: LABEL[session] })
+      }
+    }
+    return out
+  }
+
+  /** Önceki günün değer alanı (VAH/VAL); profil yoksa boş. */
+  prevDayValueArea(now: number): Level[] {
+    const prevStart = tfStart(now, '1d') - DAY
+    const p = listProfiles(this.db, this.inst.instId, 'D', prevStart).find(r => r.sessionStart === prevStart)
+    if (!p) return []
+    const symbol = this.inst.instId
+    return [
+      { id: `VAH:${prevStart}`, symbol, kind: 'VAH', family: 'va', price: p.vah, label: 'VAH' },
+      { id: `VAL:${prevStart}`, symbol, kind: 'VAL', family: 'va', price: p.val, label: 'VAL' },
+    ]
+  }
+}
