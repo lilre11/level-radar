@@ -1,8 +1,20 @@
-export interface Config { host: string; port: number; dbPath: string; symbols: string[] }
+import { isIP } from 'node:net'
+
+export interface Config { host: string; port: number; dbPath: string; symbols: string[]; allowedHosts: string[] }
+
+/** Boşluk ve köşeli parantezleri atar; ::ffff: önekini soyar. */
+function normalizeHost(raw: string): string {
+  let h = raw.trim().replace(/^\[(.*)\]$/, '$1').trim()
+  if (/^::ffff:/i.test(h)) h = h.slice(7)
+  return h
+}
 
 export function loadConfig(env: Record<string, string | undefined>): Config {
-  const host = env.HOST || '127.0.0.1'
-  if (host === '0.0.0.0' || host === '::') throw new Error('HOST 0.0.0.0 olamaz: arayüzün giriş ekranı yok')
+  const host = normalizeHost(env.HOST ?? '') || '127.0.0.1'
+  // Belirsiz (wildcard) adresler: 0, 0.0.0.0, ::, ::0, 0:0:0:0:0:0:0:0 ...
+  if (/^[0:.]+$/.test(host)) {
+    throw new Error('HOST 0.0.0.0 olamaz: arayüzün giriş ekranı yok')
+  }
 
   let port = 8787
   if (env.PORT !== undefined) {
@@ -14,5 +26,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ? env.SYMBOLS.split(',').map(s => s.trim()).filter(Boolean)
     : ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']
 
-  return { host, port, dbPath: env.DB_PATH || 'data/radar.db', symbols }
+  // Host başlığı izin listesi (DNS rebinding / CSRF savunması).
+  const bound = isIP(host) === 6 ? `[${host}]` : host
+  const allowedHosts = [...new Set([
+    `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${bound}:${port}`,
+    ...(env.ALLOWED_HOSTS ?? '').split(',').map(s => s.trim()).filter(Boolean),
+  ])]
+
+  return { host, port, dbPath: env.DB_PATH || 'data/radar.db', symbols, allowedHosts }
 }

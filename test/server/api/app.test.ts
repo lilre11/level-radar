@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { DatabaseSync } from 'node:sqlite'
-import { mkdtempSync, writeFileSync, rmSync } from 'node:fs'
+import { mkdirSync, mkdtempSync, writeFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { openDb } from '../../../src/server/db/db.ts'
@@ -21,6 +21,8 @@ const instruments: InstrumentInfo[] = [
 ]
 const START = Date.UTC(2026, 0, 1)
 const NOW = START + 10 * DAY
+const ALLOWED = ['localhost:8787', '127.0.0.1:8787', 'pc.tail.ts.net:8787']
+const JSON_H = { 'content-type': 'application/json' }
 
 let db: DatabaseSync
 let bus: Bus
@@ -28,6 +30,13 @@ let engine: LevelEngine
 let health: Health
 let app: ReturnType<typeof createApi>
 let dir: string
+
+function call(path: string, init: RequestInit = {}) {
+  const headers = new Headers(init.headers)
+  if (!headers.has('host')) headers.set('host', 'localhost:8787')
+  if (init.method && init.method !== 'GET' && !headers.has('content-type')) headers.set('content-type', 'application/json')
+  return app.request(path, { ...init, headers })
+}
 
 function setup(staticDir?: string) {
   db = openDb(':memory:')
@@ -40,27 +49,27 @@ function setup(staticDir?: string) {
     licenceNotice: 'NOTICE', now: () => NOW,
   })
   health.start()
-  app = createApi({ db, bus, engine, health, instruments, staticDir })
+  app = createApi({ db, bus, engine, health, instruments, staticDir, allowedHosts: ALLOWED })
 }
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'radar-api-')); setup() })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.useRealTimers() })
 
-const post = (body: unknown) => app.request('/api/levels/manual', {
-  method: 'POST', headers: { 'content-type': 'application/json' },
+const post = (body: unknown, headers: Record<string, string> = {}) => call('/api/levels/manual', {
+  method: 'POST', headers: { 'content-type': 'application/json', ...headers },
   body: typeof body === 'string' ? body : JSON.stringify(body),
 })
 
 describe('GET /api/instruments', () => {
   it('enstrümanları döner', async () => {
-    const res = await app.request('/api/instruments')
+    const res = await call('/api/instruments')
     expect(await res.json()).toEqual(instruments)
   })
 })
 
 describe('GET /api/candles', () => {
   it('son 3 saatlik mumu artan sırada döner', async () => {
-    const res = await app.request(`/api/candles?symbol=${BTC}&tf=1h&limit=3`)
+    const res = await call(`/api/candles?symbol=${BTC}&tf=1h&limit=3`)
     expect(res.status).toBe(200)
     const body = await res.json() as Candle[]
     expect(body).toHaveLength(3)
@@ -69,14 +78,14 @@ describe('GET /api/candles', () => {
   })
 
   it('1w ve 1M kabul edilir', async () => {
-    const w = await app.request(`/api/candles?symbol=${BTC}&tf=1w&limit=2`)
+    const w = await call(`/api/candles?symbol=${BTC}&tf=1w&limit=2`)
     expect(w.status).toBe(200)
     expect((await w.json() as Candle[]).length).toBeGreaterThan(0)
-    expect((await app.request(`/api/candles?symbol=${BTC}&tf=1M`)).status).toBe(200)
+    expect((await call(`/api/candles?symbol=${BTC}&tf=1M`)).status).toBe(200)
   })
 
   it('verisi olmayan sembol boş dizi döner', async () => {
-    const res = await app.request(`/api/candles?symbol=${ETH}&tf=1h`)
+    const res = await call(`/api/candles?symbol=${ETH}&tf=1h`)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual([])
   })
@@ -90,7 +99,7 @@ describe('GET /api/candles', () => {
     `symbol=${BTC}&tf=1h&limit=abc`,
     `tf=1h`,
   ])('geçersiz sorgu 400: %s', async q => {
-    const res = await app.request(`/api/candles?${q}`)
+    const res = await call(`/api/candles?${q}`)
     expect(res.status).toBe(400)
     expect(await res.json()).toHaveProperty('error')
   })
@@ -98,14 +107,14 @@ describe('GET /api/candles', () => {
 
 describe('/api/levels', () => {
   it('bilinmeyen sembol 400', async () => {
-    expect((await app.request('/api/levels?symbol=XXX')).status).toBe(400)
+    expect((await call('/api/levels?symbol=XXX')).status).toBe(400)
   })
 
   it('geçerli POST 201 ve sonraki /api/levels yanıtında MANUAL:<id>', async () => {
     const res = await post({ symbol: BTC, price: 123.5, label: '  hedef  ' })
     expect(res.status).toBe(201)
     const { id } = await res.json() as { id: number }
-    const payload = await (await app.request(`/api/levels?symbol=${BTC}`)).json() as LevelsPayload
+    const payload = await (await call(`/api/levels?symbol=${BTC}`)).json() as LevelsPayload
     const lv = payload.levels.find(l => l.id === `MANUAL:${id}`)
     expect(lv).toMatchObject({ price: 123.5, label: 'hedef' })
   })
@@ -136,13 +145,13 @@ describe('/api/levels', () => {
   it('DELETE: var olan 204 ve yeniden hesap, yoksa 404', async () => {
     const { id } = await (await post({ symbol: BTC, price: 77, label: '' })).json() as { id: number }
     const spy = vi.spyOn(engine, 'recompute')
-    expect((await app.request(`/api/levels/manual/${id}`, { method: 'DELETE' })).status).toBe(204)
+    expect((await call(`/api/levels/manual/${id}`, { method: 'DELETE' })).status).toBe(204)
     expect(spy).toHaveBeenCalled()
-    const payload = await (await app.request(`/api/levels?symbol=${BTC}`)).json() as LevelsPayload
+    const payload = await (await call(`/api/levels?symbol=${BTC}`)).json() as LevelsPayload
     expect(payload.levels.some(l => l.id === `MANUAL:${id}`)).toBe(false)
-    expect((await app.request(`/api/levels/manual/${id}`, { method: 'DELETE' })).status).toBe(404)
-    expect((await app.request('/api/levels/manual/9999', { method: 'DELETE' })).status).toBe(404)
-    expect((await app.request('/api/levels/manual/abc', { method: 'DELETE' })).status).toBe(404)
+    expect((await call(`/api/levels/manual/${id}`, { method: 'DELETE' })).status).toBe(404)
+    expect((await call('/api/levels/manual/9999', { method: 'DELETE' })).status).toBe(404)
+    expect((await call('/api/levels/manual/abc', { method: 'DELETE' })).status).toBe(404)
   })
 })
 
@@ -153,9 +162,9 @@ describe('/api/system', () => {
       bus, db, dbPath: ':memory:', feedStatuses: () => [st], symbols: [BTC, ETH], licenceNotice: 'NOTICE', now: () => NOW,
     })
     health.start()
-    app = createApi({ db, bus, engine, health, instruments })
+    app = createApi({ db, bus, engine, health, instruments, allowedHosts: ALLOWED })
     bus.emit('backfill:progress', { symbol: BTC, doneMs: 5, totalMs: 10 })
-    const s = await (await app.request('/api/system')).json() as Record<string, unknown>
+    const s = await (await call('/api/system')).json() as Record<string, unknown>
     expect(s.streams).toEqual([st])
     expect(s.backfill).toEqual([{ symbol: BTC, doneMs: 5, totalMs: 10 }])
     expect(s.licenceNotice).toBe('NOTICE')
@@ -180,7 +189,7 @@ describe('/api/system', () => {
 describe('GET /api/stream', () => {
   async function connect() {
     const ac = new AbortController()
-    const res = await app.request('/api/stream', { signal: ac.signal })
+    const res = await call('/api/stream', { signal: ac.signal })
     expect(res.headers.get('content-type')).toContain('text/event-stream')
     const reader = res.body!.getReader()
     const dec = new TextDecoder()
@@ -241,20 +250,45 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
-  it('istemci kapanınca abonelikler bırakılır', async () => {
+  /** bus.on aboneliklerini sayar: canlı abonelik sayısını döner. */
+  function countSubs() {
+    const orig = bus.on.bind(bus)
+    const state = { live: 0, total: 0 }
+    vi.spyOn(bus, 'on').mockImplementation(((k: never, fn: never) => {
+      state.live++; state.total++
+      const un = orig(k, fn)
+      return () => { state.live--; un() }
+    }) as typeof bus.on)
+    return state
+  }
+
+  it('istemci kapanınca tüm abonelikler bırakılır', async () => {
+    const subs = countSubs()
     const s = await connect()
-    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    expect(subs.total).toBeGreaterThanOrEqual(5)
+    expect(subs.live).toBe(subs.total)
     await s.close()
     await new Promise(r => setTimeout(r, 20))
-    bus.emit('ticker', { symbol: BTC, last: 1, open24h: 1, ts: 1 })
-    bus.emit('levels:update', { symbol: BTC, levels: [], zones: [], tol: 1, price: null })
-    expect(spy).not.toHaveBeenCalled()
-    spy.mockRestore()
+    expect(subs.live).toBe(0)
+  })
+
+  it('bekleyen price zamanlayıcısı abort ile temizlenir ve sonra yazılmaz', async () => {
+    vi.useFakeTimers()
+    const subs = countSubs()
+    const res = await call('/api/stream')
+    const reader = res.body!.getReader()
+    const t = (last: number) => bus.emit('ticker', { symbol: BTC, last, open24h: 1, ts: last })
+    t(1); t(2) // 1 hemen gider, 2 bekler (250 ms zamanlayıcı + 15 sn kalp atışı)
+    expect(vi.getTimerCount()).toBe(2)
+    await reader.cancel()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(subs.live).toBe(0)
+    expect(vi.getTimerCount()).toBe(0)
   })
 
   it('15 sn\'de bir yorum satırı (kalp atışı) gönderilir', async () => {
     vi.useFakeTimers()
-    const res = await app.request('/api/stream')
+    const res = await call('/api/stream')
     const reader = res.body!.getReader()
     const p = reader.read()
     await vi.advanceTimersByTimeAsync(15_000)
@@ -266,17 +300,90 @@ describe('GET /api/stream', () => {
 
 describe('statik dosyalar', () => {
   it('staticDir yokken bilinmeyen yol 404', async () => {
-    expect((await app.request('/nope')).status).toBe(404)
+    expect((await call('/nope')).status).toBe(404)
   })
 
   it('staticDir ile dosya, SPA yedeği ve /api 404 JSON', async () => {
     writeFileSync(join(dir, 'index.html'), '<html>spa</html>')
     writeFileSync(join(dir, 'a.txt'), 'dosya')
     setup(dir)
-    expect(await (await app.request('/a.txt')).text()).toBe('dosya')
-    expect(await (await app.request('/baska/yol')).text()).toContain('spa')
-    const r = await app.request('/api/yok')
+    expect(await (await call('/a.txt')).text()).toBe('dosya')
+    expect(await (await call('/baska/yol')).text()).toContain('spa')
+    const r = await call('/api/yok')
     expect(r.status).toBe(404)
     expect(await r.json()).toHaveProperty('error')
+  })
+})
+
+describe('hata işleyici', () => {
+  it('beklenmeyen hata JSON 500 döner ve sunucuda loglanır', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(engine, 'get').mockImplementation(() => { throw new Error('boom') })
+    const res = await call(`/api/levels?symbol=${BTC}`)
+    expect(res.status).toBe(500)
+    expect(await res.json()).toHaveProperty('error')
+    expect(log).toHaveBeenCalled()
+    log.mockRestore()
+  })
+
+  it('index.html yoksa SPA yedeği JSON 500 döner', async () => {
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    setup(dir)
+    const res = await call('/baska')
+    expect(res.status).toBe(500)
+    expect(await res.json()).toHaveProperty('error')
+    log.mockRestore()
+  })
+})
+
+describe('Host / Origin / Content-Type koruması', () => {
+  it('yanlış Host: GET ve POST 403', async () => {
+    const g = await call('/api/instruments', { headers: { host: 'evil.example:8787' } })
+    expect(g.status).toBe(403)
+    expect(await g.json()).toHaveProperty('error')
+    expect((await post({ symbol: BTC, price: 5 }, { host: 'evil.example:8787' })).status).toBe(403)
+    expect((await call('/api/stream', { headers: { host: 'evil.example:8787' } })).status).toBe(403)
+  })
+
+  it('Host başlığı yoksa 403', async () => {
+    const res = await app.request('/api/instruments')
+    expect(res.status).toBe(403)
+  })
+
+  it('izinli Host 200 (ALLOWED_HOSTS girdisi dahil)', async () => {
+    expect((await call('/api/instruments', { headers: { host: 'pc.tail.ts.net:8787' } })).status).toBe(200)
+    expect((await call('/api/instruments', { headers: { host: '127.0.0.1:8787' } })).status).toBe(200)
+  })
+
+  it('POST text/plain 415', async () => {
+    const res = await post(JSON.stringify({ symbol: BTC, price: 5 }), { 'content-type': 'text/plain' })
+    expect(res.status).toBe(415)
+    expect(await res.json()).toHaveProperty('error')
+  })
+
+  it('DELETE de JSON içerik türü ister', async () => {
+    const res = await app.request('/api/levels/manual/1', { method: 'DELETE', headers: { host: 'localhost:8787' } })
+    expect(res.status).toBe(415)
+  })
+
+  it('yabancı Origin 403, izinli Origin 201', async () => {
+    expect((await post({ symbol: BTC, price: 5 }, { origin: 'http://evil.example' })).status).toBe(403)
+    expect((await post({ symbol: BTC, price: 5 }, { origin: 'https://localhost:8787' })).status).toBe(403)
+    expect((await post({ symbol: BTC, price: 5 }, { origin: 'http://localhost:8787' })).status).toBe(201)
+    expect((await post({ symbol: BTC, price: 5 }, { origin: 'http://pc.tail.ts.net:8787', host: 'pc.tail.ts.net:8787' })).status).toBe(201)
+  })
+})
+
+describe('statik dosya yol geçişi', () => {
+  it('üst dizindeki dosya sızmaz', async () => {
+    const pub = join(dir, 'public')
+    mkdirSync(pub)
+    writeFileSync(join(pub, 'index.html'), '<html>spa</html>')
+    writeFileSync(join(dir, 'secret.txt'), 'GIZLI-ICERIK')
+    setup(pub)
+    for (const path of ['/..%2fsecret.txt', '/%2e%2e/secret.txt', '/../secret.txt', '/%2e%2e%2fsecret.txt', '/..%5csecret.txt']) {
+      const res = await call(path)
+      expect(await res.text()).not.toContain('GIZLI-ICERIK')
+    }
   })
 })

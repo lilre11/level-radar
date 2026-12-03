@@ -20,6 +20,8 @@ interface Deps {
   health: Health
   instruments: InstrumentInfo[]
   staticDir?: string
+  /** İzin verilen Host başlıkları (host:port). */
+  allowedHosts: string[]
 }
 
 const API_TFS: readonly Tf[] = ['15m', '1h', '4h', '1d', '1w', '1M']
@@ -31,6 +33,28 @@ export function createApi(d: Deps): Hono {
   const app = new Hono()
   const known = new Set(d.instruments.map(i => i.instId))
   const bad = (msg: string) => Response.json({ error: msg }, { status: 400 })
+
+  const allowedHosts = new Set(d.allowedHosts)
+  const allowedOrigins = new Set(d.allowedHosts.map(h => `http://${h}`))
+
+  // DNS rebinding ve CSRF: Host izin listesinde olmalı; değiştiren isteklerde JSON içerik türü ve aynı kökenli Origin.
+  app.use('*', async (c, next) => {
+    const host = c.req.header('host')
+    if (!host || !allowedHosts.has(host)) return c.json({ error: 'Host izinli değil' }, 403)
+    if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
+      if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json')) {
+        return c.json({ error: 'Content-Type application/json olmalı' }, 415)
+      }
+      const origin = c.req.header('origin')
+      if (origin !== undefined && !allowedOrigins.has(origin)) return c.json({ error: 'Origin izinli değil' }, 403)
+    }
+    await next()
+  })
+
+  app.onError((err, c) => {
+    console.error('[api]', c.req.method, c.req.path, err)
+    return c.json({ error: 'Sunucu hatası' }, 500)
+  })
 
   app.get('/api/instruments', c => c.json(d.instruments))
 
