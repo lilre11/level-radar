@@ -1,0 +1,55 @@
+import type { Candle } from '../../src/shared/types.ts'
+import { MIN } from '../../src/shared/time.ts'
+
+export interface FakeOkxOpts {
+  /** `path` için `page`'inci (1'den başlar) istek bir kez `code` ile reddedilir. */
+  failOnce?: { path: string; page: number; code: string }
+  /** ts >= bu değer olan satırlar confirm='0' döner. */
+  unconfirmedFrom?: number
+  /** Gelen isteklerin URL'leri buraya eklenir. */
+  requests?: URL[]
+}
+
+/**
+ * OKX history-candles / candles biçimi (doğrulandı):
+ * `after` = ts'den KESİN eski kayıtlar, `before` = ts'den KESİN yeni kayıtlar,
+ * satırlar yeniden eskiye, limit varsayılan 100 / en çok 300, alanlar string.
+ * `candles` yalnızca son 1440 dakikayı verir.
+ */
+export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {}): typeof fetch {
+  const counts = new Map<string, number>()
+  let failed = false
+  const reply = (code: string, data: string[][], msg = '') =>
+    new Response(JSON.stringify({ code, msg, data }), { status: 200 })
+
+  return (async (input: string | URL | Request) => {
+    const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
+    opts.requests?.push(url)
+    const path = url.pathname
+    const page = (counts.get(path) ?? 0) + 1
+    counts.set(path, page)
+    if (opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
+      failed = true
+      return reply(opts.failOnce.code, [], 'fake error')
+    }
+    if (!path.endsWith('/market/history-candles') && !path.endsWith('/market/candles')) {
+      return reply('51000', [], 'Parameter path error')
+    }
+    const q = url.searchParams
+    let rows = [...(store.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.ts - a.ts)
+    if (path.endsWith('/market/candles') && rows.length > 0) {
+      const newest = rows[0].ts
+      rows = rows.filter(r => r.ts > newest - 1440 * MIN)
+    }
+    const after = q.get('after')
+    const before = q.get('before')
+    if (after) rows = rows.filter(r => r.ts < Number(after))
+    if (before) rows = rows.filter(r => r.ts > Number(before))
+    const limit = Math.min(Number(q.get('limit') ?? 100), 300)
+    return reply('0', rows.slice(0, limit).map(r => [
+      String(r.ts), String(r.o), String(r.h), String(r.l), String(r.c),
+      String(r.volCoin / 0.01), String(r.volCoin), String(r.volQuote),
+      opts.unconfirmedFrom !== undefined && r.ts >= opts.unconfirmedFrom ? '0' : '1',
+    ]))
+  }) as typeof fetch
+}
