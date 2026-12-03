@@ -7,6 +7,8 @@ import { parsePrice } from '../chart/parsePrice.ts'
 
 interface Props {
   payload: LevelsPayload | null
+  /** İlk seviye getirme başarısız oldu. */
+  error?: boolean
   enabled: EnabledFamilies
   price: number | null
   tickSz: number
@@ -52,7 +54,7 @@ function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; pr
   )
 }
 
-export function NearbyLevels({ payload, enabled, price, tickSz, onAdd, onDelete }: Props) {
+export function NearbyLevels({ error, payload, enabled, price, tickSz, onAdd, onDelete }: Props) {
   const [err, setErr] = useState('')
   const [priceText, setPriceText] = useState('')
   const [label, setLabel] = useState('')
@@ -103,7 +105,7 @@ export function NearbyLevels({ payload, enabled, price, tickSz, onAdd, onDelete 
       </div>
       <div className="levels">
         {!near || price === null ? (
-          <p className="lv-empty">{payload ? 'Güncel fiyat bekleniyor…' : 'Veri yükleniyor…'}</p>
+          <p className="lv-empty">{payload ? 'Güncel fiyat bekleniyor…' : error ? 'Seviyeler alınamadı. Bağlantı gelince yeniden denenecek.' : 'Veri yükleniyor…'}</p>
         ) : (
           <>
             <div className="lv-cap"><span>Üstte</span><span>uzaklık</span></div>

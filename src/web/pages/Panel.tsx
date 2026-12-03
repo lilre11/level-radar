@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 import type { LevelFamily, LevelsPayload } from '../../shared/types.ts'
 import { addManualLevel, deleteManualLevel, getLevels } from '../api.ts'
 import { FAMILIES, readChartColors } from '../chart/colors.ts'
@@ -24,17 +24,22 @@ export function Panel({ sym, tickSz, stream }: Props) {
   const [enabled, setEnabled] = useState<EnabledFamilies>(ALL_ON)
   const colors = useMemo<LineColors>(() => { const c = readChartColors(); return { ...c.family, zone: c.zone } }, [])
 
-  // Akıştan gelen seviyeler en güncel olandır; sembol değişince akışta yoksa bir kez getirilir.
-  useEffect(() => { if (streamed) setLevels(streamed) }, [streamed])
+  const [levelsErr, setLevelsErr] = useState(false)
+  const idRef = useRef(id)
+  idRef.current = id
+
+  // Akıştan gelen seviyeler en güncel olandır.
+  useEffect(() => { if (streamed) { setLevels(streamed); setLevelsErr(false) } }, [streamed])
+  useEffect(() => { setLevels(stream.levels[id] ?? null); setLevelsErr(false) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps -- yalnızca sembol değişiminde
+  // Akışta yoksa getir; başarısızsa akış yeniden bağlanınca (ya da akıştan seviye gelince) tekrar denenir.
   useEffect(() => {
-    const s = stream.levels[id]
-    setLevels(s ?? null)
-    if (s) return
+    if (stream.levels[id] || !stream.connected) return
     let off = false
-    getLevels(id).then(p => { if (!off) setLevels(p) }).catch(() => { /* akış gelince dolacak */ })
+    getLevels(id)
+      .then(p => { if (!off) { setLevels(p); setLevelsErr(false) } })
+      .catch(() => { if (!off) setLevelsErr(true) })
     return () => { off = true }
-    // eslint-disable-next-line react-hooks/exhaustive-deps -- yalnızca sembol değişiminde
-  }, [id])
+  }, [id, stream.connected]) // eslint-disable-line react-hooks/exhaustive-deps -- akış seviyeleri ayrı etkiyle işlenir
 
   const payload = levels?.symbol === id ? levels : null
   const price = stream.prices[id]?.last ?? payload?.price ?? null
@@ -47,17 +52,21 @@ export function Panel({ sym, tickSz, stream }: Props) {
     return c
   }, [payload])
 
-  // Ekleme/silme sonrası bir sonraki SSE olayını beklemeden yenile.
-  const refresh = async () => { setLevels(await getLevels(id)) }
+  // Ekleme/silme sonrası SSE'yi beklemeden yenile. Yenileme hatası işlemi başarısız saymaz (SSE yetişir);
+  // eski sembolün yanıtı yeni sembolün seviyelerini ezmez.
+  const refresh = () => {
+    const forId = id
+    getLevels(forId).then(p => { if (idRef.current === forId) setLevels(p) }).catch(() => { /* SSE yetişir */ })
+  }
 
   async function add(p: number, label: string) {
     await addManualLevel(id, p, label.trim() || 'Manuel')
     setEnabled(e => ({ ...e, manual: true }))
-    await refresh()
+    refresh()
   }
   async function del(levelId: string) {
     await deleteManualLevel(Number(levelId.slice(levelId.indexOf(':') + 1)))
-    await refresh()
+    refresh()
   }
 
   if (tickSz === null) {
@@ -86,7 +95,7 @@ export function Panel({ sym, tickSz, stream }: Props) {
           ))}
         </div>
       </Chart>
-      <NearbyLevels payload={payload} enabled={enabled} price={price} tickSz={tickSz} onAdd={add} onDelete={del} />
+      <NearbyLevels payload={payload} error={levelsErr} enabled={enabled} price={price} tickSz={tickSz} onAdd={add} onDelete={del} />
     </section>
   )
 }
