@@ -339,3 +339,49 @@ main { grid-row: 3; min-height: 0; overflow: auto; }  /* durum şeridi yokken de
   .add-row { grid-template-columns: 1fr 1fr; }
   .add-row .btn { grid-column: 1 / -1; }
 }
+
+/* ==========================================================================
+   Sistem — docs/design/ui-draft.html "Sistem" bölümünden
+   ========================================================================== */
+.sys { padding: 0; }
+.sys-inner { max-width: 1240px; margin: 0 auto; padding: var(--sp-5) var(--sp-5) var(--sp-7); display: grid; grid-template-columns: minmax(0, 1.4fr) minmax(0, 1fr); gap: var(--sp-6) var(--sp-7); align-items: start; }
+.sys-title { grid-column: 1 / -1; display: flex; align-items: baseline; gap: var(--sp-3); }
+.sys-title h1 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+.sys-title p { margin: 0; color: var(--text-3); font-size: var(--fs-sm); }
+.sys-note { grid-column: 1 / -1; margin: 0; padding: var(--sp-2) var(--sp-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-1); color: var(--text-2); font-size: var(--fs-md); }
+.sys-col { display: grid; gap: var(--sp-6); min-width: 0; }
+.sec h2 { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); font-size: var(--fs-base); font-weight: 600; }
+.sec > p { margin: 0 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-sm); max-width: 70ch; }
+.table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-2); background: var(--surface); }
+.sys table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
+.sys th, .sys td { padding: 8px var(--sp-3); text-align: left; white-space: nowrap; }
+.sys th { font-size: var(--fs-sm); font-weight: 500; color: var(--text-3); background: var(--surface); border-bottom: 1px solid var(--border); }
+.sys td { border-top: 1px solid oklch(0.27 0.007 260); }
+.sys tr:first-child td { border-top: 0; }
+.sys td b { font-weight: 500; }
+.sys td.r, .sys th.r { text-align: right; }
+.sys td.wrap { white-space: normal; }
+.state { display: inline-flex; align-items: center; gap: 6px; }
+.muted { color: var(--text-3); }
+
+.kv { display: grid; gap: var(--sp-2); margin: 0; padding: var(--sp-3); border: 1px solid var(--border); border-radius: var(--r-2); background: var(--surface); }
+.kv-row { display: grid; grid-template-columns: auto 1fr auto; gap: var(--sp-2) var(--sp-3); align-items: center; }
+.kv dt { color: var(--text-2); }
+.kv dd { margin: 0; text-align: right; }
+.kv-wide { text-align: left; }
+.ok-text { color: var(--pos); }
+.warn-text { color: var(--warn); font-weight: 600; }
+.meter { height: 4px; background: var(--bg); border-radius: 2px; overflow: hidden; }
+.meter > span { display: block; height: 100%; background: var(--text-2); border-radius: 2px; }
+.meter.done > span { background: var(--pos); }
+.meter.busy > span { background: var(--warn); }
+.licence pre {
+  margin: 0 0 var(--sp-2); padding: var(--sp-3);
+  font: var(--fs-sm)/1.6 var(--font-mono); color: var(--text-2);
+  background: var(--surface); border: 1px solid var(--border); border-radius: var(--r-2);
+  white-space: pre-wrap;
+}
+@media (max-width: 860px) {
+  .sys-inner { grid-template-columns: minmax(0, 1fr); padding: var(--sp-4) var(--sp-3) var(--sp-6); gap: var(--sp-5); }
+  .sys-title { flex-wrap: wrap; gap: var(--sp-1) var(--sp-3); }
+}
