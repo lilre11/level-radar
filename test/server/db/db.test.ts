@@ -14,7 +14,7 @@ describe('openDb', () => {
       a.close()
       const b = openDb(path)
       const rows = b.prepare('SELECT version FROM schema_version').all()
-      expect(rows).toEqual([{ version: 1 }])
+      expect(rows).toEqual([{ version: 1 }, { version: 2 }])
       b.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
