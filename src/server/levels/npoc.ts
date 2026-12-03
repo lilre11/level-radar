@@ -32,6 +32,8 @@ export class NpocTracker {
     const symbol = this.inst.instId
     const touchStmt = this.db.prepare(
       'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND l <= ? AND h >= ?')
+    const earlierStmt = this.db.prepare(
+      'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? AND l <= ? AND h >= ?')
     for (const session of SESSIONS) {
       const tf = TF[session]
       const cutoff = now - limits.maxAgeDays[session] * DAY
@@ -49,7 +51,12 @@ export class NpocTracker {
           row = { symbol, session, sessionStart: start, rowSize: prof.rowSize, poc: prof.poc, vah: prof.vah, val: prof.val, touchedAt: null }
           upsertProfile(this.db, row)
         }
-        if (row.touchedAt !== null) continue
+        if (row.touchedAt !== null) {
+          // Boşluk doldurma sonradan daha erken bir dokunuş getirmiş olabilir.
+          const early = earlierStmt.get(symbol, end, row.touchedAt, row.poc, row.poc) as { ts: number | null }
+          if (early.ts !== null) markTouched(this.db, symbol, session, start, early.ts)
+          continue
+        }
         const hit = touchStmt.get(symbol, end, row.poc, row.poc) as { ts: number | null }
         if (hit.ts !== null) markTouched(this.db, symbol, session, start, hit.ts)
       }
@@ -61,7 +68,7 @@ export class NpocTracker {
     const touched: ProfileRow[] = []
     for (const session of SESSIONS) {
       for (const p of listProfiles(this.db, this.inst.instId, session, 0)) {
-        if (p.touchedAt !== null || tfEnd(p.sessionStart, TF[session]) > ts) continue
+        if ((p.touchedAt !== null && p.touchedAt <= ts) || tfEnd(p.sessionStart, TF[session]) > ts) continue
         if (l <= p.poc && p.poc <= h) {
           markTouched(this.db, p.symbol, session, p.sessionStart, ts)
           touched.push({ ...p, touchedAt: ts })

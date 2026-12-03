@@ -39,8 +39,8 @@ export function listProfiles(db: DatabaseSync, symbol: string, session: 'D' | 'W
 }
 
 export function markTouched(db: DatabaseSync, symbol: string, session: 'D' | 'W' | 'M', sessionStart: number, ts: number): void {
-  db.prepare('UPDATE profiles SET touched_at = ? WHERE symbol = ? AND session = ? AND session_start = ?')
-    .run(ts, symbol, session, sessionStart)
+  db.prepare('UPDATE profiles SET touched_at = MIN(COALESCE(touched_at, ?), ?) WHERE symbol = ? AND session = ? AND session_start = ?')
+    .run(ts, ts, symbol, session, sessionStart)
 }
 
 export function addManualLevel(db: DatabaseSync, symbol: string, price: number, label: string): number {

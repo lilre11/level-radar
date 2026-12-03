@@ -85,6 +85,38 @@ describe('NpocTracker', () => {
     expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(now + 5 * MIN)
   })
 
+  it('uyku senaryosu: geç forming işareti, sonra ensureProfiles daha erken REST dokunuşunu bulur', () => {
+    const db = seed()
+    const t = new NpocTracker(db, inst)
+    t.ensureProfiles(now, limits)
+    const late = d3 + 8 * HOUR + 7 * MIN
+    t.onForming(101, 99, late)
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(late)
+    upsertCandles(db, SYM, makeCandles(d3 + 5 * HOUR, 1, () => ({ l: 99, h: 101, o: 100, c: 100 })))
+    t.ensureProfiles(now, limits)
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(d3 + 5 * HOUR)
+    expect(t.npocLevelsAt(101, d3 + 8 * HOUR, limits)).toEqual([])
+  })
+
+  it('onForming: daha erken ts ile gelen güncelleme işareti öne çeker', () => {
+    const db = seed()
+    const t = new NpocTracker(db, inst)
+    t.ensureProfiles(now, limits)
+    t.onForming(101, 99, now)
+    t.onForming(101, 99, now - HOUR)
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(now - HOUR)
+  })
+
+  it('markTouched touchedAt değerini asla ileri taşımaz', () => {
+    const db = openDb(':memory:')
+    upsertProfile(db, { symbol: SYM, session: 'D', sessionStart: 1000, rowSize: 1, poc: 5, vah: 6, val: 4, touchedAt: null })
+    markTouched(db, SYM, 'D', 1000, 50)
+    markTouched(db, SYM, 'D', 1000, 90)
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(50)
+    markTouched(db, SYM, 'D', 1000, 20)
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(20)
+  })
+
   it('mesafe: %9 uzak fiyat için listelenmez', () => {
     const db = seed()
     const t = new NpocTracker(db, inst)
