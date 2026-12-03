@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Bus } from '../bus.ts'
-import { lastCandleTs } from '../db/candles.ts'
+import { firstCandleTs, lastCandleTs } from '../db/candles.ts'
 import { addGap } from '../db/gaps.ts'
 import { kvGet, kvSet } from '../db/kv.ts'
 import { backfillCandles, fillMissing } from '../feeds/okx/backfill.ts'
@@ -16,6 +16,8 @@ const OFFLINE_GAP_MIN_MS = 60_000
 const RACE_WINDOW_MIN = 10
 /** history-candles tek istekte en çok 300 satır verir; parça = tek istek, böylece yarım kalan çalışma bitişik bir önek bırakır. */
 const CHUNK_MS = 300 * MIN
+/** Süreklilik taraması: DB'deki en eski mumdan (en çok bu kadar geriye) delik aranır. */
+const CONTINUITY_LOOKBACK_MS = 3 * DAY
 const HEARTBEAT_MS = 60_000
 
 export interface CatchUpDeps {
@@ -47,6 +49,7 @@ async function runCatchUp(d: CatchUpDeps): Promise<void> {
   d.ingest.hold()
   for (const inst of d.instruments) {
     const last = lastCandleTs(d.db, inst.instId)
+    const first = firstCandleTs(d.db, inst.instId)
     const to = tfStart(d.now(), '1m')
     const from = last !== null ? last + MIN : tfStart(d.now() - (d.initialDays ?? 400) * DAY, '1d')
     // Eskiden yeniye parçalar: ilerleme DB'de bitişik kalır, tekrar çalışma kaldığı yerden sürer.
@@ -55,7 +58,9 @@ async function runCatchUp(d: CatchUpDeps): Promise<void> {
       await backfillCandles(d.rest, d.db, inst.instId, chunkFrom, chunkTo)
       d.bus.emit('backfill:progress', { symbol: inst.instId, doneMs: chunkTo - from, totalMs: to - from })
     }
-    await fillMissing(d.rest, d.db, inst.instId, from, to)
+    // lastCandleTs'in gerisinde kalan delikler (ör. canlı mum bağlantı kopukken yazıldı) için.
+    const scanFrom = first === null ? from : Math.min(from, Math.max(first, d.now() - CONTINUITY_LOOKBACK_MS))
+    await fillMissing(d.rest, d.db, inst.instId, scanFrom, to)
   }
   d.ingest.release()
   // Yarış penceresi: release öncesi/sonrası kapanan dakikalar.

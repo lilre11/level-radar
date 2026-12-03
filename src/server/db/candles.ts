@@ -46,6 +46,11 @@ export function lastCandleTs(db: DatabaseSync, symbol: string): number | null {
   return row.ts
 }
 
+export function firstCandleTs(db: DatabaseSync, symbol: string): number | null {
+  const row = db.prepare('SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ?').get(symbol) as { ts: number | null }
+  return row.ts
+}
+
 /** [fromTs, toTs) içindeki eksik dakika aralıkları; sınırlar dakikaya hizalı olmalı. */
 export function findMissingMinutes(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): Array<{ from: number; to: number }> {
   const rows = db.prepare('SELECT ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')

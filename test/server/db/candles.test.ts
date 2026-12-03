@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
-import { upsertCandles, getCandles, lastCandleTs, findMissingMinutes } from '../../../src/server/db/candles.ts'
+import { upsertCandles, getCandles, firstCandleTs, lastCandleTs, findMissingMinutes } from '../../../src/server/db/candles.ts'
 import { makeCandles } from '../../helpers/candles.ts'
 import { MIN } from '../../../src/shared/time.ts'
 
@@ -14,6 +14,8 @@ describe('candles', () => {
     expect(getCandles(db, 'BTC-USDT-SWAP', t0, t0 + 2 * MIN).length).toBe(2)
     expect(lastCandleTs(db, 'BTC-USDT-SWAP')).toBe(t0 + 2 * MIN)
     expect(lastCandleTs(db, 'YOK')).toBeNull()
+    expect(firstCandleTs(db, 'BTC-USDT-SWAP')).toBe(t0)
+    expect(firstCandleTs(db, 'YOK')).toBeNull()
   })
 
   it('canlı alıcı verisi REST geri dolduruyla silinmez', () => {

@@ -61,6 +61,20 @@ describe('catchUp', () => {
     expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
   })
 
+  it('lastCandleTs gerisindeki delik doldurulur; en eski mumdan öteye istek gitmez', async () => {
+    const requests: URL[] = []
+    const { db, run, dayStart, toMin } = setup({ fakeOpts: { requests } })
+    const hole = { from: toMin - 5 * HOUR, to: toMin - 5 * HOUR + 15 * MIN }
+    upsertCandles(db, I, makeCandles(dayStart, (toMin - 3 * HOUR - dayStart) / MIN)
+      .filter(c => c.ts < hole.from || c.ts >= hole.to))
+    expect(findMissingMinutes(db, I, dayStart, toMin - 3 * HOUR)).toEqual([hole])
+    await run({ candlesOnly: true })
+    expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
+    const afters = requests.filter(r => r.pathname === HISTORY).map(r => Number(r.searchParams.get('after')))
+    expect(Math.min(...afters)).toBeGreaterThan(dayStart)
+    expect(afters).toContain(hole.to)
+  })
+
   it('geri doldurma sırasında gelen kapanış sonunda DB’dedir, delik yok', async () => {
     let live: (() => void) | null = null
     const { db, bus, clock, run, dayStart, toMin } = setup({
