@@ -157,13 +157,13 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   const ready = new Promise<void>(r => { markReady = r })
 
   /** Eşzamanlı fırlatmayı reddedilmiş söze çevirir; gap satırları çağrı anında yazılır. */
-  const callCatchUp = (reason: string, offlineFrom?: number): Promise<void> => {
+  const callCatchUp = (reason: string, offlineFrom?: number, candlesOnly = false): Promise<void> => {
     console.log(`[başlangıç] Yakalama başlıyor (${reason})`)
     lastCatchUpAt = now()
     pendingCatchUps++
     let p: Promise<void>
     try {
-      p = catchUp({ rest, db, bus, ingest, instruments, now, initialDays: deps.initialDays, offlineFrom })
+      p = catchUp({ rest, db, bus, ingest, instruments, now, initialDays: deps.initialDays, offlineFrom, candlesOnly })
     } catch (err) {
       p = Promise.reject(err)
     }
@@ -177,7 +177,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     console.error(`[başlangıç] ${retryMs / 1000} sn sonra yeniden denenecek`)
     retryTimer = setTimeout(() => {
       retryTimer = null
-      sync('yeniden deneme')
+      sync('yeniden deneme', now()) // sıfır uzunluk: gap yalnızca açılış ve uyanmada yazılır
     }, retryMs)
     retryMs = nextRetryMs(retryMs)
   }
@@ -192,6 +192,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       }
       retryMs = RETRY_START_MS
       markReady()
+      flushMissedBlip()
     }).catch(err => {
       if (stopped) return
       console.error('[başlangıç] Yakalama başarısız:', err)
@@ -200,22 +201,49 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   }
 
   /** Sonraki yakalamalar (yeniden deneme, uyanma, WS kopması): çağrıdan hemen sonra lastAlive tazelenir. */
-  const sync = (reason: string, offlineFrom?: number) => {
+  const sync = (reason: string, offlineFrom?: number, candlesOnly = false) => {
     if (stopped) return
-    const p = callCatchUp(reason, offlineFrom)
+    const p = callCatchUp(reason, offlineFrom, candlesOnly)
     kvSet(db, 'lastAlive', now())
     follow(p)
   }
 
-  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala. Uyanma (feed.reconnect) ya da
-  // yakın zamanda başlamış / süren / bekleyen bir yakalama varsa ikinci yakalama başlatılmaz.
-  const blipNeedsCatchUp = () => pendingCatchUps === 0 && retryTimer === null
-    && (lastCatchUpAt === null || now() - lastCatchUpAt >= BLIP_QUIET_MS)
+  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala. Süren/bekleyen ya da son 60 sn içinde
+  // başlamış bir yakalama varsa (ör. uyanmadaki feed.reconnect) tam yakalama başlatılmaz; kaçan dakikalar o yakalama
+  // başarıyla bitince ya da 60 sn dolunca bir kez yalnızca mumlarla tamamlanır.
+  const busy = () => pendingCatchUps > 0 || retryTimer !== null
+  let blipArmed = false // açılış yakalaması çağrılana kadar kapalı: beklemedeki kopmaları o yakalama kapsar
+  let blipMissed = false
+  let blipTimer: ReturnType<typeof setTimeout> | null = null
+
+  function flushMissedBlip(): void {
+    if (!blipMissed || stopped || busy()) return // meşgulse bitiş (başarı) yeniden çağırır
+    blipMissed = false
+    if (blipTimer !== null) clearTimeout(blipTimer)
+    blipTimer = null
+    sync('bağlantı, yalnızca mumlar', now(), true)
+  }
+
+  const onBusinessReconnect = () => {
+    const quietLeft = lastCatchUpAt === null ? 0 : lastCatchUpAt + BLIP_QUIET_MS - now()
+    if (!busy() && quietLeft <= 0) {
+      sync('bağlantı', now())
+      return
+    }
+    blipMissed = true
+    if (!busy() && blipTimer === null) {
+      blipTimer = setTimeout(() => {
+        blipTimer = null
+        flushMissedBlip()
+      }, quietLeft)
+    }
+  }
+
   let bizSeen = false
   let bizUp = false
   const offStatus = bus.on('stream:status', s => {
     if (s.name !== 'okx:business') return
-    if (s.connected && !bizUp && bizSeen && blipNeedsCatchUp()) sync('bağlantı')
+    if (s.connected && !bizUp && bizSeen && blipArmed) onBusinessReconnect()
     if (s.connected) bizSeen = true
     bizUp = s.connected
   })
@@ -225,7 +253,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
 
   health.start() // geri doldurma ilerlemesi ilk yakalamadan itibaren görünsün
   const first = callCatchUp('açılış')
-  const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: yeniden deneme eski lastAlive'ı görmez
+  const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: sonraki açılış güncel lastAlive görür
+  blipArmed = true
   follow(first)
 
   const wake = new WakeDetector({ now, setIntervalFn: deps.setIntervalFn })
@@ -253,6 +282,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       retryTimer = null
       if (instrumentsTimer !== null) clearTimeout(instrumentsTimer)
       instrumentsTimer = null
+      if (blipTimer !== null) clearTimeout(blipTimer)
+      blipTimer = null
       offStatus()
       feed.stop()
       engine.stop()

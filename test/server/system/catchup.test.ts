@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Bus } from '../../../src/server/bus.ts'
 import { openDb } from '../../../src/server/db/db.ts'
 import { findMissingMinutes, getCandles, upsertCandles } from '../../../src/server/db/candles.ts'
@@ -227,6 +227,17 @@ describe('catchUp', () => {
     expect(getOi(db, I, '1h', 0, Infinity).map(o => o.oiCoin)).toEqual([42])
     expect(getOi(db, I, '5m', 0, Infinity).map(o => o.oiCoin)).toEqual([43])
     expect(getFunding(db, I, 'settled', 0, Infinity).length).toBe(1)
+  })
+
+  it('OI geçmişi ucu hata verirse çağrı yine çözülür, mumlar tamamdır, hata günlüğe yazılır', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { db, run, dayStart, toMin } = setup({
+      fakeOpts: { failOnce: { path: '/api/v5/rubik/stat/contracts/open-interest-history', page: 1, code: '50000' } },
+    })
+    await expect(run()).resolves.toBeUndefined()
+    expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
+    expect(errors).toHaveBeenCalledWith('[yakalama] OI/funding geçmişi alınamadı', expect.any(Error))
+    errors.mockRestore()
   })
 })
 

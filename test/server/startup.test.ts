@@ -38,14 +38,19 @@ class FakeWs {
   onclose: ((e: unknown) => void) | null = null
   onerror: ((e: unknown) => void) | null = null
 
+  /** Bu URL'lerdeki soketler kendiliğinden açılmaz; test `open()` ile açar. */
+  static held = new Set<string>()
+
   constructor(url: string) {
     this.url = url
     FakeWs.all.push(this)
-    queueMicrotask(() => {
-      if (this.readyState !== 0) return
-      this.readyState = 1
-      this.onopen?.({})
-    })
+    if (!FakeWs.held.has(url)) queueMicrotask(() => this.open())
+  }
+
+  open() {
+    if (this.readyState !== 0) return
+    this.readyState = 1
+    this.onopen?.({})
   }
 
   send(text: string) {
@@ -65,6 +70,7 @@ let logs: MockInstance<typeof console.log>
 
 beforeEach(() => {
   FakeWs.all = []
+  FakeWs.held.clear()
   dir = mkdtempSync(join(tmpdir(), 'radar-startup-'))
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] })
   logs = vi.spyOn(console, 'log').mockImplementation(() => {})
@@ -77,10 +83,14 @@ afterEach(() => {
   rmSync(dir, { recursive: true, force: true })
 })
 
-/** Başlatılan yakalama sayısı (startApp her yakalamada bir satır yazar). */
-const catchUps = () => logs.mock.calls.filter(c => String(c[0]).includes('Yakalama başlıyor')).length
+/** Başlatılan yakalamaların nedenleri, sırayla (startApp her yakalamada bir satır yazar). */
+const reasons = () => logs.mock.calls.map(c => String(c[0]))
+  .map(s => /Yakalama başlıyor \((.*)\)$/.exec(s)?.[1]).filter((r): r is string => r !== undefined)
+const CANDLES_ONLY = 'bağlantı, yalnızca mumlar'
 
-function setup(opts: { fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; initialDays?: number } = {}) {
+function setup(opts: {
+  fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; initialDays?: number; wrap?: (f: typeof fetch) => typeof fetch
+} = {}) {
   const clock = { t: NOW0 }
   const from = tfStart(NOW0 - 2 * DAY, '1d')
   const minutes = (NOW0 - from) / MIN + 30 // uyanmadan sonraki dakikalar da borsada var
@@ -92,12 +102,13 @@ function setup(opts: { fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; initialDay
   ]
   const funding = [{ fundingTime: tfStart(NOW0, '1d'), rate: 0.0001 }, { fundingTime: NOW0 - 91 * DAY, rate: 0.0001 }]
   const requests: URL[] = []
-  const fetchFn = fakeOkxFetch(store, {
+  const base = fakeOkxFetch(store, {
     instruments: INSTRUMENTS, requests,
     oiHistory: new Map([[BTC, oi(1000)], [ETH, oi(20000)]]),
     funding: new Map([[BTC, funding], [ETH, funding]]),
     ...opts.fakeOpts,
   })
+  const fetchFn = opts.wrap ? opts.wrap(base) : base
   const dbPath = join(dir, 'radar.db')
   const cfg = { ...loadConfig({}), dbPath }
   const start = () => startApp(cfg, {
@@ -131,7 +142,7 @@ async function get<T>(app: { api: { request: (p: string, i?: RequestInit) => Res
 const offlineGaps = (s: SystemStatus) => s.gaps.filter((g: GapRow) => g.reason === 'offline')
 
 describe('startApp', () => {
-  it('başlar, seviye verir; uyanma tek yakalama yapar; WS kopması yakalar; stop zamanlayıcı bırakmaz', async () => {
+  it('başlar, seviye verir; uyanma tek tam yakalama yapar; WS kopması yakalar; stop zamanlayıcı bırakmaz', async () => {
     const errors = vi.spyOn(console, 'error')
     const { clock, start, count } = setup()
     const app = await start()
@@ -147,14 +158,16 @@ describe('startApp', () => {
     const backfill = (await get<SystemStatus>(app, '/api/system')).body.backfill
     expect(backfill.map(b => b.symbol).sort()).toEqual([BTC, ETH])
     expect(backfill.every(b => b.totalMs > 0 && b.doneMs === b.totalMs)).toBe(true)
-    expect(catchUps()).toBe(1)
+    expect(reasons()).toEqual(['açılış'])
     expect(count(FUNDING)).toBe(2)
 
-    // Uyku: duvar saati 6 dk atlar, 5 sn'lik kontrol çalışır → yeniden bağlanma + tam olarak bir yakalama.
+    // Uyku: duvar saati 6 dk atlar, 5 sn'lik kontrol çalışır → yeniden bağlanma + tek tam yakalama;
+    // uyanmanın yeniden bağlanması bastırılır, ardından yalnızca mumlarla tamamlanır.
     clock.t += 6 * MIN
     await vi.advanceTimersByTimeAsync(5_000)
     expect(FakeWs.count(PUBLIC_URL)).toBe(2)
     expect(FakeWs.count(BUSINESS_URL)).toBe(2)
+    await vi.waitFor(() => expect(reasons()).toEqual(['açılış', 'uyanma', CANDLES_ONLY]))
     await vi.waitFor(async () => {
       const sys = (await get<SystemStatus>(app, '/api/system')).body
       expect(sys.missingMinutes7d).toEqual({ [BTC]: 0, [ETH]: 0 })
@@ -162,17 +175,16 @@ describe('startApp', () => {
       expect(gaps).toHaveLength(4)
       expect(gaps.every(g => g.fromTs === NOW0 && g.toTs === NOW0 + 6 * MIN)).toBe(true)
     })
-    await vi.waitFor(() => expect(count(FUNDING)).toBe(4))
-    expect(catchUps()).toBe(2)
+    expect(count(FUNDING)).toBe(4)
 
-    // 60 sn'den uzun süre uyanık; sonra business akışı kopar ve geri gelir → bir yakalama daha.
+    // 60 sn'den uzun süre uyanık; sonra business akışı kopar ve geri gelir → bir tam yakalama daha.
     await advanceAwake(clock, 65_000)
-    expect(catchUps()).toBe(2)
+    expect(reasons()).toHaveLength(3)
     expect(FakeWs.count(BUSINESS_URL)).toBe(2)
     FakeWs.latest(BUSINESS_URL).serverClose()
     await vi.advanceTimersByTimeAsync(1_000)
     expect(FakeWs.count(BUSINESS_URL)).toBe(3)
-    expect(catchUps()).toBe(3)
+    expect(reasons()).toEqual(['açılış', 'uyanma', CANDLES_ONLY, 'bağlantı'])
     await vi.waitFor(() => expect(count(FUNDING)).toBe(6))
     await vi.waitFor(async () => {
       const sys = (await get<SystemStatus>(app, '/api/system')).body
@@ -185,22 +197,91 @@ describe('startApp', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('son yakalamadan 60 sn geçmeden gelen WS kopması yeni yakalama başlatmaz', async () => {
-    const { start } = setup()
+  it('biten yakalamadan 60 sn içinde WS kopması → pencere dolunca bir kez yalnızca mumlar; eksik dakika dolar', async () => {
+    const { clock, start, count } = setup({ initialDays: 1 })
     const app = await start()
     await app.ready
+    const missing = async () => (await get<SystemStatus>(app, '/api/system')).body.missingMinutes7d
+
     FakeWs.latest(BUSINESS_URL).serverClose()
+    clock.t += 1_000
     await vi.advanceTimersByTimeAsync(1_000)
     expect(FakeWs.count(BUSINESS_URL)).toBe(2)
-    expect(catchUps()).toBe(1)
+    expect(reasons()).toEqual(['açılış'])
+
+    // Kopukluk sırasında 00:40 dakikası kapandı; pencere henüz dolmadı.
+    await advanceAwake(clock, 35_000)
+    expect(reasons()).toEqual(['açılış'])
+    expect(await missing()).toEqual({ [BTC]: 1, [ETH]: 1 })
+
+    await advanceAwake(clock, 30_000)
+    expect(reasons()).toEqual(['açılış', CANDLES_ONLY])
+    await vi.waitFor(async () => expect(await missing()).toEqual({ [BTC]: 0, [ETH]: 0 }))
+    expect(count(FUNDING)).toBe(2) // yalnızca mumlar: OI/funding geçmişi yok
+    expect(offlineGaps((await get<SystemStatus>(app, '/api/system')).body)).toEqual([])
+
     await app.stop()
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('ilk yakalama başarısızsa yeniden denenir; çevrimdışı gap satırları çoğalmaz', async () => {
+  it('süren yakalama sırasında WS kopması → o yakalama bitince bir kez yalnızca mumlar', async () => {
+    let blocked = false
+    let release!: () => void
+    const gate = new Promise<void>(r => { release = r })
+    const { clock, start } = setup({
+      initialDays: 1,
+      wrap: f => (async (input, init) => {
+        if (String(input).includes('funding-rate-history')) {
+          blocked = true
+          await gate
+        }
+        return f(input, init)
+      }) as typeof fetch,
+    })
+    const app = await start()
+    const missing = async () => (await get<SystemStatus>(app, '/api/system')).body.missingMinutes7d
+    await vi.waitFor(() => expect(blocked).toBe(true)) // açılış yakalaması funding adımında bekliyor
+
+    FakeWs.latest(BUSINESS_URL).serverClose()
+    clock.t += 1_000
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(FakeWs.count(BUSINESS_URL)).toBe(2)
+    await advanceAwake(clock, 35_000) // 00:40 kopuklukta kapandı; yakalama hâlâ sürüyor
+    expect(reasons()).toEqual(['açılış'])
+    expect(await missing()).toEqual({ [BTC]: 1, [ETH]: 1 })
+
+    release()
+    await app.ready
+    await vi.waitFor(() => expect(reasons()).toEqual(['açılış', CANDLES_ONLY]))
+    await vi.waitFor(async () => expect(await missing()).toEqual({ [BTC]: 0, [ETH]: 0 }))
+
+    await app.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('açılıştaki 10 sn beklemede business kopup gelirse açılış yakalamasından önce yakalama çalışmaz', async () => {
+    FakeWs.held.add(PUBLIC_URL)
+    const { start } = setup({ initialDays: 1 })
+    const starting = start()
+    await vi.waitFor(() => expect(FakeWs.all.find(w => w.url === BUSINESS_URL)?.readyState).toBe(1))
+    FakeWs.latest(BUSINESS_URL).serverClose()
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(FakeWs.latest(BUSINESS_URL).readyState).toBe(1)
+    expect(reasons()).toEqual([])
+
+    FakeWs.latest(PUBLIC_URL).open()
+    const app = await starting
+    await app.ready
+    expect(reasons()).toEqual(['açılış'])
+
+    await app.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('ilk yakalama başarısızsa yeniden denenir; gap satırları çoğalmaz, bayat heartbeat sahte gap yazmaz', async () => {
     withDb(join(dir, 'radar.db'), db => kvSet(db, 'lastAlive', NOW0 - 10 * MIN))
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
-    const { clock, start, count } = setup({ fakeOpts: { failOnce: { path: HISTORY, page: 1, code: '50000' } } })
+    const { clock, dbPath, start, count } = setup({ initialDays: 1, fakeOpts: { failOnce: { path: HISTORY, page: 1, code: '50000' } } })
     let ready = false
     const app = await start()
     void app.ready.then(() => { ready = true })
@@ -215,9 +296,12 @@ describe('startApp', () => {
     expect(gaps).toHaveLength(4)
     expect(gaps.every(g => g.fromTs === NOW0 - 10 * MIN && g.toTs === NOW0)).toBe(true)
 
+    // Yeniden deneme anında heartbeat 61 sn bayat (ör. geç kalan zamanlayıcı).
     clock.t += 5_000
+    withDb(dbPath, db => kvSet(db, 'lastAlive', clock.t - 61_000))
     await vi.advanceTimersByTimeAsync(5_000)
     await app.ready
+    expect(reasons()).toEqual(['açılış', 'yeniden deneme'])
     expect(count(HISTORY)).toBeGreaterThan(1)
     const levels = await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)
     expect(levels.body.levels.length).toBeGreaterThan(0)

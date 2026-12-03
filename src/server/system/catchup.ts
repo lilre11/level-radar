@@ -78,9 +78,14 @@ async function runCatchUp(d: CatchUpDeps): Promise<void> {
   }
   if (d.candlesOnly) return
 
-  for (const inst of d.instruments) {
-    await backfillOiHistory(d.rest, d.db, inst, d.now())
-    await backfillFundingHistory(d.rest, d.db, inst, d.now())
+  // Seviyeler için gereken mumlar tamam; geçmiş OI/funding alınamazsa yakalama yine başarılı sayılır.
+  try {
+    for (const inst of d.instruments) {
+      await backfillOiHistory(d.rest, d.db, inst, d.now())
+      await backfillFundingHistory(d.rest, d.db, inst, d.now())
+    }
+  } catch (err) {
+    console.error('[yakalama] OI/funding geçmişi alınamadı', err)
   }
 }
 
