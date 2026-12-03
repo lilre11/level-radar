@@ -1,0 +1,199 @@
+import { existsSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname, join } from 'node:path'
+import type { Hono } from 'hono'
+import { createApi } from './api/app.ts'
+import { Bus } from './bus.ts'
+import type { Config } from './config.ts'
+import { openDb } from './db/db.ts'
+import { kvSet } from './db/kv.ts'
+import { OkxFeed } from './feeds/okx/feed.ts'
+import { OkxRest, fetchInstrument } from './feeds/okx/rest.ts'
+import { ReconnectingSocket } from './feeds/socket.ts'
+import { LevelEngine } from './levels/engine.ts'
+import { CandleIngest } from './market/ingest.ts'
+import { Recorder } from './market/recorder.ts'
+import { catchUp, startHeartbeat } from './system/catchup.ts'
+import { Health } from './system/health.ts'
+import { WakeDetector } from './system/wake.ts'
+import type { InstrumentInfo } from '../shared/types.ts'
+
+const ROOT = join(import.meta.dirname, '..', '..')
+export const WEB_DIR = join(ROOT, 'dist', 'web')
+const NOTICE_PATH = join(ROOT, 'licenses', 'lightweight-charts-NOTICE.txt')
+const CONNECT_WAIT_MS = 10_000
+const RETRY_START_MS = 5_000
+const RETRY_MAX_MS = 60_000
+
+export interface StartDeps {
+  fetchFn?: typeof fetch
+  WebSocketImpl?: typeof WebSocket
+  now?: () => number
+  initialDays?: number
+  setIntervalFn?: typeof setInterval
+  /** Yalnızca REST hız sınırı / yeniden deneme beklemeleri. */
+  sleep?: (ms: number) => Promise<void>
+}
+
+export interface RunningApp {
+  api: Hono
+  /** İlk başarılı yakalama ve seviye hesabından sonra çözülür. */
+  ready: Promise<void>
+  stop: () => Promise<void>
+}
+
+function readLicenceNotice(): string {
+  try {
+    return readFileSync(NOTICE_PATH, 'utf8')
+  } catch (err) {
+    console.warn('[başlangıç] Lisans bildirimi okunamadı:', err)
+    return ''
+  }
+}
+
+/** İki OKX soketi de bağlanana ya da `ms` dolana kadar bekler. */
+function waitForConnections(bus: Bus, feed: OkxFeed, ms: number): Promise<void> {
+  return new Promise(resolve => {
+    const done = () => {
+      clearTimeout(timer)
+      off()
+      resolve()
+    }
+    const off = bus.on('stream:status', () => { if (feed.statuses().every(s => s.connected)) done() })
+    const timer = setTimeout(done, ms)
+  })
+}
+
+/**
+ * Tüm modülleri bağlar (spec §8). Geri doldurma arka planda sürer; dönüşte API hemen sunulabilir
+ * (ilk açılışta Sistem sayfası ilerlemeyi gösterir). Başarısız yakalama 5 sn → 60 sn beklemeyle yeniden denenir.
+ */
+export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<RunningApp> {
+  const now = deps.now ?? Date.now
+  if (cfg.dbPath !== ':memory:') mkdirSync(dirname(cfg.dbPath), { recursive: true })
+  const db = openDb(cfg.dbPath)
+
+  // REST saati gerçek saat: hız sınırı kovası gerçek zamanla dolar.
+  const rest = new OkxRest({ fetchFn: deps.fetchFn, sleep: deps.sleep })
+  const instruments: InstrumentInfo[] = []
+  try {
+    for (const symbol of cfg.symbols) instruments.push(await fetchInstrument(rest, symbol))
+  } catch (err) {
+    db.close()
+    throw err
+  }
+
+  const bus = new Bus()
+  const recorder = new Recorder({ bus, db, now })
+  recorder.start()
+  const ingest = new CandleIngest({ bus, db, recorder, now })
+  ingest.start()
+  ingest.hold() // yakalama bitene kadar canlı kapanışlar ara bellekte
+  const feed = new OkxFeed({
+    bus, instruments, now,
+    socketFactory: o => new ReconnectingSocket({ ...o, WebSocketImpl: deps.WebSocketImpl }),
+  })
+  const engine = new LevelEngine({ db, bus, instruments, now })
+  const health = new Health({
+    bus, db, dbPath: cfg.dbPath, feedStatuses: () => feed.statuses(), symbols: cfg.symbols,
+    licenceNotice: readLicenceNotice(), now,
+  })
+
+  let stopped = false
+  let engineStarted = false
+  let retryTimer: ReturnType<typeof setTimeout> | null = null
+  let retryMs = RETRY_START_MS
+  let markReady!: () => void
+  const ready = new Promise<void>(r => { markReady = r })
+
+  /** Eşzamanlı fırlatmayı reddedilmiş söze çevirir; gap satırları çağrı anında yazılır. */
+  const callCatchUp = (offlineFrom?: number): Promise<void> => {
+    try {
+      return catchUp({ rest, db, bus, ingest, instruments, now, initialDays: deps.initialDays, offlineFrom })
+    } catch (err) {
+      return Promise.reject(err)
+    }
+  }
+
+  const scheduleRetry = () => {
+    if (retryTimer !== null) return
+    console.error(`[başlangıç] ${retryMs / 1000} sn sonra yeniden denenecek`)
+    retryTimer = setTimeout(() => {
+      retryTimer = null
+      sync()
+    }, retryMs)
+    retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
+  }
+
+  const follow = (p: Promise<void>) => {
+    p.then(() => {
+      if (stopped) return
+      engine.init() // profiller (gün sınırı geçtiyse yenileri) + her sembol için yeniden hesap
+      if (!engineStarted) {
+        engine.start()
+        engineStarted = true
+      }
+      retryMs = RETRY_START_MS
+      markReady()
+    }).catch(err => {
+      if (stopped) return
+      console.error('[başlangıç] Yakalama başarısız:', err)
+      scheduleRetry()
+    })
+  }
+
+  /** Sonraki yakalamalar (yeniden deneme, uyanma, WS kopması): çağrıdan hemen sonra lastAlive tazelenir. */
+  const sync = (offlineFrom?: number) => {
+    if (stopped) return
+    const p = callCatchUp(offlineFrom)
+    kvSet(db, 'lastAlive', now())
+    follow(p)
+  }
+
+  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala.
+  let bizSeen = false
+  let bizUp = false
+  const offStatus = bus.on('stream:status', s => {
+    if (s.name !== 'okx:business') return
+    if (s.connected && !bizUp && bizSeen) sync()
+    if (s.connected) bizSeen = true
+    bizUp = s.connected
+  })
+
+  feed.start()
+  await waitForConnections(bus, feed, CONNECT_WAIT_MS)
+
+  health.start() // geri doldurma ilerlemesi ilk yakalamadan itibaren görünsün
+  const first = callCatchUp()
+  const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: yeniden deneme eski lastAlive'ı görmez
+  follow(first)
+
+  const wake = new WakeDetector({ now, setIntervalFn: deps.setIntervalFn })
+  wake.start((from, to) => {
+    console.log(`[başlangıç] Uyanma algılandı: ${Math.round((to - from) / 1000)} sn`)
+    bus.emit('system:wake', { from, to })
+    feed.reconnect()
+    sync(from)
+  })
+
+  const api = createApi({
+    db, bus, engine, health, instruments, allowedHosts: cfg.allowedHosts,
+    staticDir: existsSync(WEB_DIR) ? WEB_DIR : undefined,
+  })
+
+  return {
+    api,
+    ready,
+    stop: async () => {
+      if (stopped) return
+      stopped = true
+      wake.stop()
+      stopHeartbeat()
+      if (retryTimer !== null) clearTimeout(retryTimer)
+      retryTimer = null
+      offStatus()
+      feed.stop()
+      engine.stop()
+      db.close()
+    },
+  }
+}

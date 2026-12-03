@@ -1,4 +1,4 @@
-import type { Candle } from '../../src/shared/types.ts'
+import type { Candle, InstrumentInfo } from '../../src/shared/types.ts'
 import { MIN } from '../../src/shared/time.ts'
 
 export interface FakeOkxOpts {
@@ -12,6 +12,8 @@ export interface FakeOkxOpts {
   oiHistory?: Map<string, Array<{ ts: number; period: '5m' | '1H'; oiCoin: number }>>
   /** funding-rate-history satırları (instId -> fundingTime, fundingRate). */
   funding?: Map<string, Array<{ fundingTime: number; rate: number }>>
+  /** /public/instruments yanıtı (instId ile süzülür). */
+  instruments?: InstrumentInfo[]
 }
 
 /**
@@ -35,6 +37,15 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
     if (opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
       failed = true
       return reply(opts.failOnce.code, [], 'fake error')
+    }
+    if (path.endsWith('/public/instruments')) {
+      // Nesne satırları, alanlar string.
+      const instId = url.searchParams.get('instId')
+      return new Response(JSON.stringify({
+        code: '0', msg: '', data: (opts.instruments ?? []).filter(i => !instId || i.instId === instId).map(i => ({
+          instType: 'SWAP', instId: i.instId, ctVal: String(i.ctVal), tickSz: String(i.tickSz), lotSz: String(i.lotSz),
+        })),
+      }), { status: 200 })
     }
     if (path.endsWith('/rubik/stat/contracts/open-interest-history')) {
       // Doğrulandı (canlı): satır = [ts, oi(kontrat), oiCcy(coin), oiUsd]; end = ts'den KESİN eski;
