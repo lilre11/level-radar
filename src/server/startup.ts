@@ -1,11 +1,12 @@
 import { existsSync, mkdirSync, readFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
+import type { DatabaseSync } from 'node:sqlite'
 import type { Hono } from 'hono'
 import { createApi } from './api/app.ts'
 import { Bus } from './bus.ts'
 import type { Config } from './config.ts'
 import { openDb } from './db/db.ts'
-import { kvSet } from './db/kv.ts'
+import { kvGet, kvSet } from './db/kv.ts'
 import { OkxFeed } from './feeds/okx/feed.ts'
 import { OkxRest, fetchInstrument } from './feeds/okx/rest.ts'
 import { ReconnectingSocket } from './feeds/socket.ts'
@@ -23,6 +24,11 @@ const NOTICE_PATH = join(ROOT, 'licenses', 'lightweight-charts-NOTICE.txt')
 const CONNECT_WAIT_MS = 10_000
 const RETRY_START_MS = 5_000
 const RETRY_MAX_MS = 60_000
+/** Bu süre içinde başlamış (ya da süren/sıradaki) bir yakalama varken WS yeniden bağlanması yakalama başlatmaz. */
+const BLIP_QUIET_MS = 60_000
+
+const nextRetryMs = (ms: number) => Math.min(ms * 2, RETRY_MAX_MS)
+const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 export interface StartDeps {
   fetchFn?: typeof fetch
@@ -50,6 +56,13 @@ function readLicenceNotice(): string {
   }
 }
 
+/** kv'deki son enstrüman bilgileri; her sembol için kayıt yoksa null. */
+function cachedInstruments(db: DatabaseSync, symbols: string[]): InstrumentInfo[] | null {
+  const cached = kvGet<InstrumentInfo[]>(db, 'instruments') ?? []
+  const list = symbols.map(s => cached.find(i => i.instId === s))
+  return list.every((i): i is InstrumentInfo => i !== undefined) ? list : null
+}
+
 /** İki OKX soketi de bağlanana ya da `ms` dolana kadar bekler. */
 function waitForConnections(bus: Bus, feed: OkxFeed, ms: number): Promise<void> {
   return new Promise(resolve => {
@@ -72,14 +85,51 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   if (cfg.dbPath !== ':memory:') mkdirSync(dirname(cfg.dbPath), { recursive: true })
   const db = openDb(cfg.dbPath)
 
+  let stopped = false
+
   // REST saati gerçek saat: hız sınırı kovası gerçek zamanla dolar.
   const rest = new OkxRest({ fetchFn: deps.fetchFn, sleep: deps.sleep })
-  const instruments: InstrumentInfo[] = []
+
+  /** Canlı enstrüman bilgisi; başarılıysa kv 'instruments' önbelleğine yazılır. */
+  const fetchInstruments = async (): Promise<InstrumentInfo[]> => {
+    const list: InstrumentInfo[] = []
+    for (const symbol of cfg.symbols) list.push(await fetchInstrument(rest, symbol))
+    kvSet(db, 'instruments', list)
+    return list
+  }
+  const unreachable = (err: unknown, ms: number) =>
+    console.error(`[başlangıç] OKX'e ulaşılamadı, ${ms / 1000} sn sonra yeniden denenecek: ${errText(err)}`)
+
+  let instrumentsTimer: ReturnType<typeof setTimeout> | null = null
+  /** `ms` bekleyip yeniden dener; her hatada bekleme 2 katına çıkar (en çok 60 sn). stop() bekleyen zamanlayıcıyı siler. */
+  const retryInstruments = async (ms: number): Promise<InstrumentInfo[]> => {
+    for (;;) {
+      await new Promise<void>(r => { instrumentsTimer = setTimeout(r, ms) })
+      instrumentsTimer = null
+      try {
+        return await fetchInstruments()
+      } catch (err) {
+        if (stopped) throw err
+        ms = nextRetryMs(ms)
+        unreachable(err, ms)
+      }
+    }
+  }
+
+  let instruments: InstrumentInfo[]
   try {
-    for (const symbol of cfg.symbols) instruments.push(await fetchInstrument(rest, symbol))
+    instruments = await fetchInstruments()
   } catch (err) {
-    db.close()
-    throw err
+    unreachable(err, RETRY_START_MS)
+    const cached = cachedInstruments(db, cfg.symbols)
+    if (cached) {
+      // Çevrimdışı açılış: kayıtlı bilgilerle hemen başla; canlı bilgi arka planda yalnızca önbelleği tazeler.
+      console.warn('[başlangıç] Kayıtlı enstrüman bilgileriyle başlanıyor')
+      instruments = cached
+      retryInstruments(RETRY_START_MS).catch(() => {})
+    } else {
+      instruments = await retryInstruments(RETRY_START_MS)
+    }
   }
 
   const bus = new Bus()
@@ -98,20 +148,28 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     licenceNotice: readLicenceNotice(), now,
   })
 
-  let stopped = false
   let engineStarted = false
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let retryMs = RETRY_START_MS
+  let pendingCatchUps = 0 // süren ya da sırada bekleyen
+  let lastCatchUpAt: number | null = null
   let markReady!: () => void
   const ready = new Promise<void>(r => { markReady = r })
 
   /** Eşzamanlı fırlatmayı reddedilmiş söze çevirir; gap satırları çağrı anında yazılır. */
-  const callCatchUp = (offlineFrom?: number): Promise<void> => {
+  const callCatchUp = (reason: string, offlineFrom?: number): Promise<void> => {
+    console.log(`[başlangıç] Yakalama başlıyor (${reason})`)
+    lastCatchUpAt = now()
+    pendingCatchUps++
+    let p: Promise<void>
     try {
-      return catchUp({ rest, db, bus, ingest, instruments, now, initialDays: deps.initialDays, offlineFrom })
+      p = catchUp({ rest, db, bus, ingest, instruments, now, initialDays: deps.initialDays, offlineFrom })
     } catch (err) {
-      return Promise.reject(err)
+      p = Promise.reject(err)
     }
+    const settled = () => { pendingCatchUps-- }
+    p.then(settled, settled)
+    return p
   }
 
   const scheduleRetry = () => {
@@ -119,9 +177,9 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     console.error(`[başlangıç] ${retryMs / 1000} sn sonra yeniden denenecek`)
     retryTimer = setTimeout(() => {
       retryTimer = null
-      sync()
+      sync('yeniden deneme')
     }, retryMs)
-    retryMs = Math.min(retryMs * 2, RETRY_MAX_MS)
+    retryMs = nextRetryMs(retryMs)
   }
 
   const follow = (p: Promise<void>) => {
@@ -142,19 +200,22 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   }
 
   /** Sonraki yakalamalar (yeniden deneme, uyanma, WS kopması): çağrıdan hemen sonra lastAlive tazelenir. */
-  const sync = (offlineFrom?: number) => {
+  const sync = (reason: string, offlineFrom?: number) => {
     if (stopped) return
-    const p = callCatchUp(offlineFrom)
+    const p = callCatchUp(reason, offlineFrom)
     kvSet(db, 'lastAlive', now())
     follow(p)
   }
 
-  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala.
+  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala. Uyanma (feed.reconnect) ya da
+  // yakın zamanda başlamış / süren / bekleyen bir yakalama varsa ikinci yakalama başlatılmaz.
+  const blipNeedsCatchUp = () => pendingCatchUps === 0 && retryTimer === null
+    && (lastCatchUpAt === null || now() - lastCatchUpAt >= BLIP_QUIET_MS)
   let bizSeen = false
   let bizUp = false
   const offStatus = bus.on('stream:status', s => {
     if (s.name !== 'okx:business') return
-    if (s.connected && !bizUp && bizSeen) sync()
+    if (s.connected && !bizUp && bizSeen && blipNeedsCatchUp()) sync('bağlantı')
     if (s.connected) bizSeen = true
     bizUp = s.connected
   })
@@ -163,7 +224,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   await waitForConnections(bus, feed, CONNECT_WAIT_MS)
 
   health.start() // geri doldurma ilerlemesi ilk yakalamadan itibaren görünsün
-  const first = callCatchUp()
+  const first = callCatchUp('açılış')
   const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: yeniden deneme eski lastAlive'ı görmez
   follow(first)
 
@@ -172,7 +233,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     console.log(`[başlangıç] Uyanma algılandı: ${Math.round((to - from) / 1000)} sn`)
     bus.emit('system:wake', { from, to })
     feed.reconnect()
-    sync(from)
+    sync('uyanma', from)
   })
 
   const api = createApi({
@@ -190,6 +251,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       stopHeartbeat()
       if (retryTimer !== null) clearTimeout(retryTimer)
       retryTimer = null
+      if (instrumentsTimer !== null) clearTimeout(instrumentsTimer)
+      instrumentsTimer = null
       offStatus()
       feed.stop()
       engine.stop()
