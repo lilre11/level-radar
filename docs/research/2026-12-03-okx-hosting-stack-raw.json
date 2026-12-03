@@ -1,0 +1,1127 @@
+[
+ {
+  "area": "okx_primary",
+  "summary": "OKX's v5 public API can be the main market-data source for BTC-USDT-SWAP and ETH-USDT-SWAP. It needs no key and costs nothing. Claims below come from the official docs and changelog, plus live REST and WebSocket tests run from this machine on 2026-12-03 between about 12:00 and 12:16 UTC. BTC fell from about 60.2k to about 51.0k during that window, so the market was stressed.\n\n**Candles**\n- `/api/v5/market/candles` returns only the latest 1,440 bars: about 24h at 1m and about 60 days at 1H.\n- `/api/v5/market/history-candles` goes back to listing: 1m to 2019-12-31, 1Dutc to 2020-01-01. 1s bars cover about 3 months.\n- Both endpoints return up to 300 bars per call. Rate limits are 40 and 20 requests per 2 seconds, per IP.\n- Use the `*utc` bars for day, week and month levels. The non-utc 1D and 1W bars open at 16:00 UTC.\n- `1Wutc` weeks start Monday 00:00 UTC.\n- The live WebSocket candle channels (`candle1m`, `candle1Dutc`, ...) exist only on `/ws/v5/business`. A closed candle is pushed with `confirm=1` about 1.2 s after the close.\n\n**Funding**\n- Funding settles every 8h for both coins (00:00, 08:00 and 16:00 UTC).\n- Funding history covers about 3 months.\n\n**Open interest**\n- Open interest is reported in contracts (`oi`), coins (`oiCcy`) and USD (`oiUsd`). Coins = contracts × ctVal; ctVal is 0.01 BTC and 0.1 ETH.\n- The Rubik per-instrument OI history keeps about 5 days at 5m, about 60 days at 1H, and goes back to 2024-01-01 at 1D.\n\n**Trades and volume profile**\n- `history-trades` covers about 3 months.\n- BTC-USDT-SWAP prints about 3M trades a day, so rebuilding volume profile from trades would take about 50 minutes of REST calls per day of history.\n- 1s history candles take about 30 s per day. Each bar's volCcyQuote/volCcy gives that second's average traded price.\n\n**Liquidations**\n- The `liquidation-orders` WebSocket channel is a sample. Over 86 s it showed 21 BTC records.\n- The REST liquidation endpoint was removed from the docs in April 2023 but still answers. It returned 306 BTC records for the same window and keeps about 24h.\n- Only 6 of the 21 WebSocket records appeared in the REST data, so neither feed is provably complete.\n\n**Connections**\n- Use port 443. The 8443 shutdown date (2026-10-31) has passed, but 8443 still connected on Dec 3 and sent notice 64010.\n- The recommended REST host is https://openapi.okx.com; www.okx.com stays supported.\n\n**Price difference vs Binance**\n- On daily UTC closes the difference is tiny: median −$0.10, p95 $10.\n- On 1m closes over the last 5 hours: median −$4, p95 $14.\n- Daily BTC highs and lows differed by up to $24–52. That gap is the reason to compute levels from OKX data.\n\n**Other findings**\n- OKX itself lists TradFi perps: US500, US100, SPY, QQQ, XAU, CL and others. SPX-USDT-SWAP is filed as crypto, so it is not the S&P index.\n- OKX has an economic calendar endpoint, but it needs an API key.\n\n**Gap recovery after the laptop sleeps** (anything missed for longer is lost; the WebSocket channels replay nothing):\n- Candles: 1m back to listing via history-candles; 1s about 3 months.\n- Trades: about 3 months.\n- Funding: about 3 months.\n- OI: 5m about 5 days, 1H about 60 days.\n- Liquidations: about 24h, and only through the undocumented REST endpoint.\n\n**What v1 needs from OKX**\n\nWebSocket `wss://ws.okx.com/ws/v5/public`, one connection, sending 'ping' every 25 s or less:\n- `tickers`, `mark-price`, `open-interest`, `funding-rate` and `trades` for BTC-USDT-SWAP and ETH-USDT-SWAP.\n- `liquidation-orders` with instType=SWAP. It has no instId filter, so filter on the client. Treat it as a sample.\n- Optional: `index-tickers` for BTC-USDT and ETH-USDT.\n\nWebSocket `wss://ws.okx.com/ws/v5/business`:\n- `candle1m` for both instruments. Build 5m, 15m, 1H, 4H, 1Dutc, 1Wutc and 1Mutc locally, or subscribe to them.\n- Optional: `mark-price-candle1m`.\n\nREST at https://openapi.okx.com, all public:\n- `/api/v5/public/instruments` for ctVal and tickSz.\n- `/api/v5/market/history-candles` for backfill at 1m, 1H, 1Dutc, 1Wutc and 1Mutc, plus 1s bars for the volume-profile backfill.\n- `/api/v5/market/candles` to fill short gaps.\n- `/api/v5/public/funding-rate` and `/api/v5/public/funding-rate-history`.\n- `/api/v5/public/open-interest`.\n- `/api/v5/rubik/stat/contracts/open-interest-history` for the OI backfill.\n- Optional: `/api/v5/rubik/stat/taker-volume-contract` and `/api/v5/rubik/stat/contracts/long-short-account-ratio-contract`.\n- Optional and undocumented: `/api/v5/public/liquidation-orders`.\n\n**Other sources**\n- Bybit `allLiquidation` remains the only documented, unsampled liquidation feed. Use it for liquidation-cluster alerts.\n- Hyperliquid is still needed for watched addresses. It is now optional for TradFi context, since OKX's own US500, US100 and XAU perps can serve.\n- The macro calendar needs either a free read-only OKX API key, which the user would create, or another free source.\n\nTwo checks were not completed. The scriptability of OKX's historical-data download could not be checked, because the POST to its internal endpoint was blocked by this session's permission check. The bulk trade-file format and publishing delay are unknown.",
+  "open_questions": [
+   "Is the user's OKX account on the Global site or on a regional one (TR, EEA, US/AU)? The docs say regional accounts must use their regional domain; market data looked identical across domains live.",
+   "Would the user create a free read-only OKX API key, needed for GET /api/v5/public/economic-calendar? The user must create it themselves. Otherwise a separate free macro-calendar source is needed.",
+   "Is OKX's historical-data download scriptable? Not verified: the POST to the internal /priapi/v5/broker/public/trade-data/download-link endpoint was blocked by this session's permission check. File format, publishing delay, VIP gating and file size are unknown. Testing needs the user's permission to call that endpoint and download a sample file.",
+   "How long will the undocumented REST /api/v5/public/liquidation-orders keep working, and what are its rate limit and completeness? It was delisted in 2023 and its output did not contain most of the WS records for the same window.",
+   "How is the liquidation-orders WS feed sampled per instrument? Live it was about 21 BTC records per 86 s against 306 from REST. The docs only say it is not the total.",
+   "When will port 8443 actually stop working? The announced 2026-10-31 shutdown has passed but it still accepted connections on 2026-12-03. Using port 443 avoids the question."
+  ],
+  "claims": [
+   {
+    "claim": "GET /api/v5/market/candles returns only the latest 1,440 bars. The limit is max 300 (default 100), the rate limit is 40 req/2s per IP, and rows are [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]. Live: limit=400 returned 300 rows. For 1m, after=now-23h returned 60 bars and after=now-25h returned 0, so about 24h. For 1H, after=now-59d returned 24 bars and after=now-60d returned 0, so about 60 days. For 1D, after=now-1300d returned 140 bars and after=now-1500d returned 0. Use it only to fill short gaps; use history-candles for backfill.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks ; curl \"https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1m&limit=300&after=<now-25h ms>\"",
+    "importance": "high"
+   },
+   {
+    "claim": "GET /api/v5/market/history-candles serves candles 'from recent years' (1s: last 3 months). The limit is max 300 (default 100) and the rate limit is 20 req/2s per IP. Live BTC-USDT-SWAP results: 1m returned 300 bars ending 2019-12-31T23:59Z for after=2020-01-01 and was empty for after=2019-12-01. 1m bars for 2025-12-03 (one year back) and 2021-06-12 were returned. The oldest 1D (UTC+8) bar is 2019-11-27T16:00Z and the oldest 1Dutc bar is 2020-01-01. 1s bars were still returned at now-95d. A one-year 1m backfill is about 1,752 requests, roughly 3 minutes at 10 req/s.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks-history ; curl \"https://www.okx.com/api/v5/market/history-candles?instId=BTC-USDT-SWAP&bar=1m&limit=300&after=1577836800000\"",
+    "importance": "high"
+   },
+   {
+    "claim": "The docs list these bar values: 1m/3m/5m/15m/30m/1H/2H/4H; UTC+8-aligned 6H/12H/1D/2D/3D/1W/1M/3M; UTC+0-aligned 6Hutc/12Hutc/1Dutc/2Dutc/3Dutc/1Wutc/1Mutc/3Mutc. history-candles also accepts 1s. Live: every listed value worked on /market/candles, including 1s. 6M, 1Y, 2W, 1Hutc and 4Hutc returned code 51000 'Parameter bar error'. Non-utc bars are UTC+8 aligned: the 1D bar opened 2026-12-02T16:00Z, the 1W bar 2026-11-29T16:00Z and the 6H bar 10:00Z. Daily, weekly and monthly levels (PDH/PDL, PWH/PWL) must therefore use 1Dutc/1Wutc/1Mutc. 1H, 2H and 4H are already UTC-aligned.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks ; curl \"https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1Dutc&limit=3\" (and bar=1D, 1W, 6M, 4Hutc)",
+    "importance": "high"
+   },
+   {
+    "claim": "1Wutc weeks start Monday 00:00 UTC. Live REST and the WS candle1Wutc channel gave the current week ts=1795996800000 (2026-11-30T00:00Z, a Monday). The oldest 1Wutc history bar is 2019-12-30T00:00Z, also a Monday. The current 1Mutc bar opened 2026-12-01T00:00Z and the 1Dutc bar 2026-12-03T00:00Z.",
+    "source_url": "curl \"https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1Wutc&limit=3\" ; wss://ws.okx.com:443/ws/v5/business subscribe {\"channel\":\"candle1Wutc\",\"instId\":\"BTC-USDT-SWAP\"}",
+    "importance": "high"
+   },
+   {
+    "claim": "The confirm field is 0 while a candle is still forming and 1 once it is complete. vol is in contracts, volCcy in base coin (BTC/ETH) and volCcyQuote in USDT. Live WS: the 12:06 1m candle pushed confirm=1 at 12:07:01.243Z, about 1.2 s after the close; mark-price-candle1m confirmed at 12:07:01.447Z. Close-based signals can trigger on the confirm=1 push.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-candlesticks-channel ; wss://ws.okx.com:443/ws/v5/business subscribe {\"channel\":\"candle1m\",\"instId\":\"BTC-USDT-SWAP\"}",
+    "importance": "high"
+   },
+   {
+    "claim": "The WS candlestick channels live only on /ws/v5/business. Channel names: candle3M, candle1M, candle1W, candle1D, candle2D, candle3D, candle5D, candle12H, candle6H, candle4H, candle2H, candle1H, candle30m, candle15m, candle5m, candle3m, candle1m, candle1s, candle3Mutc, candle1Mutc, candle1Wutc, candle1Dutc, candle2Dutc, candle3Dutc, candle5Dutc, candle12Hutc, candle6Hutc. Pushes come at most once per second. Live: subscribing to candle1m on /ws/v5/public failed with error 60018 ('wrong URL or channel'). On /business it worked, with 129 pushes in 70 s.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-candlesticks-channel ; wss://ws.okx.com:8443/ws/v5/public subscribe {\"channel\":\"candle1m\",\"instId\":\"BTC-USDT-SWAP\"}",
+    "importance": "high"
+   },
+   {
+    "claim": "Mark-price candles: the WS channels mark-price-candle<bar> are on /ws/v5/business and push at most once per second; live rows are [ts,o,h,l,c,confirm]. REST: GET /api/v5/market/mark-price-candles returns the latest 1,440 bars, limit 100, 20 req/2s. GET /api/v5/market/history-mark-price-candles covers recent years, limit 100. These accept fewer bar sizes than trade-price candles (no 2D/3D).",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-websocket-mark-price-candlesticks-channel ; https://www.okx.com/docs-v5/en/#public-data-rest-api-get-mark-price-candlesticks",
+    "importance": "low"
+   },
+   {
+    "claim": "GET /api/v5/public/funding-rate (rate limit 10 req/2s per IP+instId) returns: fundingRate (predicted rate for the upcoming settlement), fundingTime, nextFundingTime, settFundingRate and settState, premium, min/maxFundingRate, and method=current_period. nextFundingRate is '' because next_period is no longer supported. Live, the response also included prevFundingTime. For BTC: prevFundingTime 08:00Z, fundingTime 2026-12-03T16:00Z, nextFundingTime 2026-12-04T00:00Z, so the interval is 8h. ETH showed the same times. Funding caps are ±0.375% for BTC and ±0.75% for ETH. The docs say the interval is 'typically 8 hours but may be adjusted', so derive it from nextFundingTime − fundingTime.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate ; curl \"https://www.okx.com/api/v5/public/funding-rate?instId=BTC-USDT-SWAP\"",
+    "importance": "high"
+   },
+   {
+    "claim": "GET /api/v5/public/funding-rate-history returns up to 3 months of data, limit max 400, rate limit 10 req/2s per IP+instId; fields fundingRate, realizedRate, fundingTime. Live BTC-USDT-SWAP: 276 records from 2026-09-02T16:00Z to 2026-12-03T08:00Z, all 8h apart. Paging past the oldest record, or after=now-1y, returned empty. The historical-data page offers funding history from March 2022.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate-history ; curl \"https://www.okx.com/api/v5/public/funding-rate-history?instId=BTC-USDT-SWAP&limit=400\"",
+    "importance": "medium"
+   },
+   {
+    "claim": "The WS funding-rate channel is on /ws/v5/public and pushes every 30–90 s, with the same fields as REST. Live: one push arrived right after subscribing.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-websocket-funding-rate-channel ; wss://ws.okx.com:8443/ws/v5/public subscribe {\"channel\":\"funding-rate\",\"instId\":\"BTC-USDT-SWAP\"}",
+    "importance": "medium"
+   },
+   {
+    "claim": "GET /api/v5/public/open-interest (20 req/2s per IP+instId) returns oi (contracts), oiCcy (coin) and oiUsd. Live BTC-USDT-SWAP: oi 3,810,458.67 contracts, oiCcy 38,104.5867 BTC (= oi × ctVal 0.01), oiUsd about $2.00B. ETH-USDT-SWAP: 8,001,014.98 contracts, 800,101.498 ETH (ctVal 0.1), about $1.217B. The WS open-interest channel on /public pushes 'every 3 seconds when there are updates'. Live: 4 pushes in 25 s, 1.7–13.2 s apart.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-open-interest ; curl \"https://www.okx.com/api/v5/public/open-interest?instType=SWAP&instId=BTC-USDT-SWAP\" ; https://www.okx.com/docs-v5/en/#public-data-websocket-open-interest-channel",
+    "importance": "high"
+   },
+   {
+    "claim": "Instrument specs from GET /api/v5/public/instruments. BTC-USDT-SWAP: ctVal 0.01 BTC, tickSz 0.1, lotSz/minSz 0.01, settleCcy USDT. ETH-USDT-SWAP: ctVal 0.1 ETH, tickSz 0.01. Trade sz (REST and WS) and liquidation sz are in contracts; multiply by ctVal to get coin. Candle volCcy is already in coin.",
+    "source_url": "curl \"https://www.okx.com/api/v5/public/instruments?instType=SWAP&instId=BTC-USDT-SWAP\" ; https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-trades",
+    "importance": "medium"
+   },
+   {
+    "claim": "The per-instrument OI history is GET /api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP. No auth is needed. Rate limit 10 req/2s per IP+instId, limit max 100, latest 1,440 entries. Periods: 5m/15m/30m/1H/2H/4H, UTC+8 6H..3M and UTC+0 6Hutc..3Mutc. Rows are [ts, oi contracts, oiCcy, oiUsd]. Live depth: at 5m, end=now-4d returned data and end=now-6d was empty, so about 5 days. At 1H, end=now-59d returned 24 rows and end=now-61d was empty, so about 60 days. At 1D the oldest row was 2023-12-31T16:00Z, matching the documented 'up to January 1, 2024'.",
+    "source_url": "https://www.okx.com/docs-v5/en/#trading-statistics-rest-api-get-contract-open-interest-history ; curl \"https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP&period=5m&end=<now-6d ms>\"",
+    "importance": "high"
+   },
+   {
+    "claim": "Rubik ccy-level endpoints sum all of a coin's contracts: /rubik/stat/contracts/open-interest-volume?ccy=BTC ([ts, OI USD, volume USD]), /rubik/stat/contracts/long-short-account-ratio and /rubik/stat/taker-volume. Rate limit 5 req/2s. Depth: 5m covers 2 days, 1H 30 days, 1D 180 days. Live: ccy=BTC OI was $2.936B against $2.0B for BTC-USDT-SWAP alone. For instrument signals, use the per-instId endpoints instead: /rubik/stat/taker-volume-contract (unit 0=crypto, 1=contracts, 2=USD; [ts,sellVol,buyVol]), /rubik/stat/contracts/long-short-account-ratio-contract, and the top-trader account/position ratio endpoints. All returned 100 rows at 5m live.",
+    "source_url": "https://www.okx.com/docs-v5/en/#trading-statistics-rest-api-get-contracts-open-interest-and-volume ; curl \"https://www.okx.com/api/v5/rubik/stat/contracts/open-interest-volume?ccy=BTC&period=5m\" ; curl \"https://www.okx.com/api/v5/rubik/stat/taker-volume-contract?instId=BTC-USDT-SWAP&period=5m&unit=0\"",
+    "importance": "medium"
+   },
+   {
+    "claim": "There are two WS trade channels. 'trades' on /ws/v5/public sends one aggregated message per taker order, price and source; count says how many fills it covers and tradeId is the last one. 'trades-all' on /ws/v5/business sends one message per trade. Volume totals are the same either way, so 'trades' is enough for a volume profile. Live (volatile market): 'trades' sent 3,100 messages in 25 s; 'trades-all' sent 17,343 in 70 s (about 250/s). Aggregate trades into price bins in memory instead of storing raw rows.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-trades-channel ; https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-all-trades-channel ; wss://ws.okx.com/ws/v5/business subscribe {\"channel\":\"trades-all\",\"instId\":\"BTC-USDT-SWAP\"}",
+    "importance": "medium"
+   },
+   {
+    "claim": "REST trades: GET /api/v5/market/trades returns up to 500 recent trades (100 req/2s). GET /api/v5/market/history-trades covers the last 3 months; limit is max 100, type=1 pages by tradeId and type=2 by timestamp, rate limit 20 req/2s. Live: type=2 after=now-89d returned data and now-92d was empty. tradeId went from 2,898,268,220 (2026-09-05) to 3,169,299,933 (2026-12-03), about 3.0M BTC-USDT-SWAP trades a day. That is about 30,500 requests, or about 51 minutes at 10 req/s, per day of history, which is impractical for volume-profile backfill. Instead use 1s history-candles: 288 requests a day, about 30 s. Each bar's volCcyQuote/volCcy is that second's average traded price; for example 77,720.38667/1.485 = 52,336.96, inside the bar's 52,334.8–52,339.3 range.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-trades-history ; curl \"https://www.okx.com/api/v5/market/history-trades?instId=BTC-USDT-SWAP&type=2&after=<now-92d ms>&limit=100\"",
+    "importance": "high"
+   },
+   {
+    "claim": "OKX's historical-data page lists: tick-level trade history from September 2021, candlesticks from July 2023, perpetual funding rates from March 2022, L2 order book from March 2023, and borrowing rates from December 2021. Download buttons are rendered by JavaScript. Per the page's JS bundle, they call an internal, undocumented POST endpoint, /priapi/v5/broker/public/trade-data/download-link. Its body carries module (1=trades, 2=candles, 3=funding, 4/5=order book 400/5000 levels), instType, instFamilyList and a dateQuery with daily or monthly aggregation. The bundle also calls /priapi/v5/broker/user/isVip, so some downloads may be gated. This is not an official API. I did not call it: this session's permission check blocked the POST.",
+    "source_url": "https://www.okx.com/historical-data ; https://www.okx.com/cdn/assets/okfe/broker-center/assets/brokerHistory-DF7doxYI.js",
+    "importance": "medium"
+   },
+   {
+    "claim": "The WS liquidation-orders channel is on /ws/v5/public. Its argument is instType only (SWAP, FUTURES, MARGIN, OPTION), with no instId filter. The docs say it 'doesn't represent the total number of liquidations on OKX' and that updates may arrive out of order. Fields: instId, uly, details[side, posSide, bkPx, sz (contracts), bkLoss, ts]. Live: 442 messages in 90 s across all SWAP instruments; BTC-USDT-SWAP had 21 records totalling 513.9 contracts (about 5.1 BTC) in an 86 s window.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-websocket-liquidation-orders-channel ; wss://ws.okx.com/ws/v5/public subscribe {\"channel\":\"liquidation-orders\",\"instType\":\"SWAP\"}",
+    "importance": "high"
+   },
+   {
+    "claim": "The changelog entry for 2023-04-03 says the REST endpoint GET /api/v5/public/liquidation-orders was delisted from the docs and REST access would end by April 2023. On 2026-12-03 it still returned code 0. It requires state=filled; without it the response is 50014 'Parameter state can not be empty'. It takes uly or instFamily, limit 100, and after/before paging, and the response includes totalLoss. History depth was about 24h: after=now-23h returned 14 records back to 2026-12-02T12:18Z, and after=now-24h was empty. In the same 86 s window it returned 306 BTC records (5,499 contracts, about 55 BTC) against 21 from WS. Only 6 of the 21 WS records matched a REST record exactly, so REST is not a superset and neither feed is provably complete. The rate limit is undocumented; 25 rapid calls did not error. Treat it as an optional supplement that may disappear without notice, not as a dependency.",
+    "source_url": "https://www.okx.com/docs-v5/log_en/#2023-04-03 ; curl \"https://www.okx.com/api/v5/public/liquidation-orders?instType=SWAP&uly=BTC-USDT&state=filled&limit=100&after=<now-23h ms>\"",
+    "importance": "high"
+   },
+   {
+    "claim": "The tickers channel (/ws/v5/public) pushes at most once per 100 ms, triggered by a trade or a best bid/ask change. Fields: last, lastSz, askPx, askSz, bidPx, bidSz, open24h, high24h, low24h, volCcy24h, vol24h, sodUtc0, sodUtc8, ts. Live: 175 messages in 25 s, median gap 109 ms. The mark-price channel pushes every 200 ms on change and every 10 s otherwise; live median gap 201 ms. The index-tickers channel (instId BTC-USDT) pushes every 100 ms on change and once a minute otherwise; live median gap 107 ms.",
+    "source_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-tickers-channel ; https://www.okx.com/docs-v5/en/#public-data-websocket-mark-price-channel ; https://www.okx.com/docs-v5/en/#public-data-websocket-index-tickers-channel",
+    "importance": "medium"
+   },
+   {
+    "claim": "WebSocket connection rules: at most 3 connection requests per second per IP, and at most 480 subscribe, unsubscribe or login requests per connection per hour. A connection breaks if nothing is subscribed or no data is pushed for more than 30 s. The fix is to send the text 'ping' when nothing has arrived for N < 30 s and expect 'pong'. Subscribe args may total at most 64 KB. An event=notice with code 64008 arrives 60 s before a disconnect for a service upgrade. Public REST rate limits are per IP; exceeding one returns error 50011. Live: 'ping' got 'pong' back within about 1 s.",
+    "source_url": "https://www.okx.com/docs-v5/en/#overview-websocket-connect ; https://www.okx.com/docs-v5/en/#overview-websocket-notification ; https://www.okx.com/docs-v5/en/#overview-rate-limits",
+    "importance": "high"
+   },
+   {
+    "claim": "Production endpoints: wss://ws.okx.com/ws/v5/public and wss://ws.okx.com/ws/v5/business. Demo is wspap.okx.com. Since the 2026-05-20 changelog the recommended REST base is https://openapi.okx.com; www.okx.com 'will continue to work and will not be deprecated'. Live: both REST hosts answered with HTTP 200.",
+    "source_url": "https://www.okx.com/docs-v5/en/#overview-production-trading-services ; https://www.okx.com/docs-v5/log_en/#2026-05-20-new-rest-api-domain-openapi-okx-com",
+    "importance": "medium"
+   },
+   {
+    "claim": "Port 8443: the changelog (last updated 2026-10-22) says public-internet WebSocket connections on 8443 stop on 2026-10-31, after which 8443 'will fail'. The fix is to drop :8443 (wss uses 443). Live on 2026-12-03, wss://ws.okx.com:8443/ws/v5/public still connected and sent event=notice code 64010 ('WebSocket port 8443 will be retired soon'). Port 443 worked for both /public and /business. Hard-code URLs with no port.",
+    "source_url": "https://www.okx.com/docs-v5/log_en/#upcoming-changes-websocket-port-8443-discontinuation ; wss://ws.okx.com:8443/ws/v5/public (live notice 64010)",
+    "importance": "medium"
+   },
+   {
+    "claim": "Regional domains: per the docs, US and AU accounts must use us.okx.com and EU accounts eea.okx.com, and openapi.okx.com does not work for them. tr.okx.com is listed as a regional domain. Live: us, eea and tr.okx.com all served BTC-USDT-SWAP with ctVal 0.01 and the same open24h (60039.9) and high24h (60179.8) as global, which points to the same order book.",
+    "source_url": "https://www.okx.com/docs-v5/en/#overview ; curl \"https://tr.okx.com/api/v5/market/ticker?instId=BTC-USDT-SWAP\" (also us./eea.)",
+    "importance": "medium"
+   },
+   {
+    "claim": "OKX BTC-USDT-SWAP vs Binance USDⓈ-M BTCUSDT. Matched 1Dutc candles over 30 days: close difference median −$0.10, p95 |diff| $10.2. Daily highs differed by −$24 to +$30 and daily lows by −$27 to +$52. Matched 1m candles over the last 5 h: close median −$4.1, p95 |diff| $13.7, low extremes −$46 to +$37. Twenty live REST snapshots taken during the selloff: mean −$16 (about −3 bps), range −$55 to +$23. ETH: 1m close p95 $0.29, daily-low differences up to $1.58. Closes agree within a few dollars, but wicks and extremes differ by tens of dollars. That is why touches, sweeps and PDH/PDL should be computed from OKX data.",
+    "source_url": "curl \"https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1Dutc&limit=30\" vs curl \"https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1d&limit=30\"",
+    "importance": "high"
+   },
+   {
+    "claim": "OKX has a macro calendar: GET /api/v5/public/economic-calendar returns date, region, event, actual, previous, forecast and importance. It requires authentication; live without a key it returned 50103 'Request header OK-ACCESS-KEY can not be empty'. The last 3 months are free; older data needs VIP1. Rate limit is 1 req/5s. The WS economic-calendar channel on /business requires login and VIP1 or higher.",
+    "source_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-economic-calendar-data ; https://www.okx.com/docs-v5/en/#public-data-websocket-economic-calendar-channel ; curl \"https://www.okx.com/api/v5/public/economic-calendar?limit=2\"",
+    "importance": "medium"
+   },
+   {
+    "claim": "OKX lists TradFi perpetuals itself. instCategory 3 (stocks) has 245 SWAPs, including US500-USDT-SWAP, US100-USDT-SWAP, SPY, QQQ, IWM and TLT. instCategory 4 (commodities) has 9: XAU, XAG, CL, BZ, NG, XCU, XPT, XPD and H100. Live XAU-USDT-SWAP last was 3740.7. SPX-USDT-SWAP is category 1 (crypto), so it is not the S&P 500. TradFi context such as US500 or gold moves can therefore come from OKX; Hyperliquid's xyz dex is optional for that.",
+    "source_url": "curl \"https://www.okx.com/api/v5/public/instruments?instType=SWAP\" ; https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments",
+    "importance": "medium"
+   },
+   {
+    "claim": "How far back you can recover after the laptop sleeps. Candles: 1m via history-candles back to listing; 1s about 3 months; /candles alone keeps only 1,440 bars. Trades (history-trades): about 3 months. Funding history: about 3 months. Rubik OI: 5m about 5 days, 1H about 60 days, 1D since 2024-01-01. Liquidations: about 24h, and only via the undocumented REST endpoint. Live OI, funding and ticker values are recoverable only as these snapshots and histories. WS channels replay nothing, so liquidation events missed for more than about 24h are lost for good.",
+    "source_url": "curl probes listed in the claims above (history-candles, history-trades, funding-rate-history, rubik open-interest-history, public/liquidation-orders)",
+    "importance": "high"
+   },
+   {
+    "claim": "Minimal OKX set for v1. WS public (wss://ws.okx.com/ws/v5/public): tickers, mark-price, open-interest, funding-rate and trades for BTC-USDT-SWAP and ETH-USDT-SWAP, plus liquidation-orders with instType=SWAP, filtered on the client and treated as a sample. WS business (wss://ws.okx.com/ws/v5/business): candle1m for both instruments; build higher timeframes locally or subscribe candle1Dutc/candle1Wutc. REST (https://openapi.okx.com): public/instruments, market/history-candles (1m, 1H, 1Dutc, 1Wutc, 1Mutc, and 1s for the volume profile), market/candles, public/funding-rate, public/funding-rate-history, public/open-interest, rubik/stat/contracts/open-interest-history; optionally rubik taker-volume-contract and long-short-account-ratio-contract. Still needed from other sources: Bybit allLiquidation for the unsampled liquidation stream, and Hyperliquid for watched-address alerts. TradFi can come from OKX's own perps. The macro calendar needs an OKX API key or another free source.",
+    "source_url": "https://www.okx.com/docs-v5/en/",
+    "importance": "high"
+   }
+  ],
+  "verified": [
+   {
+    "claim": "GET /api/v5/market/candles returns only the latest 1,440 bars. The limit is max 300 (default 100), the rate limit is 40 req/2s per IP, and rows are [ts,o,h,l,c,vol,volCcy,volCcyQuote,confirm]. Live: limit=400 returned 300 rows. For 1m, after=now-23h returned 60 bars and after=now-25h returned 0, so about 24h. For 1H, after=now-59d returned 24 bars and after=now-60d returned 0, so about 60 days. For 1D, after=now-1300d returned 140 bars and after=now-1500d returned 0. Use it only to fill short gaps; use history-candles for backfill.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks",
+    "note": "The docs say 'latest 1,440 data entries', max 300, default 100, 40 req/2s with an IP rule, and give the 9-field row order. Re-probed live on 2026-12-03 and the results matched: limit=400 returned 300 rows and the default returned 100. For 1m, now-23h gave 60 bars and now-24h and now-25h were empty. For 1H, now-59d gave 24 bars and now-60d was empty. For 1D, now-1300d gave 140 bars, now-1400d gave 40, and now-1500d was empty."
+   },
+   {
+    "claim": "GET /api/v5/market/history-candles serves candles 'from recent years' (1s: last 3 months). The limit is max 300 (default 100) and the rate limit is 20 req/2s per IP. Live BTC-USDT-SWAP results: 1m returned 300 bars ending 2019-12-31T23:59Z for after=2020-01-01 and was empty for after=2019-12-01. 1m bars for 2025-12-03 (one year back) and 2021-06-12 were returned. The oldest 1D (UTC+8) bar is 2019-11-27T16:00Z and the oldest 1Dutc bar is 2020-01-01. 1s bars were still returned at now-95d. A one-year 1m backfill is about 1,752 requests, roughly 3 minutes at 10 req/s.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks-history",
+    "note": "The docs say 'from recent years (It is last 3 months supported for 1s candlestick)', max 300, default 100, 20 req/2s with an IP rule. All live results reproduced. Extra findings: the earliest 1m bar is 2019-12-16T06:09Z, and 1s bars were still returned at now-100d. The math checks out: 525,600 bars / 300 = 1,752 requests, about 175 s at 10 req/s."
+   },
+   {
+    "claim": "The docs list these bar values: 1m/3m/5m/15m/30m/1H/2H/4H; UTC+8-aligned 6H/12H/1D/2D/3D/1W/1M/3M; UTC+0-aligned 6Hutc/12Hutc/1Dutc/2Dutc/3Dutc/1Wutc/1Mutc/3Mutc. history-candles also accepts 1s. Live: every listed value worked on /market/candles, including 1s. 6M, 1Y, 2W, 1Hutc and 4Hutc returned code 51000 'Parameter bar error'. Non-utc bars are UTC+8 aligned: the 1D bar opened 2026-12-02T16:00Z, the 1W bar 2026-11-29T16:00Z and the 6H bar 10:00Z. Daily, weekly and monthly levels (PDH/PDL, PWH/PWL) must therefore use 1Dutc/1Wutc/1Mutc. 1H, 2H and 4H are already UTC-aligned.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-candlesticks",
+    "note": "Reproduced live. Every documented bar worked, including 1s on /market/candles. 6M, 1Y, 2W, 1Hutc, 2Hutc, 4Hutc and 6Mutc all returned 51000. The 1D bar opened 12-02T16:00Z, 1W 11-29T16:00Z, 6H 10:00Z and 4H 12:00Z/08:00Z, so 1H/2H/4H are UTC-aligned. 5D and 5Dutc were also accepted on REST even though the REST docs bar list omits them."
+   },
+   {
+    "claim": "1Wutc weeks start Monday 00:00 UTC. Live REST and the WS candle1Wutc channel gave the current week ts=1795996800000 (2026-11-30T00:00Z, a Monday). The oldest 1Wutc history bar is 2019-12-30T00:00Z, also a Monday. The current 1Mutc bar opened 2026-12-01T00:00Z and the 1Dutc bar 2026-12-03T00:00Z.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1Wutc&limit=3",
+    "note": "Reproduced live. REST 1Wutc ts0 was 2026-11-30T00:00Z, and the WS candle1Wutc push on /business had ts 1795996800000. The oldest 1Wutc history bar is 2019-12-30T00:00Z. 1Mutc ts0 was 2026-12-01T00:00Z and 1Dutc ts0 2026-12-03T00:00Z. 2026-12-03 is a Thursday, so 11-30 is a Monday."
+   },
+   {
+    "claim": "The confirm field is 0 while a candle is still forming and 1 once it is complete. vol is in contracts, volCcy in base coin (BTC/ETH) and volCcyQuote in USDT. Live WS: the 12:06 1m candle pushed confirm=1 at 12:07:01.243Z, about 1.2 s after the close; mark-price-candle1m confirmed at 12:07:01.447Z. Close-based signals can trigger on the confirm=1 push.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-candlesticks-channel",
+    "note": "The docs define confirm 0/1 and the vol/volCcy/volCcyQuote units as stated. In my own run, the 12:20 1m candle pushed confirm=1 at 12:21:00.887Z (about 0.9 s after close), and mark-price-candle1m confirmed at 12:21:00.947Z. That is the same order of delay. The exact timestamps in the claim are from a different session."
+   },
+   {
+    "claim": "The WS candlestick channels live only on /ws/v5/business. Channel names: candle3M, candle1M, candle1W, candle1D, candle2D, candle3D, candle5D, candle12H, candle6H, candle4H, candle2H, candle1H, candle30m, candle15m, candle5m, candle3m, candle1m, candle1s, candle3Mutc, candle1Mutc, candle1Wutc, candle1Dutc, candle2Dutc, candle3Dutc, candle5Dutc, candle12Hutc, candle6Hutc. Pushes come at most once per second. Live: subscribing to candle1m on /ws/v5/public failed with error 60018 ('wrong URL or channel'). On /business it worked, with 129 pushes in 70 s.",
+    "verdict": "corrected",
+    "corrected_claim": "The WS candlestick channels are on /ws/v5/business only, and the channel name list is exactly as documented (candle3M ... candle6Hutc, including candle1s and candle5D/5Dutc). The docs say 'the fastest interval 1 second', but live pushes arrive about twice per second per channel and instId. In two runs, BTC candle1m pushed 148 times in 75 s and 139 times in 70 s, and ETH 126 times in 70 s, with median gaps of 480-540 ms. Do not assume at most 1 push per second; throttle or dedupe on the client. Subscribing candle1m on /ws/v5/public (port 443 or 8443) fails with error 60018 'Subscribe failed, wrong URL or channel'.",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-candlesticks-channel",
+    "note": "The claim's own figure, 129 pushes in 70 s, already contradicts 'at most once per second'. In the payloads, no push was a duplicate of the previous one, and each push carried a single row."
+   },
+   {
+    "claim": "GET /api/v5/public/funding-rate (rate limit 10 req/2s per IP+instId) returns: fundingRate (predicted rate for the upcoming settlement), fundingTime, nextFundingTime, settFundingRate and settState, premium, min/maxFundingRate, and method=current_period. nextFundingRate is '' because next_period is no longer supported. Live, the response also included prevFundingTime. For BTC: prevFundingTime 08:00Z, fundingTime 2026-12-03T16:00Z, nextFundingTime 2026-12-04T00:00Z, so the interval is 8h. ETH showed the same times. Funding caps are ±0.375% for BTC and ±0.75% for ETH. The docs say the interval is 'typically 8 hours but may be adjusted', so derive it from nextFundingTime − fundingTime.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate",
+    "note": "The docs give 10 req/2s with an 'IP + Instrument ID' rule and contain the quoted interval sentence. Live, both BTC and ETH returned prevFundingTime 08:00Z, fundingTime 16:00Z and nextFundingTime 12-04T00:00Z. min/max were ±0.00375 for BTC and ±0.0075 for ETH, method was current_period, and nextFundingRate was \"\". The response also includes formulaType, impactValue and interestRate."
+   },
+   {
+    "claim": "GET /api/v5/public/funding-rate-history returns up to 3 months of data, limit max 400, rate limit 10 req/2s per IP+instId; fields fundingRate, realizedRate, fundingTime. Live BTC-USDT-SWAP: 276 records from 2026-09-02T16:00Z to 2026-12-03T08:00Z, all 8h apart. Paging past the oldest record, or after=now-1y, returned empty. The historical-data page offers funding history from March 2022.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-funding-rate-history",
+    "note": "Reproduced exactly live (276 records, all 8h gaps, empty pages beyond). The page's March 2022 date is the date-picker minimum in the page bundle (FUNDING_RATES -> 2022-03-01). The official GET /api/v5/public/market-data-history (module=3) actually listed BTC-USDT-SWAP funding files for 2021-09 and from 2022-01 onward."
+   },
+   {
+    "claim": "The WS funding-rate channel is on /ws/v5/public and pushes every 30–90 s, with the same fields as REST. Live: one push arrived right after subscribing.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-websocket-funding-rate-channel",
+    "note": "The docs say 'Data will be pushed in 30s to 90s' on /ws/v5/public. Live, the first push came immediately after subscribing with the same 17 fields as REST, including prevFundingTime. The second push came 28.5 s later."
+   },
+   {
+    "claim": "GET /api/v5/public/open-interest (20 req/2s per IP+instId) returns oi (contracts), oiCcy (coin) and oiUsd. Live BTC-USDT-SWAP: oi 3,810,458.67 contracts, oiCcy 38,104.5867 BTC (= oi × ctVal 0.01), oiUsd about $2.00B. ETH-USDT-SWAP: 8,001,014.98 contracts, 800,101.498 ETH (ctVal 0.1), about $1.217B. The WS open-interest channel on /public pushes 'every 3 seconds when there are updates'. Live: 4 pushes in 25 s, 1.7–13.2 s apart.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-open-interest",
+    "note": "The docs give 20 req/2s with an 'IP + Instrument ID' rule, and the WS doc says 'pushed every 3 seconds when there are updates'. The live values were snapshots and have since moved. At 12:22Z BTC was 3,707,259 contracts / 37,072.59 BTC / about $1.93B, and ETH 7,749,543 / 774,954 ETH / about $1.17B. oiCcy = oi × ctVal held. My WS run got 8 pushes in 75 s with gaps of 1.2-19.9 s."
+   },
+   {
+    "claim": "Instrument specs from GET /api/v5/public/instruments. BTC-USDT-SWAP: ctVal 0.01 BTC, tickSz 0.1, lotSz/minSz 0.01, settleCcy USDT. ETH-USDT-SWAP: ctVal 0.1 ETH, tickSz 0.01. Trade sz (REST and WS) and liquidation sz are in contracts; multiply by ctVal to get coin. Candle volCcy is already in coin.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-trades",
+    "note": "Live instruments: BTC ctVal 0.01 BTC, tickSz 0.1, lotSz/minSz 0.01, settleCcy USDT. ETH ctVal 0.1 ETH, tickSz 0.01, lotSz/minSz 0.01. Both have instCategory 1 and listTime 2019-11-12. The docs for REST trades, WS trades and liquidation sz say 'For FUTURES/SWAP... the unit is contract'. Candle volCcy is in base currency for derivatives."
+   },
+   {
+    "claim": "The per-instrument OI history is GET /api/v5/rubik/stat/contracts/open-interest-history?instId=BTC-USDT-SWAP. No auth is needed. Rate limit 10 req/2s per IP+instId, limit max 100, latest 1,440 entries. Periods: 5m/15m/30m/1H/2H/4H, UTC+8 6H..3M and UTC+0 6Hutc..3Mutc. Rows are [ts, oi contracts, oiCcy, oiUsd]. Live depth: at 5m, end=now-4d returned data and end=now-6d was empty, so about 5 days. At 1H, end=now-59d returned 24 rows and end=now-61d was empty, so about 60 days. At 1D the oldest row was 2023-12-31T16:00Z, matching the documented 'up to January 1, 2024'.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#trading-statistics-rest-api-get-contract-open-interest-history",
+    "note": "The docs say 'latest 1,440 data entries', 10 req/2s with an IP + Instrument ID rule, max 100, [ts, oi, oiCcy, oiUsd], and 'For period=1D ... up to January 1, 2024'. Live: 5m data ended between now-4.9d and now-5d. 1H had data at now-59d and none at now-60d. The oldest 1D row was 2023-12-31T16:00Z. limit=200 returned 100. 1Hutc was rejected (51000)."
+   },
+   {
+    "claim": "Rubik ccy-level endpoints sum all of a coin's contracts: /rubik/stat/contracts/open-interest-volume?ccy=BTC ([ts, OI USD, volume USD]), /rubik/stat/contracts/long-short-account-ratio and /rubik/stat/taker-volume. Rate limit 5 req/2s. Depth: 5m covers 2 days, 1H 30 days, 1D 180 days. Live: ccy=BTC OI was $2.936B against $2.0B for BTC-USDT-SWAP alone. For instrument signals, use the per-instId endpoints instead: /rubik/stat/taker-volume-contract (unit 0=crypto, 1=contracts, 2=USD; [ts,sellVol,buyVol]), /rubik/stat/contracts/long-short-account-ratio-contract, and the top-trader account/position ratio endpoints. All returned 100 rows at 5m live.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#trading-statistics-rest-api-get-contracts-open-interest-and-volume",
+    "note": "The docs give the 2-day/30-day/180-day granularity limits, 5 req/2s, and [ts,oi,vol] in USD. Live, a 5m request beyond 2 days and a 1H request beyond 30 days returned 50030 'Illegal time range', and 1D returned 180 rows. ccy=BTC OI was $2.888B at the time against $1.93B for the single swap (a snapshot difference). taker-volume also needs instType (SPOT/CONTRACTS). All four per-instId endpoints returned 100 rows at 5m."
+   },
+   {
+    "claim": "There are two WS trade channels. 'trades' on /ws/v5/public sends one aggregated message per taker order, price and source; count says how many fills it covers and tradeId is the last one. 'trades-all' on /ws/v5/business sends one message per trade. Volume totals are the same either way, so 'trades' is enough for a volume profile. Live (volatile market): 'trades' sent 3,100 messages in 25 s; 'trades-all' sent 17,343 in 70 s (about 250/s). Aggregate trades into price bins in memory instead of storing raw rows.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-trades-channel",
+    "note": "The docs aggregation rules match. Live, over an aligned tradeId range of 40,959 contiguous IDs, 'trades' sent 23,568 messages with sum(count)=40,959 and sz 112,466.64. 'trades-all' sent 40,959 messages with sz 112,466.64, identical volume, and there were no tradeId gaps. Message rates depend on the market: during this selloff it was about 350/s for 'trades' and about 600/s for 'trades-all'."
+   },
+   {
+    "claim": "REST trades: GET /api/v5/market/trades returns up to 500 recent trades (100 req/2s). GET /api/v5/market/history-trades covers the last 3 months; limit is max 100, type=1 pages by tradeId and type=2 by timestamp, rate limit 20 req/2s. Live: type=2 after=now-89d returned data and now-92d was empty. tradeId went from 2,898,268,220 (2026-09-05) to 3,169,299,933 (2026-12-03), about 3.0M BTC-USDT-SWAP trades a day. That is about 30,500 requests, or about 51 minutes at 10 req/s, per day of history, which is impractical for volume-profile backfill. Instead use 1s history-candles: 288 requests a day, about 30 s. Each bar's volCcyQuote/volCcy is that second's average traded price; for example 77,720.38667/1.485 = 52,336.96, inside the bar's 52,334.8–52,339.3 range.",
+    "verdict": "corrected",
+    "corrected_claim": "GET /api/v5/market/trades returns up to 500 recent trades (100 req/2s per IP). GET /api/v5/market/history-trades covers about the last 3 months: type=2 after=now-89d returned data, and now-90d and now-92d were empty. type=1 pages by tradeId and type=2 by timestamp, at 20 req/2s per IP. The docs say limit max 100, but live it returned up to 300 unique, contiguous trades per request (limit=500 or 1000 gave 300); this is undocumented and should not be relied on. BTC-USDT-SWAP tradeIds are contiguous per instrument. They average about 3.05M trades/day over the last 89 days, but about 10M in the last 24h of the selloff. One day of trade history therefore costs about 10k-33k requests (300 or 100 per call), or about 17-56 min at 10 req/s on an average day and far more on volatile days. That is impractical next to 1s history-candles: 288 requests/day, about 30 s. For days older than the REST window, the official GET /api/v5/public/market-data-history (module=1) lists daily or monthly trade zip files instead. volCcyQuote/volCcy of a 1s bar is that second's volume-weighted average price; bars with vol=0 give NaN.",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-get-trades-history",
+    "note": "Verified live that the VWAP falls inside [l,h] for 1s bars. The claim's specific tradeId and VWAP example numbers are from a different moment."
+   },
+   {
+    "claim": "OKX's historical-data page lists: tick-level trade history from September 2021, candlesticks from July 2023, perpetual funding rates from March 2022, L2 order book from March 2023, and borrowing rates from December 2021. Download buttons are rendered by JavaScript. Per the page's JS bundle, they call an internal, undocumented POST endpoint, /priapi/v5/broker/public/trade-data/download-link. Its body carries module (1=trades, 2=candles, 3=funding, 4/5=order book 400/5000 levels), instType, instFamilyList and a dateQuery with daily or monthly aggregation. The bundle also calls /priapi/v5/broker/user/isVip, so some downloads may be gated. This is not an official API. I did not call it: this session's permission check blocked the POST.",
+    "verdict": "corrected",
+    "corrected_claim": "The historical-data page is rendered by JS. Its bundle (brokerHistory-DF7doxYI.js) sets these date-picker minimums: trades 2021-09-01, candlesticks 2023-07-01, funding 2022-03-01, borrowing/interest 2021-12-14, order book 400 levels 2023-03-23, order book 5000 levels 2025-11-01. It calls the internal /priapi/v5/broker/public/trade-data/download-link (and /trade-data/instruments, /trade-data/coins, /broker/user/isVip). The HTTP method was not verified. Module codes are 1=trades, 2=candles, 3=funding, 4/5=order book 400/5000, 11=interest. However, OKX also documents an official public equivalent: GET /api/v5/public/market-data-history. It takes module 1/2/3/4/5/6/11, instType, instIdList or instFamilyList, dateAggrType daily/monthly, and begin/end, with ranges of up to 10 days (daily) or 10 months (monthly). Its rate limit is 5 req/2s per IP. It needed no auth live and returned static.okx.com zip download URLs. Daily files lag T+2 (order book T+3), and dates are UTC+8 for modules 1/2/3/11. The docs say the backfill is in progress, so availability varies, and actual BTC-USDT-SWAP files do not match the picker dates. Live listings showed the earliest trades file at 2021-10-01, none for September 2021. Monthly candlestick files exist from 2021-09. Funding files exist for 2021-09 and from 2022-01. On 2026-12-03 the newest daily trades file was 2026-12-01. The isVip gating concern does not apply to the official endpoint, at least for modules 1-3.",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-historical-market-data",
+    "note": "Only the listing endpoint was called; no zip was downloaded. Bundle: https://www.okx.com/cdn/assets/okfe/broker-center/assets/brokerHistory-DF7doxYI.js"
+   },
+   {
+    "claim": "The WS liquidation-orders channel is on /ws/v5/public. Its argument is instType only (SWAP, FUTURES, MARGIN, OPTION), with no instId filter. The docs say it 'doesn't represent the total number of liquidations on OKX' and that updates may arrive out of order. Fields: instId, uly, details[side, posSide, bkPx, sz (contracts), bkLoss, ts]. Live: 442 messages in 90 s across all SWAP instruments; BTC-USDT-SWAP had 21 records totalling 513.9 contracts (about 5.1 BTC) in an 86 s window.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-websocket-liquidation-orders-channel",
+    "note": "The docs match: instType only, the quoted disclaimer, and 'not necessarily in chronological order'. Fields also include instType, ccy and instFamily. Live counts depend on the market: I saw 57 messages in 75 s, with 15 BTC records (250 contracts), and 8 BTC records in a separate 70 s window. The first push after subscribing was an SNDK record about 3 minutes older than the subscribe time."
+   },
+   {
+    "claim": "The changelog entry for 2023-04-03 says the REST endpoint GET /api/v5/public/liquidation-orders was delisted from the docs and REST access would end by April 2023. On 2026-12-03 it still returned code 0. It requires state=filled; without it the response is 50014 'Parameter state can not be empty'. It takes uly or instFamily, limit 100, and after/before paging, and the response includes totalLoss. History depth was about 24h: after=now-23h returned 14 records back to 2026-12-02T12:18Z, and after=now-24h was empty. In the same 86 s window it returned 306 BTC records (5,499 contracts, about 55 BTC) against 21 from WS. Only 6 of the 21 WS records matched a REST record exactly, so REST is not a superset and neither feed is provably complete. The rate limit is undocumented; 25 rapid calls did not error. Treat it as an optional supplement that may disappear without notice, not as a dependency.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/log_en/#2023-04-03",
+    "note": "The changelog says 'no longer support ... through the REST endpoint by the end of April 2023' and lists the endpoint under 'Delisted endpoints from the document'. Live: without state the response was 50014, and state=filled returned code 0. Both uly and instFamily work, and totalLoss is present. after=now-23h returned 6 records back to 12-02T12:55Z, and now-23.5h was empty. Over the same 70 s window, WS had 8 BTC records (184.7 contracts) and REST 113 (1,293 contracts); only 5 of the 8 WS records matched exactly, so REST is not a superset. Detail rows also carry a 'time' field."
+   },
+   {
+    "claim": "The tickers channel (/ws/v5/public) pushes at most once per 100 ms, triggered by a trade or a best bid/ask change. Fields: last, lastSz, askPx, askSz, bidPx, bidSz, open24h, high24h, low24h, volCcy24h, vol24h, sodUtc0, sodUtc8, ts. Live: 175 messages in 25 s, median gap 109 ms. The mark-price channel pushes every 200 ms on change and every 10 s otherwise; live median gap 201 ms. The index-tickers channel (instId BTC-USDT) pushes every 100 ms on change and once a minute otherwise; live median gap 107 ms.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#order-book-trading-market-data-ws-tickers-channel",
+    "note": "The docs match all three channels (mark price: https://www.okx.com/docs-v5/en/#public-data-websocket-mark-price-channel; index tickers: #public-data-websocket-index-tickers-channel). Live over 75 s, median gaps were 105 ms for tickers (588 messages), 201 ms for mark-price and 104 ms for index-tickers. The ticker payload had exactly the listed fields plus instType and instId."
+   },
+   {
+    "claim": "WebSocket connection rules: at most 3 connection requests per second per IP, and at most 480 subscribe, unsubscribe or login requests per connection per hour. A connection breaks if nothing is subscribed or no data is pushed for more than 30 s. The fix is to send the text 'ping' when nothing has arrived for N < 30 s and expect 'pong'. Subscribe args may total at most 64 KB. An event=notice with code 64008 arrives 60 s before a disconnect for a service upgrade. Public REST rate limits are per IP; exceeding one returns error 50011. Live: 'ping' got 'pong' back within about 1 s.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#overview-websocket-connect",
+    "note": "All rules appear in the docs under Connect, Subscribe ('cannot exceed 64 KB'), Notification and Rate Limits. Live, pong came back in 275-297 ms. Sockets whose only subscription failed closed with code 4004 about 30 s after the last pong, which confirms the idle-break rule. Some public endpoints use an 'IP + Instrument ID' rule rather than pure IP."
+   },
+   {
+    "claim": "Production endpoints: wss://ws.okx.com/ws/v5/public and wss://ws.okx.com/ws/v5/business. Demo is wspap.okx.com. Since the 2026-05-20 changelog the recommended REST base is https://openapi.okx.com; www.okx.com 'will continue to work and will not be deprecated'. Live: both REST hosts answered with HTTP 200.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/log_en/#2026-05-20-new-rest-api-domain-openapi-okx-com",
+    "note": "The Production Trading Services docs list REST https://openapi.okx.com and the ws.okx.com public, private and business URLs. Demo WS is wspap.okx.com, while demo REST is also openapi.okx.com with the x-simulated-trading header. Both REST hosts returned 200 on /api/v5/public/time."
+   },
+   {
+    "claim": "Port 8443: the changelog (last updated 2026-10-22) says public-internet WebSocket connections on 8443 stop on 2026-10-31, after which 8443 'will fail'. The fix is to drop :8443 (wss uses 443). Live on 2026-12-03, wss://ws.okx.com:8443/ws/v5/public still connected and sent event=notice code 64010 ('WebSocket port 8443 will be retired soon'). Port 443 worked for both /public and /business. Hard-code URLs with no port.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/log_en/#upcoming-changes-websocket-port-8443-discontinuation",
+    "note": "The changelog says 'Last update: October 22, 2026', public internet stops on October 31, 2026 and Colo on November 16, 2026, and 'connections to port 8443 will fail'. Live at 12:20Z on 12-03, 8443 still connected and sent notice 64010. Port 443 worked on /public and /business."
+   },
+   {
+    "claim": "Regional domains: per the docs, US and AU accounts must use us.okx.com and EU accounts eea.okx.com, and openapi.okx.com does not work for them. tr.okx.com is listed as a regional domain. Live: us, eea and tr.okx.com all served BTC-USDT-SWAP with ctVal 0.01 and the same open24h (60039.9) and high24h (60179.8) as global, which points to the same order book.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#overview",
+    "note": "The docs overview says 'Using openapi.okx.com will not work for the regions below' and names us.okx.com for US & AU and eea.okx.com for EU. tr.okx.com is listed in the 2026-05-20 changelog ('Regional domains (us.okx.com, eea.okx.com, tr.okx.com) remain unchanged'). Live, www, openapi, us, eea and tr all returned the same open24h 60037 and high24h 60179.8, a monotonically growing vol24h, and ctVal 0.01. The claim's 60039.9 was an earlier snapshot."
+   },
+   {
+    "claim": "OKX BTC-USDT-SWAP vs Binance USDⓈ-M BTCUSDT. Matched 1Dutc candles over 30 days: close difference median −$0.10, p95 |diff| $10.2. Daily highs differed by −$24 to +$30 and daily lows by −$27 to +$52. Matched 1m candles over the last 5 h: close median −$4.1, p95 |diff| $13.7, low extremes −$46 to +$37. Twenty live REST snapshots taken during the selloff: mean −$16 (about −3 bps), range −$55 to +$23. ETH: 1m close p95 $0.29, daily-low differences up to $1.58. Closes agree within a few dollars, but wicks and extremes differ by tens of dollars. That is why touches, sweeps and PDH/PDL should be computed from OKX data.",
+    "verdict": "confirmed",
+    "evidence_url": "https://fapi.binance.com/fapi/v1/klines?symbol=BTCUSDT&interval=1d&limit=30",
+    "note": "Re-run live against https://www.okx.com/api/v5/market/candles?instId=BTC-USDT-SWAP&bar=1Dutc. Over 29 matched daily candles, the close median was -0.10 and p95 10.20, highs differed by -24.1 to +29.5 and lows by -26.7 to +52.0. Over 299 matched 1m candles, the close median was -4.00, p95 13.6 and lows -45.8 to +36.7. ETH 1m close p95 was 0.32 and daily lows differed by -1.0 to +1.6. I did not re-sample the 20 REST snapshots."
+   },
+   {
+    "claim": "OKX has a macro calendar: GET /api/v5/public/economic-calendar returns date, region, event, actual, previous, forecast and importance. It requires authentication; live without a key it returned 50103 'Request header OK-ACCESS-KEY can not be empty'. The last 3 months are free; older data needs VIP1. Rate limit is 1 req/5s. The WS economic-calendar channel on /business requires login and VIP1 or higher.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-economic-calendar-data",
+    "note": "The docs say 'Authentication is required', 'within 3 months', 'Historical data from 3 months ago is only available to ... VIP1 and above', and 1 req/5s. The WS channel is '/ws/v5/business (required login)' and 'only applicable to VIP 1 and above'. Live without a key the response was 50103."
+   },
+   {
+    "claim": "OKX lists TradFi perpetuals itself. instCategory 3 (stocks) has 245 SWAPs, including US500-USDT-SWAP, US100-USDT-SWAP, SPY, QQQ, IWM and TLT. instCategory 4 (commodities) has 9: XAU, XAG, CL, BZ, NG, XCU, XPT, XPD and H100. Live XAU-USDT-SWAP last was 3740.7. SPX-USDT-SWAP is category 1 (crypto), so it is not the S&P 500. TradFi context such as US500 or gold moves can therefore come from OKX; Hyperliquid's xyz dex is optional for that.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-instruments",
+    "note": "The docs define instCategory as 1 Crypto, 3 Stocks, 4 Commodities, 5 Forex, 6 Bonds. Live there were 245 category-3 SWAPs, all live, including US500, US100, SPY, QQQ, IWM, TLT, JP225 and KR200. There were 9 category-4 SWAPs as listed. SPX-USDT-SWAP is category 1. XAU last was 3754.8 at check time (the claim's figure was a snapshot)."
+   },
+   {
+    "claim": "How far back you can recover after the laptop sleeps. Candles: 1m via history-candles back to listing; 1s about 3 months; /candles alone keeps only 1,440 bars. Trades (history-trades): about 3 months. Funding history: about 3 months. Rubik OI: 5m about 5 days, 1H about 60 days, 1D since 2024-01-01. Liquidations: about 24h, and only via the undocumented REST endpoint. Live OI, funding and ticker values are recoverable only as these snapshots and histories. WS channels replay nothing, so liquidation events missed for more than about 24h are lost for good.",
+    "verdict": "corrected",
+    "corrected_claim": "Recovery depth after a sleep, as measured live on BTC-USDT-SWAP:\n- Candles: 1m via history-candles from 2019-12-16T06:09Z, not from listing (listTime 2019-11-12; first 1D bar 2019-11-27). 1s for about 3 months (still returned at now-100d). /candles keeps only 1,440 bars.\n- Trades: history-trades about 89-90 days.\n- Funding: funding-rate-history about 3 months (276 records).\n- Rubik OI: 5m about 5 days, 1H about 60 days, 1D from 2023-12-31T16:00Z (UTC+8 1 Jan 2024).\n- Liquidations: about 23.5h, only via the undocumented REST public/liquidation-orders.\n- Beyond the REST windows, the official GET /api/v5/public/market-data-history lists daily or monthly zip files: trades from 2021-10-01, 1m candles from 2021-09, and funding for 2021-09 and from 2022-01. Daily files are UTC+8 days and lag T+2, so they do not help with recent gaps.\n- OI, funding and ticker state can only be rebuilt from these snapshot and history endpoints.\n- WS channels do not backfill a gap. On subscribe they can push current state (funding-rate) or slightly stale records (one liquidation push was about 3 min old), so dedupe on reconnect.\n- Liquidation events missed for more than about 24h are lost.",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#public-data-rest-api-get-historical-market-data",
+    "note": "Each depth figure was re-probed live (see the earlier claims). The stale record on subscribe was seen once and should not be overstated."
+   },
+   {
+    "claim": "Minimal OKX set for v1. WS public (wss://ws.okx.com/ws/v5/public): tickers, mark-price, open-interest, funding-rate and trades for BTC-USDT-SWAP and ETH-USDT-SWAP, plus liquidation-orders with instType=SWAP, filtered on the client and treated as a sample. WS business (wss://ws.okx.com/ws/v5/business): candle1m for both instruments; build higher timeframes locally or subscribe candle1Dutc/candle1Wutc. REST (https://openapi.okx.com): public/instruments, market/history-candles (1m, 1H, 1Dutc, 1Wutc, 1Mutc, and 1s for the volume profile), market/candles, public/funding-rate, public/funding-rate-history, public/open-interest, rubik/stat/contracts/open-interest-history; optionally rubik taker-volume-contract and long-short-account-ratio-contract. Still needed from other sources: Bybit allLiquidation for the unsampled liquidation stream, and Hyperliquid for watched-address alerts. TradFi can come from OKX's own perps. The macro calendar needs an OKX API key or another free source.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/",
+    "note": "Every channel and endpoint sits on the host and path stated and worked live without auth: tickers, mark-price, open-interest, funding-rate, trades and liquidation-orders on /public, and candle* on /business. Optional addition for long backfills: the official GET /api/v5/public/market-data-history zip listings. Candle WS pushes arrive about twice per second (see the WS candlestick claim), and 8443 should not be used."
+   }
+  ]
+ },
+ {
+  "area": "free_hosting",
+  "summary": "The only options that cost $0 with no card are the user's own laptop, an old Android phone running Termux, and Railway's Free plan. Oracle Always Free and Northflank Sandbox are also $0 over the long term, but both need a card on file. AWS (6 months) and Azure (12 months) are trials only. Fly.io is free only while usage stays under $5 a month, and going over bills the whole month to the card.\n\nRuled out for this workload:\n- **GCP:** the free e2-micro exists only in US regions, and Bybit returns 403 to US IPs. The in-use IPv4 address also costs about $3.6 a month.\n- **Koyeb:** scales to zero after 1 hour without traffic and has no volumes.\n- **Render:** sleeps after 15 minutes without inbound traffic and has no persistent disk.\n- **Hugging Face:** Docker Spaces need the paid PRO plan, and free CPU sleeps after 48 hours.\n- **Deno Deploy:** scales to zero after about 20-30 seconds idle, and the pricing page carries an April 2027 sunset banner.\n- **GitHub Actions / Codespaces:** jobs are capped at 6 hours, and the terms forbid this use.\n\nCloudflare Durable Objects is technically possible. One always-on object uses 10,800 of the 13,000 GB-s a day the free plan allows. But it means rewriting for the Workers runtime, and the request budget may run out if received WebSocket messages count as requests.\n\n**The laptop:**\n- It uses Modern Standby, as `powercfg /a` showed. In standby, desktop apps are suspended and services are throttled to about 1 second every 30.\n- So it must stay on AC power, with lid action set to \"do nothing\" and the sleep and hibernate timeouts set to 0.\n- Windows 26H2 now restarts about once a month for updates, outside active hours (at most 18 hours). Updates can be paused for up to 35 days.\n- Maintained service wrappers: WinSW v2.14.2 (2026-11-29), Servy v11.1 (2026-12-01) and shawl v1.9.0. NSSM's last stable release is from 2014, node-windows has had no release since 2022, and `pm2 startup` does not support Windows.\n- `node:sqlite` is a release candidate in Node 24 and worked on Node v24.22.3 here. That avoids native modules on both Windows and Termux.\n\n**Termux on an old phone:**\n- Termux's `nodejs-lts` package is version 24.22.3.\n- Android 12 and later kill phantom processes. On Android 14+ this is turned off with Developer options > \"Disable child process restrictions\"; Android 12 to 13 need adb.\n- Termux:Boot runs scripts from `~/.termux/boot/`, and the first one should run `termux-wake-lock`.\n\n**Phone access to the web UI:**\n- The best fit is Tailscale's free Personal plan (6 users, unlimited devices). With the phone in the tailnet, Funnel is not needed.\n- Cloudflare quick tunnels have no Server-Sent Events (SSE) support and get a new hostname each time one is created. A named tunnel needs a domain on Cloudflare.\n- ngrok free allows 1 GB and 20,000 HTTP requests a month, and shows a warning page to browsers.\n\n**Ranked shortlist ($0, 24/7):**\n1. **Railway Free plan:** no card, and an open WebSocket keeps it awake. About 250 MB RAM plus a little CPU fits the $5 a month credit. Main risk: the Free plan does not let you choose the region, and a US region would get 403s from Bybit. Running out of the $5 stops the service until next month.\n2. **The user's laptop as a Windows service, reached over Tailscale:** certain $0, 16 GB RAM, and all four exchanges were reachable from it. Main risk: downtime whenever it sleeps, is unplugged or carried, or restarts for updates.\n3. **Oracle Always Free in an EU home region:** 1 GB or up to 24 GB RAM, 200 GB disk, 10 TB egress, and only a temporary card hold. Main risk: this workload meets Oracle's idle-reclamation rule (95th-percentile CPU, network and memory all under 20% over 7 days). Free Arm (A1) capacity is also often unavailable.\n4. **Northflank Sandbox:** always on, up to $20 a month of resources, volumes included. Main risk: card required, and the free-tier volume size, region access and what happens above $20 are not documented.\n5. **Fly.io Free plan with a card:** $5 a month of usage; the smallest always-on machine is $2.19 a month in iad/ewr. Main risk: going over $5 bills the whole month to the card.\n6. **Old Android phone with Termux:** $0 if the user already owns one. Main risk: Android and manufacturer process killing.\n7. **Cloudflare Durable Objects:** main risks are the full rewrite, eviction, and the daily request and row-write limits.",
+  "open_questions": [
+   "Does Railway's Free plan put a service with a volume in an EU region, or could it land in US West/US East, where Bybit returns 403? Deploy a test service on Free and curl the Bybit API from it before committing.",
+   "Do Railway Free accounts that never pass GitHub verification keep the Limited Trial's 'restricted outbound network access', and does that block long-lived wss:// to OKX, Bybit or Hyperliquid?",
+   "Oracle: does upgrading to Pay As You Go exempt Always Free instances from idle reclamation? Is a reclaimed instance stopped or deleted (i.e. does the boot volume holding SQLite survive)? What is the baseline for 'Network utilization < 20%'? None of the fetched docs say.",
+   "Northflank Sandbox: which regions can free projects use (EU needed for Bybit)? How large can the free volume be? What happens when usage exceeds $20/month: is it blocked or billed to the card on file?",
+   "Fly.io: what are prices for shared-cpu-1x 256 MB in EU regions such as fra or ams (the published $2.19 is for iad/ewr)? Can a spending cap stop the automatic move to Pay As You Go?",
+   "Cloudflare Durable Objects: are messages received on an OUTBOUND WebSocket client counted as 'incoming WebSocket messages' (20:1) toward the 100k requests/day free limit? Does the 15-minute eviction-blocking cap end a long-lived outbound socket? Do OKX, Bybit or Binance block Cloudflare egress IPs?",
+   "Does OKX's public API or WebSocket block US or datacenter IPs? Its API docs say nothing about this; test from the chosen host.",
+   "GCP: is the external IPv4 of a Free Tier e2-micro really billed at $0.005/h? The network pricing page implies yes, and the free-tier page lists no exemption. This only matters if a non-Bybit design is acceptable, since every free region is in the US.",
+   "Which Android version and manufacturer would the spare phone be? Manufacturer battery optimizers (not covered by the fetched sources) may still kill Termux even after phantom-process killing is disabled.",
+   "For the laptop: does the HP BIOS have a battery charge-limit option for running plugged in 24/7? Not researched; no source fetched."
+  ],
+  "claims": [
+   {
+    "claim": "Bybit V5 docs: 'IP addresses located in the US or Mainland China are restricted and will return a 403 Forbidden error for requests to Bybit API.' Any host with a US egress IP cannot use Bybit, including the allLiquidation feed (the only unsampled liquidation feed). Hosting region is therefore a hard filter.",
+    "source_url": "https://bybit-exchange.github.io/docs/v5/guide",
+    "importance": "high"
+   },
+   {
+    "claim": "GCP Free Tier Compute Engine offers 1 non-preemptible e2-micro per month only in us-west1 (Oregon), us-central1 (Iowa) or us-east1 (South Carolina), plus 30 GB-months of standard persistent disk and 1 GB/month outbound from North America (excluding China and Australia). The Free Tier has 'no end date' (changes need 30 days' notice). A billing account with a credit card is required, and the $300 trial lasts 90 days. If you don't upgrade at the end of the trial, the account closes and access is lost. Because the free regions are all in the US, Bybit is blocked.",
+    "source_url": "https://docs.cloud.google.com/free/docs/free-cloud-features",
+    "importance": "high"
+   },
+   {
+    "claim": "GCP charges $0.005/hour for static and ephemeral external IPs in use on standard VMs, with a free tier of only 1 hour per month per account. The free-tier page lists no exemption for e2-micro, so a public IPv4 costs about $3.6/month (computed: 0.005 x 720 h). Inbound data transfer is free. Specs: e2-micro has 2 vCPUs at a 0.25 fractional share (25% total CPU time) and 1 GB RAM.",
+    "source_url": "https://cloud.google.com/vpc/network-pricing (IP pricing); https://docs.cloud.google.com/compute/docs/general-purpose-machines (e2-micro specs)",
+    "importance": "high"
+   },
+   {
+    "claim": "Oracle Always Free compute: up to 2 VM.Standard.E2.1.Micro instances (1/8 OCPU, 1 GB RAM, up to 50 Mbps each) plus Ampere A1 at 3,000 OCPU-hours and 18,000 GB-hours per month (= 4 OCPU / 24 GB; the extracted page text gave 1,500/9,000 = 2 OCPU / 12 GB, so confirm on the page). Also 200 GB total block and boot volume in the home region (minimum boot volume about 47-50 GB) and 10 TB/month outbound. Instances must be in the home region. An 'out of host capacity' error means a temporary lack of Always Free shapes in that region.",
+    "source_url": "https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+    "importance": "high"
+   },
+   {
+    "claim": "Oracle idle reclamation: 'Idle Always Free compute instances may be reclaimed by Oracle' when, over a 7-day period, 95th-percentile CPU is under 20%, network utilization is under 20%, and memory utilization is under 20% (memory applies to A1 only). A 150-300 MB Node process that mostly waits on WebSockets very likely meets all three, e.g. 300 MB is about 2.5% of a 12 GB A1. The page does not say whether upgrading to Pay As You Go exempts an instance.",
+    "source_url": "https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+    "importance": "high"
+   },
+   {
+    "claim": "Oracle Free Tier FAQ: a credit or debit card is required for identity verification, and Oracle may place temporary 'authorization' holds that 'do not result in actual charges'. Debit cards with PIN and virtual, single-use or prepaid cards are not accepted. Trial credits expire after 30 days, but Always Free services 'continue to be available for unlimited time as long as you use the services'. Only one free account per person is allowed, and 'Accounts left idle for 30 days or more may be deemed abandoned and become eligible for suspension or termination.' Phone verification is not stated on this page.",
+    "source_url": "https://www.oracle.com/cloud/free/faq/ (fetched with curl, since WebFetch got a 403)",
+    "importance": "high"
+   },
+   {
+    "claim": "AWS Free Tier for new accounts gives $100 in credits plus up to $100 more you can earn. The Free account plan ends after 6 months or when credits run out, whichever comes first. The account then closes automatically, and content is kept for 90 days before permanent deletion. Free-tier-eligible EC2 types include t3.micro/small, t4g.micro/small, t8i/t9g micro/small, c7i-flex.large and m7i-flex.large. This is a trial, not $0 long-term.",
+    "source_url": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html ; https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html",
+    "importance": "high"
+   },
+   {
+    "claim": "Azure free account: $200 credit for 30 days, and 750 hours each of B1s, B2pts v2 and B2ats v2 VMs free for 12 months only. Services are disabled when the 30-day credit expires unless you upgrade to pay-as-you-go. After 12 months, pay-as-you-go rates apply. Sign-up needs a non-prepaid credit/debit card (not charged, but a small verification hold may appear) and a phone number. B1s = 1 vCPU, 1 GiB RAM, 10% baseline CPU, and the Bv1 series is marked End of Life. Not $0 long-term.",
+    "source_url": "https://azure.microsoft.com/en-us/pricing/purchase-options/azure-account ; https://learn.microsoft.com/en-us/azure/cost-management-billing/manage/avoid-charges-free-account ; https://learn.microsoft.com/en-us/azure/virtual-machines/sizes/general-purpose/bv1-series",
+    "importance": "medium"
+   },
+   {
+    "claim": "Railway Free plan: $0/month, no credit card, and $5 of resource usage each month that resets every billing cycle and does not roll over. Includes 1 project with up to 3 services, each up to 1 vCPU and 0.5 GB RAM, plus 1 volume (0.5 GB). Services sleep after 5-10 minutes without OUTBOUND traffic, and the docs say explicitly that 'a bot holding a WebSocket' stays awake. When the $5 runs out, 'your services stop until the next billing cycle' (volumes are kept). No custom domains, cron jobs or region choice on Free, and 'Railway picks the region for services without a volume.' New accounts also get a 30-day trial with a one-time $5. Unverified accounts get a Limited Trial with restricted outbound network access.",
+    "source_url": "https://docs.railway.com/reference/pricing/free-trial (fetched with curl)",
+    "importance": "high"
+   },
+   {
+    "claim": "Railway resource prices are RAM $10/GB/month, CPU $20/vCPU/month, egress $0.05/GB and volume $0.15/GB/month, billed per minute. Computed for this workload: 250 MB RAM = $2.50, about 0.03 vCPU average = $0.60, 0.5 GB volume = $0.075, about 2 GB egress = $0.10, total about $3.3/month, which fits under $5. At 300 MB and 0.05 vCPU it is about $4.2, a thin margin. Railway regions are US West (California), US East (Virginia), EU West (Amsterdam) and Southeast Asia (Singapore). A US placement would break Bybit.",
+    "source_url": "computed from https://docs.railway.com/reference/pricing/plans and https://docs.railway.com/deployments/regions",
+    "importance": "high"
+   },
+   {
+    "claim": "Railway Fair Use prohibits cryptocurrency mining, 'running bots or scrapers that violate applicable terms of service', proxies, and 'evading usage or billing limits'. Trading or signal bots are not named.",
+    "source_url": "https://railway.com/legal/fair-use",
+    "importance": "medium"
+   },
+   {
+    "claim": "Fly.io Free plan: $1 one-time credit with no card, which expires after 7 days. With a card, you get $5 of usage every month. Limits: up to 3 Machines (no performance machines) and volumes up to 5 GB. If usage exceeds $5, the org moves to Pay As You Go automatically and 'the whole month's usage is billed at standard rates from the first cent'. That would charge the card, breaking the $0 rule. The cheapest always-on machine is shared-cpu-1x with 256 MB at $2.19 per 30 days (512 MB is $3.69), priced for iad/ewr. Volumes cost $0.15/GB/month. The AUP bans cryptomining and 'Bypassing free allowance and/or trial plan limits'.",
+    "source_url": "https://docs.fly.io/about/free-plan ; https://docs.fly.io/about/pricing ; https://fly.io/legal/acceptable-use-policy/",
+    "importance": "high"
+   },
+   {
+    "claim": "Northflank Sandbox: 'Free — No unexpected charges', and 'A valid payment method is required to help prevent abuse' (the card is only verified, and is charged at the end of the billing cycle). Includes 2 services, 2 jobs, 1 database, 'Up to $20/mo of resources on Northflank Cloud', 'Always on, no sleeping', and 'Volumes and persistence' marked Included. nf-compute-50 (0.5 vCPU / 1 GB) is listed at $12/month. The docs say the Developer Sandbox should not be used for production. Free-project volume size, region access and what happens above $20 are not stated. The public regions API lists europe-west-frankfurt and europe-west-netherlands.",
+    "source_url": "https://northflank.com/pricing ; https://northflank.com/docs/v1/application/billing/pricing-on-northflank ; curl --fail https://api.northflank.com/v1/regions",
+    "importance": "high"
+   },
+   {
+    "claim": "Koyeb free instance: 512 MB RAM, 0.1 vCPU, 2 GB SSD, one per organization, Frankfurt or Washington D.C. only. It can't be a Worker Service, can't use Volumes, and 'scale down to zero when they don't receive any traffic for 1 hour'. Koyeb says it should not be used for production. The pricing FAQ says a credit card is required, verified by a $29 pre-authorization hold that is immediately canceled. Not viable: no persistent disk for SQLite, and it scales to zero.",
+    "source_url": "https://www.koyeb.com/docs/reference/instances ; https://www.koyeb.com/docs/faqs/pricing",
+    "importance": "medium"
+   },
+   {
+    "claim": "Render free web service: 0.1 CPU / 512 MB, spins down after 15 minutes without INBOUND traffic (about 1 minute to spin up), 750 free instance hours per workspace per month. The filesystem is ephemeral, and persistent disks are not supported on free. Render 'might restart a Free web service at any time' and may suspend one with uncommonly high traffic. Not viable.",
+    "source_url": "https://render.com/docs/free",
+    "importance": "medium"
+   },
+   {
+    "claim": "Hugging Face Spaces: 'Gradio and Docker Spaces run on compute and require a paid plan to create' (PRO $9/month; free accounts get only Static Spaces and up to 2 ZeroGPU Gradio Spaces). Free cpu-basic Spaces sleep after 48 hours of inactivity, disk is not persistent, and outbound requests are allowed only to ports 80, 443 and 8080. Not viable at $0.",
+    "source_url": "https://huggingface.co/docs/hub/spaces-overview ; https://huggingface.co/docs/hub/spaces-gpus ; https://huggingface.co/pricing",
+    "importance": "medium"
+   },
+   {
+    "claim": "Cloudflare Durable Objects are available on Workers Free, but only with the SQLite storage backend. Free limits: 100,000 requests/day, 13,000 GB-s duration/day, 5M rows read/day, 100,000 rows written/day, 5 GB total storage. Exceeding any limit makes further operations of that type fail. Duration is billed on 128 MB regardless of actual use. One object pinned in memory 24/7 = 0.125 GB x 86,400 s = 10,800 GB-s/day (computed), which fits but leaves no room for a second always-on object. Incoming WebSocket messages count at a 20:1 ratio toward requests. If that applies to messages received on outbound client sockets, the cap is about 2M messages/day (about 23 msg/s).",
+    "source_url": "https://developers.cloudflare.com/durable-objects/platform/pricing/",
+    "importance": "high"
+   },
+   {
+    "claim": "Durable Object lifecycle: 'TCP sockets and outbound WebSockets also prevent eviction', and an object with an open outbound connection cannot hibernate, so it stays in memory and is billed for duration. However, 'Each operation blocks eviction until it completes or for up to 15 minutes after it starts'. Non-hibernatable idle objects are evicted after 70-140 seconds without incoming requests or events. Limits: CPU 30 s per invocation by default (configurable to 5 min), alarm handlers 15 min wall time, and 'more than 30 seconds of compute between incoming network requests' raises eviction risk. Workers have a 128 MB isolate memory limit and no Node `ws` or node:sqlite, so this means a full rewrite plus reconnect and alarm logic.",
+    "source_url": "https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/ ; https://developers.cloudflare.com/durable-objects/platform/limits/ ; https://developers.cloudflare.com/workers/platform/limits/",
+    "importance": "medium"
+   },
+   {
+    "claim": "Deno Deploy Free: 1M requests/month, 20 GiB egress, 10 h active CPU, 150 GiB-hr memory at the default 768 MB, and idle apps 'automatically shut down after ~20-30 seconds'. The pricing page shows a banner: 'Deno Deploy will be sunset in April 2027'. Not viable for an always-on process.",
+    "source_url": "https://deno.com/deploy/pricing",
+    "importance": "low"
+   },
+   {
+    "claim": "GitHub Actions: each job on GitHub-hosted runners can run at most 6 hours. The terms forbid using Actions 'as part of a serverless application' and, on GitHub-hosted runners, 'any other activity unrelated to the production, testing, deployment, or publication of the software project'. The Codespaces terms forbid using it 'to host any kind of production-facing application'. The Codespaces idle timeout is between 5 and 240 minutes. Not viable.",
+    "source_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features ; https://docs.github.com/en/actions/reference/limits ; https://docs.github.com/en/codespaces/setting-your-user-preferences/setting-your-timeout-period-for-github-codespaces",
+    "importance": "medium"
+   },
+   {
+    "claim": "The user's laptop supports only 'Standby (S0 Low Power Idle) Network Connected' (Modern Standby) and Hibernate. S3 is not available. Lid close and idle sleep therefore go into Modern Standby.",
+    "source_url": "local command: powercfg /a (run 2026-12-03)",
+    "importance": "high"
+   },
+   {
+    "claim": "In Modern Standby, the Desktop Activity Moderator (DAM) suspends desktop apps. Session-0 services are 'throttled by the DAM to no more than one second of activity every 30 seconds', and 'As of 24H2, additional session-0 services may be suspended'. A system enters Modern Standby on lid close, power button, Sleep, or idle timeout. Power requests block standby indefinitely on AC but only for up to 5 minutes on battery. So even a Windows service cannot keep its WebSockets alive in standby: the laptop must stay on AC power with sleep disabled.",
+    "source_url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/prepare-software-for-modern-standby",
+    "importance": "high"
+   },
+   {
+    "claim": "Lid close action is powercfg alias LIDACTION (GUID 5ca83367-6e45-459f-a27b-476b1d01c936), values 0 = Do Nothing, 1 = Sleep, 2 = Hibernate, 3 = Shut Down. It is set with `powercfg /setacvalueindex <scheme> <sub> <setting> <index>`. The `powercfg /change` setting names include standby-timeout-ac/dc and hibernate-timeout-ac/dc (value in minutes).",
+    "source_url": "https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/power-button-and-lid-settings-lid-switch-close-action ; https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options",
+    "importance": "medium"
+   },
+   {
+    "claim": "Windows Update on Windows 11: updates can be paused for up to 35 days from the current date (extensions must also end within 35 days). Restart-requiring updates aren't installed until the pause ends, and they resume automatically afterward. KB5121772 ('one restart a month', published 2026-08-14) applies to 24H2/25H2/26H1/26H2, all editions, non-IT-managed devices, rolling out gradually. It batches restart-requiring updates with the monthly security update and schedules the restart 'outside your active hours' whenever possible. Defender, critical driver and out-of-band updates can still install immediately. Active hours can be at most 18 hours on current versions. This laptop is DisplayVersion 26H2, build 26300.9974, with no Insider enrollment values in the registry.",
+    "source_url": "https://support.microsoft.com/en-us/windows/pause-updates-in-windows-643e9ea7-3cf6-7da6-a25c-95d4f7f099fe ; https://support.microsoft.com/help/5121772 ; https://learn.microsoft.com/en-us/windows/deployment/update/waas-restart ; local: Get-ItemProperty 'HKLM:\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion'",
+    "importance": "high"
+   },
+   {
+    "claim": "Windows service wrapper maintenance status:\n- WinSW: v2.14.2 released 2026-11-29, repo pushed 2026-12-01.\n- Servy (aelassas/servy): v11.1 released 2026-12-01.\n- shawl: v1.9.0 released 2026-05-03.\n- NSSM: last stable 2.24 is from 2014-08-31, and the featured pre-release 2.24-101 (2017) is needed on Windows 10 Creators Update or newer.\n- node-windows: latest 1.0.0-beta.8, published 2022-08-17.\n- pm2: 7.1.3, published 2026-12-02. `pm2 startup` supports only systemd, upstart, launchd, openrc, rcd, rcd-openbsd, smf and systemv; for Windows the docs point to pm2-installer, whose last release is v3.4.3 (2022-12-20).\n- pm2-windows-startup: last published 2015.",
+    "source_url": "https://api.github.com/repos/winsw/winsw/releases ; https://api.github.com/repos/aelassas/servy/releases ; https://api.github.com/repos/mtkennerly/shawl/releases ; https://nssm.cc/download ; https://registry.npmjs.org/node-windows ; https://registry.npmjs.org/pm2 ; https://pm2.keymetrics.io/docs/usage/startup/ ; https://api.github.com/repos/jessety/pm2-installer/releases",
+    "importance": "medium"
+   },
+   {
+    "claim": "node:sqlite is 'Stability: 1.2 - Release candidate' as of v24.15.0, and has not needed the --experimental-sqlite flag since v22.13.0/v23.4.0. On the user's Node v24.22.3, a DatabaseSync create, insert and select worked with no flag. This removes the need for a native SQLite module (e.g. better-sqlite3) on Windows and Termux.",
+    "source_url": "https://nodejs.org/docs/latest-v24.x/api/sqlite.html ; local: node -e \"require('node:sqlite').DatabaseSync ...\"",
+    "importance": "medium"
+   },
+   {
+    "claim": "Termux:\n- Latest stable is v0.118.3 (GitHub release 2025-05-22). Install from F-Droid or GitHub. The Google Play build (Android 11+) 'has missing functionality and bugs'. Full support needs Android >= 7.\n- The README warns that Termux 'may be unstable on Android 12+' because Android kills phantom processes above 32 (counted across all apps).\n- termux-packages: nodejs-lts = 24.22.3 (depends on libsqlite), nodejs = 26.14.0.",
+    "source_url": "https://github.com/termux/termux-app ; https://api.github.com/repos/termux/termux-app/releases ; https://raw.githubusercontent.com/termux/termux-packages/master/packages/nodejs-lts/build.sh ; https://raw.githubusercontent.com/termux/termux-packages/master/packages/nodejs/build.sh",
+    "importance": "medium"
+   },
+   {
+    "claim": "Disabling phantom/excessive-CPU process killing (from the Termux maintainer's doc):\n- Android 12: needs adb or root, `device_config set_sync_disabled_for_tests persistent` and `device_config put activity_manager max_phantom_processes 2147483647`.\n- Android 12L/13: `settings put global settings_enable_monitor_phantom_procs false` via adb.\n- Android 14+: Developer options > 'Disable child process restrictions', no adb needed. It is turned off again if Developer options are disabled.",
+    "source_url": "https://github.com/agnostic-apollo/Android-Docs/blob/master/en/docs/apps/processes/phantom-cached-and-empty-processes.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "Termux:Boot (v0.8.1, 2024-06-22) runs scripts in ~/.termux/boot/ in sorted order, and recommends running `termux-wake-lock` first. It must be signed with the same key as Termux (don't mix F-Droid and GitHub builds) and must be launched once after install. The README does not cover battery-optimization settings.",
+    "source_url": "https://github.com/termux/termux-boot ; https://api.github.com/repos/termux/termux-boot/releases",
+    "importance": "low"
+   },
+   {
+    "claim": "Raspberry Pi is a one-time hardware cost, so it is not $0 unless one is already owned. Raspberry Pi 5 1GB stays at $45 and Pi 4 1GB at $35. On 2026-02-02 all Pi 4/5 models with 2 GB or more went up by $10 (2GB) to $60 (16GB).",
+    "source_url": "https://www.raspberrypi.com/news/more-memory-driven-price-rises/",
+    "importance": "low"
+   },
+   {
+    "claim": "Tailscale Personal plan: $0 for up to 6 users with unlimited user devices, non-commercial use only. Funnel is 'available for all plans' (beta), listens only on ports 443, 8443 and 10000, needs MagicDNS and HTTPS certificates, and has non-configurable bandwidth limits. If the phone runs Tailscale, the web UI is reachable privately over the tailnet without Funnel.",
+    "source_url": "https://tailscale.com/pricing ; https://tailscale.com/kb/1223/funnel",
+    "importance": "high"
+   },
+   {
+    "claim": "Cloudflare quick tunnels (trycloudflare.com) need no account or domain, but allow at most 200 in-flight requests (then 429), do not support Server-Sent Events, get a new hostname each time a tunnel is created, have no uptime guarantee, and are 'for testing and development'. Publishing an app through a named tunnel requires 'a website added to Cloudflare' (a domain), so it is only $0 if the user already owns a domain.",
+    "source_url": "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/ ; https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/get-started/create-remote-tunnel/",
+    "importance": "medium"
+   },
+   {
+    "claim": "ngrok free: 1 GB/month outbound, 20,000 HTTP requests/month, 3 online endpoints and 3 agents, and a single dev domain (*.ngrok-free.app) that stays the same across agent restarts. Browser GET requests see an interstitial warning page (bypassed with the `ngrok-skip-browser-warning` header or a non-browser User-Agent). A polling React UI could hit the request and bandwidth quotas.",
+    "source_url": "https://ngrok.com/docs/pricing-limits/free-plan-limits/",
+    "importance": "medium"
+   },
+   {
+    "claim": "OKX's current docs list the production endpoints as REST https://openapi.okx.com and public WebSocket wss://ws.okx.com/ws/v5/public (with private and business WS on the same host). The API docs say nothing about IP or country restrictions.",
+    "source_url": "https://www.okx.com/docs-v5/en/ (fetched with curl)",
+    "importance": "medium"
+   }
+  ],
+  "verified": [
+   {
+    "claim": "Bybit V5 docs: 'IP addresses located in the US or Mainland China are restricted and will return a 403 Forbidden error for requests to Bybit API.' Any host with a US egress IP cannot use Bybit, including the allLiquidation feed. Hosting region is therefore a hard filter.",
+    "verdict": "confirmed",
+    "evidence_url": "https://bybit-exchange.github.io/docs/v5/guide",
+    "note": "The quoted sentence appears verbatim on the V5 guide page (fetched 2026-12-03). The docs say 'requests to Bybit API'. That this also blocks the WebSocket stream (allLiquidation) is an inference: no US IP was available to test it."
+   },
+   {
+    "claim": "GCP Free Tier: 1 non-preemptible e2-micro/month only in us-west1/us-central1/us-east1, plus 30 GB-months standard PD and 1 GB/month outbound from North America (excl. China/Australia); no end date (30 days' notice); credit card required; $300 trial for 90 days; account closes and access is lost if not upgraded; Bybit blocked because the free regions are US.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.cloud.google.com/free/docs/free-cloud-features",
+    "note": "All figures match the page. It says 'The Free Tier has no end date, but Google reserves the right to change the offering ... with 30 days' advance notice.' Sign-up says 'you must provide a credit card or other payment method', with a $0-$1 authorization hold. Nuance: after the trial closes there is a 30-day grace period before resources are permanently deleted. Also, 'To use products that have a Free Tier, you need a Google Cloud billing account', so keeping the e2-micro past 90 days means upgrading to a Paid billing account, and overages such as the IP charge in the next claim are then billed."
+   },
+   {
+    "claim": "GCP charges $0.005/hour for static and ephemeral external IPs in use on standard VMs, with a free tier of only 1 hour/month/account; no e2-micro exemption, so a public IPv4 costs about $3.6/month; inbound free; e2-micro = 2 vCPUs at 0.25 fractional share (25% total), 1 GB RAM.",
+    "verdict": "confirmed",
+    "evidence_url": "https://cloud.google.com/vpc/network-pricing",
+    "note": "The VPC pricing page says 'Static and ephemeral IP addresses in use on standard VM instances $0.005 / 1 hour' and 'This free usage is limited to one hour per month per account.' It also says 'No charge for inbound data transfer.' The free-features page contains no 'external IP' text, so no exemption was found; $3.6/mo is computed. The general-purpose machines page says e2-micro 'sustains 2 vCPUs, each for 12.5% of CPU time totaling 25% CPU time', with 1 GB memory. The 0.25 in the table is the total fractional share. Community reports on actual billing are mixed, so check the SKU breakdown after deploying."
+   },
+   {
+    "claim": "Oracle Always Free: up to 2 VM.Standard.E2.1.Micro (1/8 OCPU, 1 GB, up to 50 Mbps) plus Ampere A1 at 3,000 OCPU-hours / 18,000 GB-hours per month (= 4 OCPU / 24 GB); 200 GB block+boot in home region (min boot ~47-50 GB); 10 TB/month outbound; home region only; 'out of host capacity' = temporary lack of Always Free shapes.",
+    "verdict": "corrected",
+    "corrected_claim": "Oracle Always Free compute: up to 2 VM.Standard.E2.1.Micro instances (1/8 OCPU, 1 GB RAM, up to 50 Mbps internet bandwidth) plus Ampere A1 at 1,500 OCPU-hours and 9,000 GB-hours per month, which the page says equals 2 OCPUs and 12 GB of memory (not 4 OCPU / 24 GB). Also 200 GB total block and boot volume in the home region (the page gives the minimum boot volume as 47 GB in one place and 50 GB in another) and 10 TB/month outbound. Instances must be in the home region, and 'out of host capacity' means a temporary lack of Always Free shapes there.",
+    "evidence_url": "https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+    "note": "The page says 'All tenancies get the first 1,500 OCPU hours and 9,000 GB hours per month ... equivalent to 2 OCPUs and 12 GB of memory.' Under the A1 details it lists 'Processor: 2 OCPUs total' and 'Memory: 12 GB total'. The 3,000/18,000 figure does not appear."
+   },
+   {
+    "claim": "Oracle idle reclamation: Always Free instances may be reclaimed if over 7 days the 95th-percentile CPU is <20%, network <20% and memory <20% (memory A1 only). A mostly idle 150-300 MB Node process very likely meets all three (300 MB is ~2.5% of 12 GB A1). The page doesn't say whether Pay As You Go exempts an instance.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.oracle.com/en-us/iaas/Content/FreeTier/freetier_topic-Always_Free_Resources.htm",
+    "note": "The reclamation text and all three thresholds are verbatim. The reclamation section says nothing about Pay As You Go exemption. The only PAYG mention is in the out-of-capacity paragraph: 'Oracle doesn't charge for Always Free resources after you upgrade'. That the Node process would meet all three thresholds is an inference, consistent with the 12 GB A1 total."
+   },
+   {
+    "claim": "Oracle Free Tier FAQ: card required for identity verification with temporary authorization holds; no PIN debit / virtual / single-use / prepaid cards; trial credits expire after 30 days but Always Free continues 'for unlimited time as long as you use the services'; one free account per person; accounts idle 30+ days may be deemed abandoned; phone verification not stated.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.oracle.com/cloud/free/faq/",
+    "note": "Every quoted phrase appears verbatim, fetched with curl. It says 'One Oracle Cloud Free Trial or Always Free account is permitted per person.' No 'phone' text appears on the page."
+   },
+   {
+    "claim": "AWS Free Tier: $100 credits plus up to $100 more; Free plan ends after 6 months or when credits run out; account closes automatically, content kept 90 days; free-tier EC2 types t3.micro/small, t4g.micro/small, t8i/t9g micro/small, c7i-flex.large, m7i-flex.large; a trial, not $0 long-term.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.aws.amazon.com/awsaccountbilling/latest/aboutv2/free-tier-plans.html",
+    "note": "The plan page says the Free plan 'ends after six months or when your credits are fully used' and 'AWS retains your content for 90 days'. The EC2 free-tier page (https://docs.aws.amazon.com/AWSEC2/latest/UserGuide/ec2-free-tier-usage.html) lists exactly those instance types."
+   },
+   {
+    "claim": "Azure free account: $200 credit for 30 days; 750 h each of B1s, B2pts v2, B2ats v2 for 12 months; services disabled after 30 days unless upgraded; PAYG after 12 months; non-prepaid card plus phone needed (verification hold); B1s = 1 vCPU, 1 GiB, 10% baseline, Bv1 End of Life.",
+    "verdict": "confirmed",
+    "evidence_url": "https://azure.microsoft.com/en-us/pricing/purchase-options/azure-account",
+    "note": "The offer page says '750 hours each of B1s, B2pts v2 (Arm-based), and B2ats v2 (AMD-based)'. It also says 'If you don't, your account and services will be disabled' and asks for 'a phone number, a credit card or a debit card (non-prepaid)', with a $1 verification hold. The avoid-charges page confirms the subscription is disabled at 30 days. The Bv1 page lists B1s as 1 vCPU / 1 GiB with a 10% base CPU, and the series as 'End of Life lifecycle stage'."
+   },
+   {
+    "claim": "Railway Free plan: $0, no card, $5 usage/month (resets, no rollover); 1 project, up to 3 services each up to 1 vCPU / 0.5 GB, 1 volume (0.5 GB); sleeps after 5-10 min without OUTBOUND traffic, 'a bot holding a WebSocket' stays awake; services stop when $5 runs out (volumes kept); no custom domains, cron or region choice; 'Railway picks the region for services without a volume'; 30-day trial with one-time $5; unverified accounts get a Limited Trial with restricted outbound network.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.railway.com/reference/pricing/free-trial",
+    "note": "Every element appears verbatim on the page (fetched 2026-12-03). The Limited Trial restriction is described for the trial phase. The page does not say whether it carries into the Free plan."
+   },
+   {
+    "claim": "Railway prices: RAM $10/GB/mo, CPU $20/vCPU/mo, egress $0.05/GB, volume $0.15/GB/mo, billed per minute; ~$3.3/mo for this workload (~$4.2 at 300 MB / 0.05 vCPU); regions US West (California), US East (Virginia), EU West (Amsterdam), SE Asia (Singapore); US placement would break Bybit.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.railway.com/reference/pricing/plans",
+    "note": "The rates match, with per-minute equivalents listed. The $50/GB and $50/vCPU rows are VM (railway.new) rates, not service rates. The free-plan page cross-checks: $5 = 500 MB RAM or 0.25 vCPU around the clock. The arithmetic checks out ($3.275 and $4.175). The regions page (https://docs.railway.com/deployments/regions) lists exactly those 4 regions. It also says deploys default to the account's 'preferred region' from Account Settings, but Free has no region choice and 'Railway picks the region', so US placement is a risk, not a certainty."
+   },
+   {
+    "claim": "Railway Fair Use prohibits cryptocurrency mining, 'running bots or scrapers that violate applicable terms of service', proxies, and 'evading usage or billing limits'. Trading or signal bots are not named.",
+    "verdict": "confirmed",
+    "evidence_url": "https://railway.com/legal/acceptable-use",
+    "note": "/legal/fair-use now 301-redirects to /legal/acceptable-use, titled 'Acceptable Use Policy'. The quoted phrases are verbatim, and the list also bans torrenting, reselling compute, and 'operating proxies or anonymization services'. Trading or signal bots are not named."
+   },
+   {
+    "claim": "Fly.io Free plan: $1 one-time credit without card (7 days); $5/month with card; up to 3 Machines (no performance), volumes up to 5 GB; over $5 the org auto-moves to PAYG and the whole month is billed from the first cent; cheapest always-on shared-cpu-1x 256 MB $2.19/30 days (512 MB $3.69), iad/ewr pricing; volumes $0.15/GB/mo; AUP bans cryptomining and bypassing free allowance or trial limits.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.fly.io/about/free-plan",
+    "note": "The free-plan page says 'the whole month's usage is billed at standard rates from the first cent'. The pricing page (https://docs.fly.io/about/pricing) gives $2.19 and $3.69 for iad/ewr and $0.15/GB/month. The AUP (https://fly.io/legal/acceptable-use-policy/) lists 'Bypassing free allowance and/or trial plan limits' and 'Cryptomining'. Dedicated IPv4 is not available on Free, but shared IPv4 is free."
+   },
+   {
+    "claim": "Northflank Sandbox: 'Free — No unexpected charges', valid payment method required (verified, charged at end of cycle); 2 services, 2 jobs, 1 database, up to $20/mo of resources, always on, volumes included; nf-compute-50 (0.5 vCPU/1 GB) $12/mo; docs say not for production; volume size, region access and over-$20 behavior not stated; regions API lists europe-west-frankfurt and europe-west-netherlands.",
+    "verdict": "confirmed",
+    "evidence_url": "https://northflank.com/pricing",
+    "note": "All quoted items are on the pricing page. In the raw HTML, 'Volumes and persistence' has an 'Included' icon in the Sandbox column. The docs (https://northflank.com/docs/v1/application/billing/pricing-on-northflank) say the free tier 'should not be used for production applications' and that all users must add a payment method. The regions API returns 17 regions, including several in the US, London (europe-west) and Zurich, and does not say which are open to Sandbox."
+   },
+   {
+    "claim": "Koyeb free instance: 512 MB, 0.1 vCPU, 2 GB SSD, one per org, Frankfurt or Washington D.C. only, can't be a Worker, no Volumes, scales to zero after 1 hour without traffic, not for production; card required, verified by a $29 pre-authorization hold that is immediately canceled. Not viable.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.koyeb.com/docs/reference/instances",
+    "note": "The instance limits are verbatim on the instances page. The FAQ (https://www.koyeb.com/docs/faqs/pricing) says 'We verify the card you enter by placing a $29 pre-authorization hold and immediately canceling it.'"
+   },
+   {
+    "claim": "Render free web service: 0.1 CPU / 512 MB, spins down after 15 min without INBOUND traffic (~1 min spin-up), 750 h/workspace/month, ephemeral filesystem, no persistent disks on free, may restart at any time, may suspend with uncommonly high traffic. Not viable.",
+    "verdict": "confirmed",
+    "evidence_url": "https://render.com/docs/free",
+    "note": "Spin-down 'includes both HTTP requests and WebSocket messages from existing connections'. The 0.1 CPU / 512 MB figure is in content embedded on the same page ('free: 0.1 CPU / 512 MB RAM'). Precision: Render may suspend a free service that 'initiates an uncommonly high volume of traffic', meaning service-initiated outbound traffic such as 'Invoking external APIs'. That is exactly this workload."
+   },
+   {
+    "claim": "Hugging Face Spaces: Gradio and Docker Spaces require a paid plan (PRO $9/mo); free gets only Static plus up to 2 ZeroGPU Gradio Spaces; cpu-basic sleeps after 48 h inactivity; disk not persistent; outbound only on ports 80, 443, 8080. Not viable at $0.",
+    "verdict": "confirmed",
+    "evidence_url": "https://huggingface.co/docs/hub/spaces-overview",
+    "note": "The overview quote is verbatim. It also covers the ports and the '50GB of (not persistent) disk'. The GPU page (https://huggingface.co/docs/hub/spaces-gpus) says 'currently, 48 hours'. The pricing page lists PRO at $9/month."
+   },
+   {
+    "claim": "Cloudflare Durable Objects on Workers Free: SQLite backend only; 100,000 requests/day, 13,000 GB-s/day, 5M rows read/day, 100k rows written/day, 5 GB storage; exceeding fails further ops; duration billed on 128 MB; one object pinned 24/7 = 10,800 GB-s/day; incoming WS messages count 20:1, so ~2M msgs/day (~23 msg/s).",
+    "verdict": "corrected",
+    "corrected_claim": "The limits are as stated: Free plan is SQLite-backed only; 100,000 requests/day; 13,000 GB-s/day; 5 million rows read/day; 100,000 rows written/day; 5 GB total; 'further operations of that type will fail'. Duration is billed on 128 MB, and incoming WebSocket messages count 20:1. But Cloudflare's own examples compute GB-s as seconds x 128 MB / 1 GB (0.128), so one object in memory 24/7 = 86,400 x 0.128 = about 11,059 GB-s/day, not 10,800. It still fits under 13,000, and a second always-on object still does not. The ~2M incoming messages/day (~23 msg/s) cap applies only if messages on outbound client sockets are counted this way, which the page does not say.",
+    "evidence_url": "https://developers.cloudflare.com/durable-objects/platform/pricing/",
+    "note": "The page example is '86,400,000 seconds * 128 MB / 1 GB = 11,059,200 GB-s'. The 20:1 footnote refers to 'incoming WebSocket messages'."
+   },
+   {
+    "claim": "DO lifecycle: TCP sockets and outbound WebSockets prevent eviction; an object with an open outbound connection can't hibernate and is billed for duration; each operation blocks eviction for up to 15 min; non-hibernatable idle objects evicted after 70-140 s; CPU 30 s default (configurable to 5 min); alarm handlers 15 min wall; >30 s compute between requests raises eviction risk; Workers 128 MB isolate limit and no Node `ws` or node:sqlite, so a full rewrite.",
+    "verdict": "corrected",
+    "corrected_claim": "The lifecycle and limit facts are confirmed. 'TCP sockets and outbound WebSockets also prevent eviction'. Hibernation requires that 'no outbound connection remains open'. Each operation prevents eviction 'until it completes or for up to 15 minutes from when it starts, whichever comes first'. Non-hibernateable idle objects are evicted after 70-140 s. CPU is 30 s by default, configurable to 5 min. Alarm handlers have a 15 min wall time. More than 30 s of compute between incoming requests raises eviction risk. Workers isolates are limited to 128 MB. node:sqlite is only a non-functional import stub in Workers (DOs use their own SQLite storage API instead). Whether the npm `ws` package works is unverified: Workers lists node:http, node:https and node:net as supported, and it provides native outbound WebSockets via `new WebSocket(url)` or `fetch()` with `Upgrade: websocket`. A port still needs substantial rework (storage API, reconnect and alarm logic), but not because WebSocket clients are unavailable.",
+    "evidence_url": "https://developers.cloudflare.com/durable-objects/concepts/durable-object-lifecycle/",
+    "note": "Also checked: https://developers.cloudflare.com/durable-objects/platform/limits/ ; https://developers.cloudflare.com/workers/platform/limits/ (128 MB per isolate) ; https://developers.cloudflare.com/workers/runtime-apis/nodejs/ (node:sqlite in the 'Non-functional stub modules' list) ; https://developers.cloudflare.com/workers/runtime-apis/websockets/ (new WebSocket(url) and fetch Upgrade client)."
+   },
+   {
+    "claim": "GitHub Actions: jobs on GitHub-hosted runners max 6 hours; terms forbid using Actions 'as part of a serverless application' and unrelated activity on hosted runners; Codespaces terms forbid hosting 'any kind of production-facing application'; Codespaces idle timeout 5-240 min. Not viable.",
+    "verdict": "confirmed",
+    "evidence_url": "https://docs.github.com/en/site-policy/github-terms/github-terms-for-additional-products-and-features",
+    "note": "The quotes are verbatim in the terms. The limits page (https://docs.github.com/en/actions/reference/limits) says 'Each job in a workflow can run for up to 6 hours' on all GitHub-hosted runners. The Codespaces page says 'between 5 minutes and 240 minutes (4 hours)'."
+   },
+   {
+    "claim": "The user's laptop supports only 'Standby (S0 Low Power Idle) Network Connected' (Modern Standby) and Hibernate; S3 not available; lid close and idle sleep go into Modern Standby.",
+    "verdict": "confirmed",
+    "evidence_url": "local: powercfg /a (re-run 2026-12-03)",
+    "note": "Re-run output: available are 'Standby (S0 Low Power Idle) Network Connected', Hibernate and Fast Startup (Fast Startup is a shutdown mode, not a sleep state). S1, S2, S3 and Hybrid Sleep are not available. The current scheme is 'High performance'. With powercfg /qh: LIDACTION = 1 (Sleep) on AC and DC, so lid close enters Modern Standby. STANDBYIDLE AC = 0 (never), DC = 240 s."
+   },
+   {
+    "claim": "In Modern Standby, the DAM suspends desktop apps; session-0 services throttled to no more than 1 s every 30 s; as of 24H2 more session-0 services may be suspended; standby entered on lid close, power button, Sleep or idle timeout; power requests block standby indefinitely on AC but at most 5 min on battery; so the laptop must stay on AC with sleep disabled.",
+    "verdict": "confirmed",
+    "evidence_url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/prepare-software-for-modern-standby",
+    "note": "All doc statements are verbatim. 'Power requests will block the NoCS phase indefinitely on AC power, and for up to 5 minutes on DC power.' Nuance on the conclusion: on AC, an app or service holding a system power request also blocks standby entry indefinitely, so disabling sleep is one route, not the only one. On battery, nothing keeps it alive beyond 5 minutes."
+   },
+   {
+    "claim": "Lid close action = powercfg alias LIDACTION (GUID 5ca83367-6e45-459f-a27b-476b1d01c936), values 0 Do Nothing / 1 Sleep / 2 Hibernate / 3 Shut Down; set with powercfg /setacvalueindex <scheme> <sub> <setting> <index>; /change settings include standby-timeout-ac/dc and hibernate-timeout-ac/dc (minutes).",
+    "verdict": "confirmed",
+    "evidence_url": "https://learn.microsoft.com/en-us/windows-hardware/customize/power-settings/power-button-and-lid-settings-lid-switch-close-action",
+    "note": "The doc also says 'Hidden setting: Yes'. On this machine `powercfg /q` does not show it and `powercfg /qh` is needed. The powercfg options page (https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/powercfg-command-line-options) confirms the /setacvalueindex syntax and the /change setting names with values in minutes. Practical note, not in the claim: run `powercfg /setactive SCHEME_CURRENT` after setacvalueindex for the change to take effect."
+   },
+   {
+    "claim": "Windows Update: pause up to 35 days (extensions also within 35 days); restart-requiring updates not installed until the pause ends, then resume automatically; KB5121772 (published 2026-08-14) applies to 24H2/25H2/26H1/26H2, non-IT-managed, gradual rollout, batches restart updates with the monthly security update and restarts outside active hours when possible; Defender, critical driver and out-of-band updates can still install immediately; active hours max 18 h; laptop is 26H2 build 26300.9974 with no Insider enrollment values.",
+    "verdict": "confirmed",
+    "evidence_url": "https://support.microsoft.com/help/5121772",
+    "note": "The pause page (https://support.microsoft.com/en-us/windows/pause-updates-in-windows-643e9ea7-3cf6-7da6-a25c-95d4f7f099fe) says 'up to 35 days from the current date'. The KB lists the 4 versions and 'Original publish date: August 14, 2026'. The immediate-install list also includes 'AI component updates'. waas-restart says later versions 'support max active hours length of 18 hours'. Locally: DisplayVersion 26H2, CurrentBuild 26300, UBR 9974. HKLM\\...\\WindowsSelfHost\\Applicability exists but holds only WNSUriRegName and UseSettingsExperience=0 (no BranchName or Ring), and UI\\Selection is absent."
+   },
+   {
+    "claim": "Service wrappers: WinSW v2.14.2 (2026-11-29, repo pushed 2026-12-01); Servy v11.1 (2026-12-01); shawl v1.9.0 (2026-05-03); NSSM stable 2.24 (2014-08-31), featured pre-release 2.24-101 (2017) needed on Win10 Creators Update+; node-windows 1.0.0-beta.8 (2022-08-17); pm2 7.1.3 (2026-12-02), pm2 startup supports only systemd/upstart/launchd/openrc/rcd/rcd-openbsd/smf/systemv, Windows docs point to pm2-installer (v3.4.3, 2022-12-20); pm2-windows-startup last published 2015.",
+    "verdict": "confirmed",
+    "evidence_url": "https://api.github.com/repos/winsw/winsw/releases",
+    "note": "Re-queried the GitHub API and npm registry on 2026-12-03 and all dates and versions match (pm2-windows-startup 1.0.3 on 2015-07-13). Servy repo pushed 2026-12-03. Small nuance: NSSM's page offers an AppNoConsole=1 registry workaround, so 2.24-101 is recommended rather than strictly required. Other sources: https://nssm.cc/download ; https://pm2.keymetrics.io/docs/usage/startup/ ; https://registry.npmjs.org/pm2"
+   },
+   {
+    "claim": "node:sqlite is 'Stability: 1.2 - Release candidate' as of v24.15.0, no --experimental-sqlite flag since v22.13.0/v23.4.0; on Node v24.22.3 DatabaseSync create/insert/select worked with no flag; removes need for a native SQLite module on Windows and Termux.",
+    "verdict": "confirmed",
+    "evidence_url": "https://nodejs.org/docs/latest-v24.x/api/sqlite.html",
+    "note": "The history table shows 'v24.15.0 SQLite is now a release candidate' and 'v23.4.0, v22.13.0 SQLite is no longer behind --experimental-sqlite'. Re-ran locally on v24.22.3: in-memory DatabaseSync create, insert and select returned [{\"a\":1,\"b\":\"x\"}] with no flag and no warning. The Termux nodejs-lts build depends on libsqlite (see next claim). The Termux part was not tested on a device."
+   },
+   {
+    "claim": "Termux: latest stable v0.118.3 (2025-05-22), install from F-Droid or GitHub, Google Play build (Android 11+) has missing functionality and bugs, full support needs Android >= 7; README warns Termux 'may be unstable on Android 12+' due to phantom process killing above 32 (all apps combined); nodejs-lts = 24.22.3 (depends on libsqlite), nodejs = 26.14.0.",
+    "verdict": "confirmed",
+    "evidence_url": "https://github.com/termux/termux-app",
+    "note": "The GitHub API /releases/latest returns v0.118.3, published 2025-05-22T22:47:26Z (a v0.119.0-beta.3 pre-release has the same date). README quotes are verbatim. build.sh shows TERMUX_PKG_VERSION=24.22.3 with depends 'libc++, openssl, c-ares, libicu, libsqlite, zlib', and nodejs 26.14.0."
+   },
+   {
+    "claim": "Disabling phantom/excessive-CPU killing: Android 12 needs adb/root with device_config set_sync_disabled_for_tests persistent and device_config put activity_manager max_phantom_processes 2147483647; Android 12L/13: settings put global settings_enable_monitor_phantom_procs false via adb; Android 14+: Developer options > 'Disable child process restrictions' (no adb), reverted if Developer options disabled.",
+    "verdict": "confirmed",
+    "evidence_url": "https://github.com/agnostic-apollo/Android-Docs/blob/master/en/docs/apps/processes/phantom-cached-and-empty-processes.md",
+    "note": "All commands and the Android 14 toggle are verbatim in the raw markdown. The doc says 'If you disable Developer options again ... killing of phantom processes will be enabled again.' The Android 12L/13 command works via adb or root."
+   },
+   {
+    "claim": "Tailscale Personal: $0 for up to 6 users, unlimited user devices, non-commercial; Funnel available on all plans (beta), only ports 443/8443/10000, needs MagicDNS and HTTPS certs, non-configurable bandwidth limits; phone on the tailnet can reach the UI privately without Funnel.",
+    "verdict": "confirmed",
+    "evidence_url": "https://tailscale.com/kb/1223/funnel",
+    "note": "The pricing page (https://tailscale.com/pricing) says 'Up to 6 users', 'Unlimited user devices' and 'free tier plan for non-commercial use'. The Funnel page says 'currently in beta', 'available for all plans', 'Funnel can only listen on ports 443, 8443, and 10000', and that traffic is 'subject to non-configurable bandwidth limits'. Private tailnet access without Funnel is standard behavior."
+   },
+   {
+    "claim": "Cloudflare quick tunnels: no account or domain, max 200 in-flight requests (then 429), no SSE, new hostname each time, no uptime guarantee, 'for testing and development'; publishing via a named tunnel requires a website added to Cloudflare (a domain), so $0 only with an owned domain.",
+    "verdict": "confirmed",
+    "evidence_url": "https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/do-more-with-tunnels/trycloudflare/",
+    "note": "All limitations are verbatim on the page (updated Sep 30, 2026). New: quick tunnels now support '--allowed-mail' one-time-PIN email restriction. The remote-tunnel page says 'Before you publish an application through your tunnel, you must add a website to Cloudflare.' Its private-network (CIDR route) path does not need a domain."
+   },
+   {
+    "claim": "ngrok free: 1 GB/month out, 20,000 HTTP requests/month, 3 online endpoints, 3 agents, one dev domain (*.ngrok-free.app) stable across restarts; browser GETs get an interstitial (bypass via ngrok-skip-browser-warning header or non-browser User-Agent); a polling React UI could hit the quotas.",
+    "verdict": "confirmed",
+    "evidence_url": "https://ngrok.com/docs/pricing-limits/free-plan-limits/",
+    "note": "Table: 'Data transfer out 1 GB / month', 'HTTP requests 20,000 / month', 'Online endpoints Up to 3', 'Concurrent agents 3'. The dev domain 'doesn't change when you restart the agent'. The interstitial bypass is via the header or a non-standard User-Agent, and browser fetch() calls see it unless they send the header (CORS must allow it). The quota-exhaustion risk is an inference."
+   },
+   {
+    "claim": "OKX's current docs list production endpoints REST https://openapi.okx.com and public WS wss://ws.okx.com/ws/v5/public (private and business WS on the same host). The API docs say nothing about IP or country restrictions.",
+    "verdict": "corrected",
+    "corrected_claim": "The production endpoints are confirmed: REST https://openapi.okx.com, public WS wss://ws.okx.com/ws/v5/public, private wss://ws.okx.com/ws/v5/private, business wss://ws.okx.com/ws/v5/business (demo trading uses wspap.okx.com). But the docs do contain a regional restriction. An 'Important - Regional API Domain Requirement' notice says 'Using openapi.okx.com will not work' for US & AU users (registered on app.okx.com, who must use us.okx.com) and EU users (registered on my.okx.com, who must use eea.okx.com). The rule depends on where the account was registered. No IP-based geo-blocking of public market data is stated. The docs also cover API-key IP binding (up to 20 IPs) and IP-based public REST rate limits.",
+    "evidence_url": "https://www.okx.com/docs-v5/en/",
+    "note": "Fetched with curl 2026-12-03. The regional notice is near the top of the Overview, and the endpoints are under 'Production Trading Services'. Practical takeaway: the user should confirm which OKX entity their account was registered with, since that decides the API domain."
+   }
+  ]
+ },
+ {
+  "area": "ts_runtime",
+  "summary": "Versions were checked against the npm registry, nodejs.org and GitHub on 2026-12-03. Local probes ran on the user's Node v24.22.3 / npm 11.19.1.\n\nRuntime\n- Node 26 \"Lithium\" has been Active LTS since 2026-10-28. Node 24 \"Krypton\" moved to Maintenance LTS on 2026-10-20 and reaches end of life on 2028-04-30.\n- Latest releases are v24.23.0 and v26.14.0, both dated 2026-11-30. The user's 24.22.3 is one release behind.\n- Node 24 runs .ts files with no flags. Type stripping is Stable since v24.12.0.\n- Limits of type stripping:\n  - Only erasable syntax is supported. Enums, namespaces with runtime code, parameter properties and import aliases throw ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX (confirmed locally with an enum).\n  - Imports must include the .ts extension, and type-only imports must use the `type` keyword.\n  - tsconfig.json is ignored, so `paths` aliases do not work.\n  - .tsx files are not supported, and type stripping is refused for files under node_modules.\n- Node 26.0.0 removed `--experimental-transform-types`. Write code with `erasableSyntaxOnly` from day one so it works on both 24 and 26.\n- `tsx` is not needed for the backend. `node --watch` and `--env-file` are both stable in Node 24.\n\nDependency recommendation (pin exact versions)\n- Backend\n  - WebSocket: use the built-in global WebSocket (stable since v22.4.0). A live test with it got pong replies from the OKX, Bybit and Hyperliquid heartbeats. Reconnect logic has to be written by hand. Leave `ws` 8.23.1 out unless protocol-level ping frames or a WS server are needed.\n  - SQLite: use `node:sqlite` (DatabaseSync). Its status is \"1.2 Release candidate\" since v24.15.0. It printed no warning, WAL mode worked, and it bundles SQLite 3.54.1, the same version better-sqlite3 13.2.0 uses. There is no `.transaction()` helper, so use BEGIN/COMMIT. The fallback is better-sqlite3 13.2.0: Stable, ships prebuilt win32-x64 and linux-arm64 binaries inside the package, but has none for Android/Termux.\n  - HTTP: hono 4.13.23 with @hono/node-server 2.1.11. It has `streamSSE` built in and `serveStatic`. Note that hono 5.0.0-rc.1 is tagged `next`. The alternative is fastify 5.12.8 with @fastify/static 11.0.0, but @fastify/sse is still 0.6.2 (pre-1.0). Express 5.3.0 also works, with SSE written by hand. Use SSE for browser push.\n  - Telegram: grammy 1.48.0. It supports Bot API 10.5 (latest, 2026-11-22), long polling is the default via `bot.start()` and needs no public URL, and it has `InlineKeyboard` and `bot.callbackQuery`.\n  - Exchange SDKs: none. OKX publishes no official Node/TS SDK; its docs list only a Python SDK. Use the raw built-in WebSocket and `fetch`.\n- Frontend: vite 8.4.1 (Rolldown, needs Node 20.19+/22.12+), @vitejs/plugin-react 6.3.1 (peer vite ^8), react and react-dom 19.3.1, lightweight-charts 5.3.0, tailwindcss and @tailwindcss/vite 4.3.5.\n- Dev: vitest 5.1.2, typescript 7.0.2, @types/node 24.19.4 (or 26.6.11 on Node 26), @types/react 19.3.3, @types/react-dom 19.3.0.\n  - typescript 7.0.2 is the native Go port and ships no programmatic API. Tools such as typescript-eslint need `@typescript/typescript6` 6.0.2 alongside it.\n  - Several packages (vite, @vitejs/plugin-react, pm2) were published 2026-12-02, the day before this check, which is why exact pins are advised.\n\nSupervision and the laptop\n- `pm2 startup` does not support Windows. pm2 7.1.3 can run processes there, but its docs point to pm2-installer, whose last release was 2022-12-20.\n- WinSW v2.14.2 (2026-11-29) is actively maintained. NSSM's newest build is 2.24-101, a 2017 prerelease.\n- The biggest risk is power management. `powercfg /a` shows this laptop supports only \"Standby (S0 Low Power Idle) Network Connected\"; S3 is not available.\n- Per Microsoft, in Modern Standby:\n  - Desktop apps are suspended.\n  - Session-0 services are throttled to at most 1 s of activity every 30 s, and from 24H2 they may be suspended outright.\n  - Power requests block standby indefinitely on AC power, but for at most 5 minutes on battery.\n- So no supervisor keeps the WebSockets alive while the laptop sleeps or the lid is closed. The power settings must be changed, and reconnect-on-resume plus REST backfill are mandatory (OKX drops idle connections after 30 s, Hyperliquid after 60 s).\n- A live OKX test also returned a notice (code 64010) that port 8443 is being retired. Use wss://ws.okx.com/ws/v5/public on port 443.",
+  "open_questions": [
+   "Should the runtime be upgraded to Node 26.14.0 (Active LTS since 2026-10-28) now, or stay on Node 24 (Maintenance LTS until 2028-04-30, latest 24.23.0)? Both run the same erasable-only TS code; this is a user decision.",
+   "Is node:sqlite present and working in Termux's Node build, where process.platform is 'android'? This was not verified. better-sqlite3 has no Android prebuild and would need a manual node-gyp build there.",
+   "Does an app-held power request (or 'lid close = Do nothing' on AC) reliably prevent Modern Standby on this HP laptop with the lid closed? Microsoft documents that power requests block standby indefinitely only on AC; behavior on lid close was not tested.",
+   "TypeScript 7.0.2's tsc was not installed or run locally (no package downloads were made); option support was confirmed only from typescript-go source at the v7.0.2 tag. If typescript-eslint is wanted, the @typescript/typescript6 alias setup still needs to be validated, or the project can simply use typescript 6.0.3.",
+   "The HTTP framework choice needs sign-off. Hono 4.13.23 is recommended for its built-in streamSSE and serveStatic, but hono 5.0.0-rc.1 is imminent. Fastify 5.12.8 is more Node-mature but its SSE plugin is pre-1.0 (0.6.2). Express 5.3.0 is also possible.",
+   "Could the undici ping() helper be used with Node's global WebSocket instance? This was not tested. It is not needed for OKX, Bybit or Hyperliquid, which all use app-level pings."
+  ],
+  "claims": [
+   {
+    "claim": "Node.js release schedule: v24 'Krypton' start 2025-05-06, LTS 2025-10-28, maintenance 2026-10-20, end 2028-04-30. v26 'Lithium' start 2026-05-05, LTS 2026-10-28, maintenance 2027-10-20, end 2029-04-30. v22 ends 2027-04-30. As of 2026-12-03, Node 26 is Active LTS and Node 24 is Maintenance LTS.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/Release/main/schedule.json",
+    "importance": "high"
+   },
+   {
+    "claim": "Latest releases: v26.14.0 (2026-11-30, lts=Lithium, npm 11.21.3) and v24.23.0 (2026-11-30, lts=Krypton, npm 11.21.3). The user's v24.22.3 dates from 2026-11-10. v27 is alpha only.",
+    "source_url": "https://nodejs.org/dist/index.json",
+    "importance": "medium"
+   },
+   {
+    "claim": "In Node 24, type stripping is 'Stability: 2 - Stable' (since v24.12.0) and on by default, with no experimental warning since v24.3.0. Node runs files containing only erasable TS syntax and does no type checking. tsconfig.json is ignored, so 'paths' and downlevelling are unsupported.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/typescript.md",
+    "importance": "high"
+   },
+   {
+    "claim": "Type stripping limits: enums, namespaces with runtime code, parameter properties and import aliases need --experimental-transform-types and otherwise throw ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX. Decorators cause a parser error. Imports must use the .ts extension. Type-only imports need the 'type' keyword (verbatimModuleSyntax). .tsx is unsupported. Node refuses to strip types from TS files under node_modules. Recommended tsconfig: target esnext, module nodenext, rewriteRelativeImportExtensions, erasableSyntaxOnly, verbatimModuleSyntax (noEmit optional). allowImportingTsExtensions lets tsc type-check .ts import specifiers.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/typescript.md",
+    "importance": "high"
+   },
+   {
+    "claim": "Local probe on Node 24.22.3 with no flags: a .ts file importing './b.ts' with 'import { helper, type Lvl }' ran fine. A file with 'enum Side {}' failed with 'SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode'. With --experimental-transform-types the enum ran, but printed an ExperimentalWarning.",
+    "source_url": "local probe: `node a.ts` / `node c.ts` / `node --experimental-transform-types c.ts` on Node v24.22.3 (package.json type=module)",
+    "importance": "medium"
+   },
+   {
+    "claim": "Node 26.0.0 REMOVED the --experimental-transform-types flag (PR #61803). Code using enums or parameter properties will stop running on Node 26, so use erasableSyntaxOnly from the start.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/doc/api/typescript.md",
+    "importance": "high"
+   },
+   {
+    "claim": "In Node 24, --watch is stable ('Watch mode is now stable'). --env-file has been non-experimental since v24.10.0. process.loadEnvFile is no longer experimental. So tsx/nodemon/dotenv are unnecessary for the backend.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/cli.md",
+    "importance": "low"
+   },
+   {
+    "claim": "The global WebSocket class in Node 24 was added in v21.0.0/v20.10.0, has been unflagged since v22.0.0, and is 'No longer experimental' since v22.4.0. It is a browser-compatible WHATWG API: no ping()/pong API on the global object and no auto-reconnect. The global is backed by bundled undici 7.30.2 (process.versions.undici).",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/globals.md",
+    "importance": "high"
+   },
+   {
+    "claim": "A ping(websocket[, payload]) helper for sending protocol ping frames exists only in the separate 'undici' npm package (added in undici v7.12.0; npm latest undici is 8.14.0). It is imported from 'undici', not available on the Node global.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/undici/main/docs/docs/api/WebSocket.md",
+    "importance": "low"
+   },
+   {
+    "claim": "Live test of the Node 24 global WebSocket against the app-level heartbeats. OKX at wss://ws.okx.com/ws/v5/public: text 'ping' got 'pong', and a tickers BTC-USDT-SWAP subscribe streamed data. Bybit at wss://stream.bybit.com/v5/public/linear: {\"op\":\"ping\"} got {\"success\":true,\"ret_msg\":\"pong\",...,\"op\":\"ping\"}. Hyperliquid at wss://api.hyperliquid.xyz/ws: {\"method\":\"ping\"} got {\"channel\":\"pong\"}. No 'ws' package is needed for these feeds.",
+    "source_url": "local probe: `node wsprobe.ts` and `node okxprobe.ts` on Node v24.22.3",
+    "importance": "high"
+   },
+   {
+    "claim": "Connecting to OKX on wss://ws.okx.com:8443/ws/v5/public returned {\"event\":\"notice\",\"msg\":\"WebSocket port 8443 will be retired soon. Please migrate to port 443.\",\"code\":\"64010\"}. Use the port-443 URL wss://ws.okx.com/ws/v5/public.",
+    "source_url": "local probe: built-in WebSocket to wss://ws.okx.com:8443/ws/v5/public on 2026-12-03",
+    "importance": "medium"
+   },
+   {
+    "claim": "OKX WS rules: connection limit of 3 requests per second per IP. The connection is cut if no subscription is set up or no data is pushed for more than 30 s. Keepalive: if nothing is received within N<30 s, send the string 'ping' and expect 'pong', else reconnect. Subscribe/unsubscribe/login are limited to 480 per hour per connection.",
+    "source_url": "https://www.okx.com/docs-v5/en/#overview-websocket-connect",
+    "importance": "medium"
+   },
+   {
+    "claim": "Bybit WS: the recommended heartbeat is {\"op\":\"ping\"} (optional req_id) every 20 s. Do not open more than 500 connections in 5 minutes per domain. The public args array is capped at 21,000 characters. The public linear URL is wss://stream.bybit.com/v5/public/linear.",
+    "source_url": "https://bybit-exchange.github.io/docs/v5/ws/connect",
+    "importance": "medium"
+   },
+   {
+    "claim": "Hyperliquid WS: the server closes a connection if it has not sent a message in the last 60 s. The heartbeat is {\"method\":\"ping\"} and the reply is {\"channel\":\"pong\"}.",
+    "source_url": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/timeouts-and-heartbeats",
+    "importance": "medium"
+   },
+   {
+    "claim": "ws latest is 8.23.1 (published 2026-11-27, engines node>=10). It has websocket.ping(), 'ping'/'pong' events and an autoPong option, and replies to pings with pongs automatically. bufferutil and utf-8-validate are optional, and the README says they are not needed on newer Node versions. @types/ws latest is 8.18.2.",
+    "source_url": "https://registry.npmjs.org/ws/latest ; https://raw.githubusercontent.com/websockets/ws/master/doc/ws.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "node:sqlite in Node 24 is 'Stability: 1.2 - Release candidate' since v24.15.0, and unflagged since v22.13.0. It offers a synchronous DatabaseSync (prepare/exec/get/all/iterate/run, timeout busy option, defensive on by default, readBigInts, backup(), serialize/deserialize, sessions/changesets, createTagStore). It has no transaction() helper, only isTransaction.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/sqlite.md",
+    "importance": "high"
+   },
+   {
+    "claim": "Local probe: on Node 24.22.3, 'import { DatabaseSync } from \"node:sqlite\"' emitted no warning on stderr, 'PRAGMA journal_mode=WAL' returned 'wal' on a file DB, and sqlite_version() / process.versions.sqlite was 3.54.1.",
+    "source_url": "local probe: `node a.ts` on Node v24.22.3",
+    "importance": "high"
+   },
+   {
+    "claim": "node:sqlite is still 'Stability: 1.2 - Release candidate' in Node 26.14.0, which made it RC in v25.7.0. It is not yet Stable on any LTS line.",
+    "source_url": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/doc/api/sqlite.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "better-sqlite3 latest is 13.2.0 (published 2026-11-14, engines node>=22, only dependency node-addon-api ^8, no install script, gypfile:false). Prebuilt N-API binaries ship inside the npm package: win32-x64, win32-arm64, linux-x64, linux-arm64, linuxmusl-x64/arm64, darwin-x64/arm64. The bundled SQLite is 3.54.1. It has db.transaction() and db.pragma() helpers, and its docs recommend WAL.",
+    "source_url": "https://registry.npmjs.org/better-sqlite3/latest ; https://data.jsdelivr.com/v1/packages/npm/better-sqlite3@13.2.0?structure=flat ; https://raw.githubusercontent.com/WiseLibs/better-sqlite3/master/docs/api.md",
+    "importance": "high"
+   },
+   {
+    "claim": "better-sqlite3 13.2.0 looks for prebuilds only when process.platform is 'linux', 'darwin' or 'win32'. Node documents that 'android' may be returned on Android builds, which applies to Termux. On Termux, no prebuild would load and nothing compiles automatically; a manual node-gyp build would be needed. This is an argument for node:sqlite if Termux hosting is considered.",
+    "source_url": "https://cdn.jsdelivr.net/npm/better-sqlite3@13.2.0/lib/binding.js ; https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/process.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "Latest HTTP framework versions:\n- fastify 5.12.8 (2026-11-02; next 6.0.0-alpha.6)\n- @fastify/static 11.0.0\n- @fastify/websocket 11.3.8\n- @fastify/sse 0.6.2 (2026-11-20, pre-1.0, offers reply.sse.send, Last-Event-ID replay and a 30 s heartbeat default)\n- hono 4.13.23 (2026-11-26; next tag 5.0.0-rc.1)\n- @hono/node-server 2.1.11 (2026-11-20, engines node>=20, peer hono ^4 || ^5.0.0-0)\n- express 5.3.0 (2026-10-09, node>=18)\nAll repos were pushed within the last two weeks.",
+    "source_url": "https://registry.npmjs.org/fastify/latest ; https://registry.npmjs.org/hono/latest ; https://registry.npmjs.org/@hono%2Fnode-server/latest ; https://registry.npmjs.org/express/latest ; https://registry.npmjs.org/@fastify%2Fsse/latest (dates via `npm view <pkg> time[<ver>]`, dist-tags via `npm view <pkg> dist-tags`)",
+    "importance": "medium"
+   },
+   {
+    "claim": "Hono has a built-in SSE helper: import { streamSSE } from 'hono/streaming', then stream.writeSSE(...). @hono/node-server provides serveStatic from '@hono/node-server/serve-static'. WebSocket upgrade via @hono/node-server requires installing 'ws' and passing a WebSocketServer. Using SSE for browser push avoids that dependency.",
+    "source_url": "https://raw.githubusercontent.com/honojs/website/main/docs/helpers/streaming.md ; https://raw.githubusercontent.com/honojs/node-server/main/README.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "grammy latest is 1.48.0 (2026-11-22), released with 'support Bot API 10.5'. Bot API 10.5 is the latest Telegram Bot API version (changelog entry November 22, 2026). Dependencies: @grammyjs/types 5.2.0, debug, node-fetch, abort-controller.",
+    "source_url": "https://registry.npmjs.org/grammy/latest ; https://github.com/grammyjs/grammY/releases/tag/v1.48.0 ; https://core.telegram.org/bots/api-changelog",
+    "importance": "medium"
+   },
+   {
+    "claim": "grammY uses long polling by default via bot.start() (30 s getUpdates timeout), which needs no domain or public URL. Inline keyboards are built with the InlineKeyboard class (.text(label, data)), and callback queries are handled with bot.callbackQuery(...).",
+    "source_url": "https://raw.githubusercontent.com/grammyjs/website/main/site/docs/guide/deployment-types.md ; https://raw.githubusercontent.com/grammyjs/website/main/site/docs/plugins/keyboard.md",
+    "importance": "medium"
+   },
+   {
+    "claim": "node-telegram-bot-api latest is 2.5.0 (2026-11-26). It is now an ESM package (type:module) with built-in types (./dist/core/index.d.ts), no runtime dependencies and engines node>=18.2.0. It went 0.67.0 (2025-12) to 1.0.0 (2026-06) to 2.0.0 (2026-08), so the API changed recently.",
+    "source_url": "https://registry.npmjs.org/node-telegram-bot-api/2.5.0",
+    "importance": "low"
+   },
+   {
+    "claim": "OKX does not publish an official Node/TypeScript SDK for its v5 exchange API. The full docs-v5 page mentions only a 'Python SDK' (python-okx). The 'okx' GitHub org has Java Open-API-SDK-V5, Python, DEX and wallet TS SDKs, but no v5 exchange JS SDK.",
+    "source_url": "https://www.okx.com/docs-v5/en/ ; https://api.github.com/orgs/okx/repos?per_page=100&sort=pushed",
+    "importance": "medium"
+   },
+   {
+    "claim": "Community exchange SDKs:\n- okx-api 3.2.11 (2026-11-27) and bybit-api 4.8.7 (2026-11-27), both by Siebly (repos moved from tiagosiebler to github.com/sieblyio, pushed 2026-11-30). Both depend on pinned axios 1.20.0, ws 8.21.1 and isomorphic-ws.\n- @nktkas/hyperliquid 0.33.3 (engines node>=22.12.0; deps @nktkas/rews, @noble/hashes, decimal.js, valibot). Its last release and last main-branch commit were 2026-08-02, about 4 months ago.\nFor public-only market data, raw WebSocket plus fetch is simpler and adds no dependencies.",
+    "source_url": "https://registry.npmjs.org/okx-api/latest ; https://registry.npmjs.org/bybit-api/latest ; https://registry.npmjs.org/@nktkas%2Fhyperliquid/latest ; https://api.github.com/repos/nktkas/hyperliquid/commits?per_page=3",
+    "importance": "medium"
+   },
+   {
+    "claim": "Frontend versions:\n- vite 8.4.1 (2026-12-02, engines ^20.19.0 || >=22.12.0)\n- @vitejs/plugin-react 6.3.1 (2026-12-02, peer vite ^8.0.0)\n- react and react-dom 19.3.1 (2026-10-14)\n- @types/react 19.3.3, @types/react-dom 19.3.0\n- lightweight-charts 5.3.0 (2026-11-10, no peer deps)\n- tailwindcss and @tailwindcss/vite 4.3.5 (peer vite ^5.2 || ^6 || ^7 || ^8)",
+    "source_url": "https://registry.npmjs.org/vite/latest ; https://registry.npmjs.org/@vitejs%2Fplugin-react/latest ; https://registry.npmjs.org/react/latest ; https://registry.npmjs.org/lightweight-charts/latest ; https://registry.npmjs.org/tailwindcss/latest ; https://registry.npmjs.org/@tailwindcss%2Fvite/latest",
+    "importance": "medium"
+   },
+   {
+    "claim": "Vite 8 (announced 2026-03-12; 8.4 announced 2026-11-26) uses Rolldown as its single Rust-based bundler and Oxc. It requires Node 20.19+ or 22.12+ and is ESM-only. @vitejs/plugin-react v6 uses Oxc for React Refresh and no longer depends on Babel.",
+    "source_url": "https://vite.dev/blog/announcing-vite8",
+    "importance": "low"
+   },
+   {
+    "claim": "Tailwind v4 setup with Vite: npm install tailwindcss @tailwindcss/vite, add tailwindcss() to vite.config plugins, and put '@import \"tailwindcss\";' in the CSS. No tailwind.config or PostCSS file is needed.",
+    "source_url": "https://tailwindcss.com/docs/installation/using-vite",
+    "importance": "low"
+   },
+   {
+    "claim": "lightweight-charts v5.3.0 (released 2026-11-10) added a hitTestTolerance option on PriceLineOptions. TradingView also began publishing official plugin packages (release 'plugins-2026-11-13', with @tradingview/lwc-toolkit 1.1.0).",
+    "source_url": "https://api.github.com/repos/tradingview/lightweight-charts/releases?per_page=2",
+    "importance": "low"
+   },
+   {
+    "claim": "vitest latest is 5.1.2 (2026-11-25). Engines are ^22.12.0 || ^24.0.0 || >=26.0.0, peer vite ^6.4.0 || ^7.0.0 || ^8.0.0, and peer @types/node ^22 || >=24.",
+    "source_url": "https://registry.npmjs.org/vitest/latest",
+    "importance": "low"
+   },
+   {
+    "claim": "typescript latest is 7.0.2 (2026-07-08). It is the native (Go) port, shipped as platform binaries via @typescript/typescript-<os>-<arch> dependencies, and exposes only './unstable/*' API entry points. Other tags: beta 7.1.0-beta, rc 7.0.1-rc. The last 6.x is 6.0.3.",
+    "source_url": "https://registry.npmjs.org/typescript/7.0.2 ; `npm view typescript dist-tags`",
+    "importance": "high"
+   },
+   {
+    "claim": "TypeScript 7.0 ships no programmatic API; a new API is expected in 7.1. Tools that import 'typescript', such as typescript-eslint, must use the side-by-side package @typescript/typescript6 (provides tsc6 and the 6.0 API; npm latest 6.0.2) via an npm alias. Changes in 7.0:\n- strict is on by default and module defaults to esnext.\n- target es5, node/node10/classic moduleResolution, baseUrl and the amd/umd/systemjs module values are now hard errors.",
+    "source_url": "https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/",
+    "importance": "high"
+   },
+   {
+    "claim": "TypeScript 7.0.2 supports the compiler options Node recommends for type stripping. erasableSyntaxOnly, verbatimModuleSyntax, rewriteRelativeImportExtensions and allowImportingTsExtensions are all declared in typescript-go at tag typescript/v7.0.2. tsc 7.0.2 itself was not run locally.",
+    "source_url": "https://raw.githubusercontent.com/microsoft/typescript-go/typescript/v7.0.2/internal/tsoptions/declscompiler.go",
+    "importance": "medium"
+   },
+   {
+    "claim": "@types/node: the latest 24.x is 24.19.4 and the overall latest is 26.6.11. Pin the major to the runtime (24.x on Node 24, 26.x on Node 26). tsx is 4.23.15 but optional, since Node strips types natively.",
+    "source_url": "`npm view @types/node versions --json` ; https://registry.npmjs.org/@types%2Fnode/latest ; https://registry.npmjs.org/tsx/latest",
+    "importance": "low"
+   },
+   {
+    "claim": "pm2 latest is 7.1.3 (2026-12-02, engines node>=18). 'pm2 startup' supports only systemd/upstart/launchd/openrc/rcd/smf/systemv, not Windows. Its docs send Windows users to the third-party pm2-installer (jessety/pm2-installer), whose last release is v3.4.3 from 2022-12-20 and last push 2024-01-23.",
+    "source_url": "https://pm2.keymetrics.io/docs/usage/startup/ ; https://registry.npmjs.org/pm2/latest ; https://api.github.com/repos/jessety/pm2-installer/releases/latest",
+    "importance": "medium"
+   },
+   {
+    "claim": "Windows service wrappers:\n- WinSW: latest stable v2.14.2 (2026-11-29), with WinSW-x64.exe asset; v3.0.0-alpha.11 dates from 2023-01-29. Repo winsw/winsw pushed 2026-12-01, MIT license.\n- NSSM: latest stable is still 2.24 (2014-08-31); newest build is prerelease 2.24-101-g897c7ad (2017-04-26).\n- node-windows: 1.0.0-beta.8 (2022).",
+    "source_url": "https://api.github.com/repos/winsw/winsw/releases?per_page=5 ; https://nssm.cc/download ; https://registry.npmjs.org/node-windows/latest",
+    "importance": "medium"
+   },
+   {
+    "claim": "`powercfg /a` on the user's laptop lists only 'Standby (S0 Low Power Idle) Network Connected', Hibernate and Fast Startup. S1/S2/S3 and Hybrid Sleep are unavailable, so sleeping or closing the lid enters Modern Standby.",
+    "source_url": "local command: `powercfg /a` on the user's Windows 11 machine",
+    "importance": "high"
+   },
+   {
+    "claim": "In Modern Standby, which is entered when the display turns off, including on lid close or idle timeout:\n- The DAM phase suspends all desktop applications.\n- Session-0 (third-party) services are throttled to no more than 1 s of activity every 30 s, and 'As of 24H2, additional session-0 services may be suspended'.\n- Power requests block standby entry indefinitely on AC, but for at most 5 minutes on battery.\nSo neither pm2 (desktop process) nor WinSW/NSSM (service) keeps 24/7 WebSockets alive while the laptop sleeps. Power settings must keep the machine awake, and the app needs reconnect plus REST backfill on resume.",
+    "source_url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/prepare-software-for-modern-standby",
+    "importance": "high"
+   }
+  ],
+  "verified": [
+   {
+    "claim": "Node.js release schedule: v24 'Krypton' start 2025-05-06, LTS 2025-10-28, maintenance 2026-10-20, end 2028-04-30. v26 'Lithium' start 2026-05-05, LTS 2026-10-28, maintenance 2027-10-20, end 2029-04-30. v22 ends 2027-04-30. As of 2026-12-03, Node 26 is Active LTS and Node 24 is Maintenance LTS.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/Release/main/schedule.json",
+    "note": "schedule.json matches every date and codename. v22 Jod ends 2027-04-30. On 2026-12-03, v26 is past its LTS date and before maintenance, so Active LTS. v24 is past 2026-10-20, so Maintenance LTS."
+   },
+   {
+    "claim": "Latest releases: v26.14.0 (2026-11-30, lts=Lithium, npm 11.21.3) and v24.23.0 (2026-11-30, lts=Krypton, npm 11.21.3). The user's v24.22.3 dates from 2026-11-10. v27 is alpha only.",
+    "verdict": "confirmed",
+    "evidence_url": "https://nodejs.org/dist/index.json",
+    "note": "index.json lists v26.14.0 (2026-11-30, Lithium, npm 11.21.3), v24.23.0 (2026-11-30, Krypton, npm 11.21.3) and v24.22.3 (2026-11-10, npm 11.19.1). v27 has only v27.0.0-alpha.* builds."
+   },
+   {
+    "claim": "In Node 24, type stripping is 'Stability: 2 - Stable' (since v24.12.0) and on by default, with no experimental warning since v24.3.0. Node runs files containing only erasable TS syntax and does no type checking. tsconfig.json is ignored, so 'paths' and downlevelling are unsupported.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/typescript.md",
+    "note": "The doc's changes list: v24.12.0 'Type stripping is now stable' (PR #60600), v24.3.0 'no longer emits an experimental warning', v23.6.0 'enabled by default'. The body says no type checking is done, tsconfig.json is ignored, and paths and downlevelling are unsupported."
+   },
+   {
+    "claim": "Type stripping limits: enums, namespaces with runtime code, parameter properties and import aliases need --experimental-transform-types and otherwise throw ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX. Decorators cause a parser error. Imports must use the .ts extension. Type-only imports need the 'type' keyword (verbatimModuleSyntax). .tsx is unsupported. Node refuses to strip types from TS files under node_modules. Recommended tsconfig: target esnext, module nodenext, rewriteRelativeImportExtensions, erasableSyntaxOnly, verbatimModuleSyntax (noEmit optional). allowImportingTsExtensions lets tsc type-check .ts import specifiers.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/typescript.md",
+    "note": "Every point appears in the v24.23.0 doc. It recommends TS 5.8 or newer with that exact tsconfig."
+   },
+   {
+    "claim": "Local probe on Node 24.22.3 with no flags: a .ts file importing './b.ts' with 'import { helper, type Lvl }' ran fine. A file with 'enum Side {}' failed with 'SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX]: TypeScript enum is not supported in strip-only mode'. With --experimental-transform-types the enum ran, but printed an ExperimentalWarning.",
+    "verdict": "confirmed",
+    "evidence_url": "local probe: node a.ts / node c.ts / node --experimental-transform-types c.ts on Node v24.22.3 (package.json type=module), re-run 2026-12-03",
+    "note": "Re-ran it myself. a.ts printed 'a ok 42'. c.ts threw SyntaxError [ERR_UNSUPPORTED_TYPESCRIPT_SYNTAX] with the message 'TypeScript enum is not supported in strip-only mode'. With the flag it printed 'ExperimentalWarning: Transform Types is an experimental feature' and ran."
+   },
+   {
+    "claim": "Node 26.0.0 REMOVED the --experimental-transform-types flag (PR #61803). Code using enums or parameter properties will stop running on Node 26, so use erasableSyntaxOnly from the start.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/doc/api/typescript.md",
+    "note": "The changes list says: v26.0.0, PR #61803, 'Removed `--experimental-transform-types` flag'. The v26 body no longer mentions the flag and says these features 'will error'. Such code already fails on Node 24 without the flag; on 26 there is no flag left to make it run."
+   },
+   {
+    "claim": "The global WebSocket class in Node 24 was added in v21.0.0/v20.10.0, has been unflagged since v22.0.0, and is 'No longer experimental' since v22.4.0. It is a browser-compatible WHATWG API: no ping()/pong API on the global object and no auto-reconnect. The global is backed by bundled undici 7.30.2 (process.versions.undici).",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/globals.md",
+    "note": "globals.md gives added v21.0.0/v20.10.0, v22.0.0 'No longer behind --experimental-websocket', and v22.4.0 'No longer experimental'. lib/internal/bootstrap/web/exposed-window-or-worker.js exposes WebSocket from internal/deps/undici/undici. Locally, process.versions.undici is 7.30.2, and deps/undici in v24.23.0 is also 7.30.2. WebSocket.prototype has only close, send, readyState, bufferedAmount, url, extensions, protocol, on* handlers and binaryType: no ping/pong."
+   },
+   {
+    "claim": "Live test of the Node 24 global WebSocket against the app-level heartbeats. OKX at wss://ws.okx.com/ws/v5/public: text 'ping' got 'pong', and a tickers BTC-USDT-SWAP subscribe streamed data. Bybit at wss://stream.bybit.com/v5/public/linear: {\"op\":\"ping\"} got {\"success\":true,\"ret_msg\":\"pong\",...,\"op\":\"ping\"}. Hyperliquid at wss://api.hyperliquid.xyz/ws: {\"method\":\"ping\"} got {\"channel\":\"pong\"}. No 'ws' package is needed for these feeds.",
+    "verdict": "confirmed",
+    "evidence_url": "local probe: node ws.ts (built-in WebSocket) on Node v24.22.3, re-run 2026-12-03",
+    "note": "Re-ran it. OKX:443 answered 'pong', and the subscribe returned an event ack plus streamed tickers data. Bybit returned {\"success\":true,\"ret_msg\":\"pong\",...,\"op\":\"ping\"}. Hyperliquid returned {\"channel\":\"pong\"}."
+   },
+   {
+    "claim": "Connecting to OKX on wss://ws.okx.com:8443/ws/v5/public returned {\"event\":\"notice\",\"msg\":\"WebSocket port 8443 will be retired soon. Please migrate to port 443.\",\"code\":\"64010\"}. Use the port-443 URL wss://ws.okx.com/ws/v5/public.",
+    "verdict": "confirmed",
+    "evidence_url": "local probe: built-in WebSocket to wss://ws.okx.com:8443/ws/v5/public, re-run 2026-12-03",
+    "note": "Reproduced exactly: the notice came with code 64010, then 'pong'."
+   },
+   {
+    "claim": "OKX WS rules: connection limit of 3 requests per second per IP. The connection is cut if no subscription is set up or no data is pushed for more than 30 s. Keepalive: if nothing is received within N<30 s, send the string 'ping' and expect 'pong', else reconnect. Subscribe/unsubscribe/login are limited to 480 per hour per connection.",
+    "verdict": "confirmed",
+    "evidence_url": "https://www.okx.com/docs-v5/en/#overview-websocket-connect",
+    "note": "The docs say 'Connection limit: 3 requests per second (based on IP)' and 'subscribe'/'unsubscribe'/'login' are 'limited to 480 times per hour' per connection. The 30 s break rule and the N<30 ping/pong procedure are given word for word."
+   },
+   {
+    "claim": "Bybit WS: the recommended heartbeat is {\"op\":\"ping\"} (optional req_id) every 20 s. Do not open more than 500 connections in 5 minutes per domain. The public args array is capped at 21,000 characters. The public linear URL is wss://stream.bybit.com/v5/public/linear.",
+    "verdict": "confirmed",
+    "evidence_url": "https://bybit-exchange.github.io/docs/v5/ws/connect",
+    "note": "All four points appear on the page. It also says connections with no ping-pong and no data are cut after 10 minutes by default."
+   },
+   {
+    "claim": "Hyperliquid WS: the server closes a connection if it has not sent a message in the last 60 s. The heartbeat is {\"method\":\"ping\"} and the reply is {\"channel\":\"pong\"}.",
+    "verdict": "confirmed",
+    "evidence_url": "https://hyperliquid.gitbook.io/hyperliquid-docs/for-developers/api/websocket/timeouts-and-heartbeats",
+    "note": "Doc wording: 'The server will close any connection if it hasn't sent a message to it in the last 60 seconds.' The 'it' is ambiguous, but the advice is the same either way: send a ping when idle. The ping/pong format matches the doc and the live probe."
+   },
+   {
+    "claim": "ws latest is 8.23.1 (published 2026-11-27, engines node>=10). It has websocket.ping(), 'ping'/'pong' events and an autoPong option, and replies to pings with pongs automatically. bufferutil and utf-8-validate are optional, and the README says they are not needed on newer Node versions. @types/ws latest is 8.18.2.",
+    "verdict": "corrected",
+    "evidence_url": "https://raw.githubusercontent.com/websockets/ws/8.23.1/README.md",
+    "corrected_claim": "ws latest is 8.23.1 (2026-11-27, engines node>=10.0.0). It has websocket.ping(), 'ping'/'pong' events and autoPong (default true). bufferutil and utf-8-validate are optional peer dependencies. Per the 8.23.1 README, ws skips them only on 'v26.12.0 or later for bufferutil, and v18.14.0 or later for utf-8-validate'. On the user's Node 24, bufferutil would still be loaded if installed (WS_NO_BUFFER_UTIL disables it); utf-8-validate would not. Neither is required. @types/ws latest is 8.18.2.",
+    "note": "Version, date, engines, ping API, autoPong and @types/ws are confirmed via registry.npmjs.org and doc/ws.md at tag 8.23.1. Only 'not needed on newer Node' was too broad, because the bufferutil cutoff is Node 26.12.0."
+   },
+   {
+    "claim": "node:sqlite in Node 24 is 'Stability: 1.2 - Release candidate' since v24.15.0, and unflagged since v22.13.0. It offers a synchronous DatabaseSync (prepare/exec/get/all/iterate/run, timeout busy option, defensive on by default, readBigInts, backup(), serialize/deserialize, sessions/changesets, createTagStore). It has no transaction() helper, only isTransaction.",
+    "verdict": "corrected",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v24.23.0/doc/api/sqlite.md",
+    "corrected_claim": "node:sqlite in Node 24 is 'Stability: 1.2 - Release candidate' since v24.15.0, and unflagged since v23.4.0/v22.13.0. DatabaseSync has exec(), prepare(), serialize()/deserialize(), createSession()/applyChangeset(), createTagStore() and an isTransaction getter. Constructor options include timeout (busy timeout), readBigInts, and defensive (default true since v24.14.0). get/all/iterate/run are methods of StatementSync (returned by prepare) and of SQLTagStore, not of DatabaseSync. Backup is the module-level sqlite.backup(sourceDb, path), not a DatabaseSync method. There is no transaction() helper.",
+    "note": "The substantive facts are correct: RC status, unflagging, and no transaction helper. The method placement was imprecise."
+   },
+   {
+    "claim": "Local probe: on Node 24.22.3, 'import { DatabaseSync } from \"node:sqlite\"' emitted no warning on stderr, 'PRAGMA journal_mode=WAL' returned 'wal' on a file DB, and sqlite_version() / process.versions.sqlite was 3.54.1.",
+    "verdict": "confirmed",
+    "evidence_url": "local probe: node sq.ts on Node v24.22.3, re-run 2026-12-03",
+    "note": "Re-ran it: output 'wal 3.54.1 3.54.1', 0 bytes on stderr."
+   },
+   {
+    "claim": "node:sqlite is still 'Stability: 1.2 - Release candidate' in Node 26.14.0, which made it RC in v25.7.0. It is not yet Stable on any LTS line.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/nodejs/node/v26.14.0/doc/api/sqlite.md",
+    "note": "The v26.14.0 doc says v25.7.0 'SQLite is now a release candidate' and shows Stability 1.2. v22.23.5 shows 'Stability: 1.1 - Active development', and v24 shows 1.2. None is Stable."
+   },
+   {
+    "claim": "better-sqlite3 latest is 13.2.0 (published 2026-11-14, engines node>=22, only dependency node-addon-api ^8, no install script, gypfile:false). Prebuilt N-API binaries ship inside the npm package: win32-x64, win32-arm64, linux-x64, linux-arm64, linuxmusl-x64/arm64, darwin-x64/arm64. The bundled SQLite is 3.54.1. It has db.transaction() and db.pragma() helpers, and its docs recommend WAL.",
+    "verdict": "confirmed",
+    "evidence_url": "https://data.jsdelivr.com/v1/packages/npm/better-sqlite3@13.2.0?structure=flat",
+    "note": "Registry: 13.2.0, 2026-11-14T09:20Z, engines >=22, deps node-addon-api ^8.0.0, no install scripts, gypfile false. The file list has prebuilds/{darwin,linux,linuxmusl,win32}-{x64,arm64}.node. deps/download.sh has VERSION=3540100 (3.54.1). docs/api.md documents .transaction() and .pragma(), and the README recommends journal_mode = WAL."
+   },
+   {
+    "claim": "better-sqlite3 13.2.0 looks for prebuilds only when process.platform is 'linux', 'darwin' or 'win32'. Node documents that 'android' may be returned on Android builds, which applies to Termux. On Termux, no prebuild would load and nothing compiles automatically; a manual node-gyp build would be needed. This is an argument for node:sqlite if Termux hosting is considered.",
+    "verdict": "confirmed",
+    "evidence_url": "https://cdn.jsdelivr.net/npm/better-sqlite3@13.2.0/lib/binding.js",
+    "note": "binding.js has PREBUILD_PLATFORMS = ['linux','darwin','win32']. With no prebuild it falls back to build/Release, which does not exist unless compiled. process.md says 'android' may be returned. Termux's nodejs build.sh passes --dest-os=android (https://raw.githubusercontent.com/termux/termux-packages/master/packages/nodejs/build.sh). gypfile:false plus no install script means npm runs no automatic node-gyp build."
+   },
+   {
+    "claim": "Latest HTTP framework versions:\n- fastify 5.12.8 (2026-11-02; next 6.0.0-alpha.6)\n- @fastify/static 11.0.0\n- @fastify/websocket 11.3.8\n- @fastify/sse 0.6.2 (2026-11-20, pre-1.0, offers reply.sse.send, Last-Event-ID replay and a 30 s heartbeat default)\n- hono 4.13.23 (2026-11-26; next tag 5.0.0-rc.1)\n- @hono/node-server 2.1.11 (2026-11-20, engines node>=20, peer hono ^4 || ^5.0.0-0)\n- express 5.3.0 (2026-10-09, node>=18)\nAll repos were pushed within the last two weeks.",
+    "verdict": "confirmed",
+    "evidence_url": "https://registry.npmjs.org/fastify ; https://registry.npmjs.org/@fastify%2Fsse ; https://cdn.jsdelivr.net/npm/@fastify/sse@0.6.2/README.md ; https://api.github.com/repos/honojs/node-server",
+    "note": "Every version, date, tag, engine and peer range matches the registry. @fastify/static 11.0.0 is from 2026-11-26 and @fastify/websocket 11.3.8 from 2026-12-01. The 0.6.2 README documents reply.sse.send, Last-Event-ID replay (reply.sse.replay callback) and heartbeatInterval default 30000. Latest GitHub pushes run from 2026-11-20 (honojs/node-server, 13 days ago) to 2026-12-03."
+   },
+   {
+    "claim": "Hono has a built-in SSE helper: import { streamSSE } from 'hono/streaming', then stream.writeSSE(...). @hono/node-server provides serveStatic from '@hono/node-server/serve-static'. WebSocket upgrade via @hono/node-server requires installing 'ws' and passing a WebSocketServer. Using SSE for browser push avoids that dependency.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/honojs/node-server/main/README.md",
+    "note": "The node-server README says: 'install `ws` (and `@types/ws`)... create and provide a `WebSocketServer`'. It also shows serveStatic from '@hono/node-server/serve-static'. honojs/website docs/helpers/streaming.md shows streamSSE and writeSSE."
+   },
+   {
+    "claim": "grammy latest is 1.48.0 (2026-11-22), released with 'support Bot API 10.5'. Bot API 10.5 is the latest Telegram Bot API version (changelog entry November 22, 2026). Dependencies: @grammyjs/types 5.2.0, debug, node-fetch, abort-controller.",
+    "verdict": "confirmed",
+    "evidence_url": "https://core.telegram.org/bots/api-changelog",
+    "note": "The Telegram changelog's top entry is 'November 22, 2026 Bot API 10.5'. GitHub release v1.48.0 (2026-11-22) says 'feat: support Bot API 10.5'. Registry deps match."
+   },
+   {
+    "claim": "grammY uses long polling by default via bot.start() (30 s getUpdates timeout), which needs no domain or public URL. Inline keyboards are built with the InlineKeyboard class (.text(label, data)), and callback queries are handled with bot.callbackQuery(...).",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/grammyjs/website/main/site/docs/guide/deployment-types.md",
+    "note": "deployment-types.md says long polling has 'a default timeout of 30 seconds' and is what bot.start() does, and 'You don't need a domain or a public URL.' keyboard.md shows new InlineKeyboard().text(label, data) and bot.callbackQuery()."
+   },
+   {
+    "claim": "OKX does not publish an official Node/TypeScript SDK for its v5 exchange API. The full docs-v5 page mentions only a 'Python SDK' (python-okx). The 'okx' GitHub org has Java Open-API-SDK-V5, Python, DEX and wallet TS SDKs, but no v5 exchange JS SDK.",
+    "verdict": "corrected",
+    "evidence_url": "https://api.github.com/orgs/okx/repos?per_page=100&sort=pushed",
+    "corrected_claim": "The docs-v5 page links only a Python SDK (pypi python-okx) and a Python market-maker sample. The okx GitHub org does have an official TypeScript repo for the exchange API: okx/agent-trade-kit (MIT, created 2026-03, pushed 2026-11-25). It publishes @okx_ai/okx-trade-mcp and @okx_ai/okx-trade-cli 1.5.2 on npm, which are an MCP server and a CLI, not an importable SDK; its core client package @agent-tradekit/core is private and not on npm. So OKX has no official importable Node/TS v5 SDK library, but it does have official TypeScript tooling for the v5 exchange API.",
+    "note": "The original claim missed agent-trade-kit. It does not change the conclusion that raw WS plus fetch, or a community SDK, is the practical route for a Node app."
+   },
+   {
+    "claim": "Community exchange SDKs:\n- okx-api 3.2.11 (2026-11-27) and bybit-api 4.8.7 (2026-11-27), both by Siebly (repos moved from tiagosiebler to github.com/sieblyio, pushed 2026-11-30). Both depend on pinned axios 1.20.0, ws 8.21.1 and isomorphic-ws.\n- @nktkas/hyperliquid 0.33.3 (engines node>=22.12.0; deps @nktkas/rews, @noble/hashes, decimal.js, valibot). Its last release and last main-branch commit were 2026-08-02, about 4 months ago.\nFor public-only market data, raw WebSocket plus fetch is simpler and adds no dependencies.",
+    "verdict": "confirmed",
+    "evidence_url": "https://registry.npmjs.org/okx-api ; https://registry.npmjs.org/bybit-api ; https://api.github.com/repos/nktkas/hyperliquid/commits?per_page=3",
+    "note": "Registry deps: ws 8.21.1, axios 1.20.0, isomorphic-ws 5.0.0 (okx-api) and 4.0.1 (bybit-api). GitHub API returns 'Moved Permanently' for tiagosiebler/okx-api, and both sieblyio repos were pushed 2026-11-30. The last nktkas/hyperliquid main commit is 2026-08-02. The repo's pushed_at of 2026-09-30 comes only from dependabot branches."
+   },
+   {
+    "claim": "Frontend versions:\n- vite 8.4.1 (2026-12-02, engines ^20.19.0 || >=22.12.0)\n- @vitejs/plugin-react 6.3.1 (2026-12-02, peer vite ^8.0.0)\n- react and react-dom 19.3.1 (2026-10-14)\n- @types/react 19.3.3, @types/react-dom 19.3.0\n- lightweight-charts 5.3.0 (2026-11-10, no peer deps)\n- tailwindcss and @tailwindcss/vite 4.3.5 (peer vite ^5.2 || ^6 || ^7 || ^8)",
+    "verdict": "confirmed",
+    "evidence_url": "https://registry.npmjs.org/vite ; https://registry.npmjs.org/lightweight-charts ; https://registry.npmjs.org/@tailwindcss%2Fvite",
+    "note": "All versions, dates, engines and peers match the registry. lightweight-charts has one regular dependency (fancy-canvas 2.1.0) and no peer dependencies."
+   },
+   {
+    "claim": "typescript latest is 7.0.2 (2026-07-08). It is the native (Go) port, shipped as platform binaries via @typescript/typescript-<os>-<arch> dependencies, and exposes only './unstable/*' API entry points. Other tags: beta 7.1.0-beta, rc 7.0.1-rc. The last 6.x is 6.0.3.",
+    "verdict": "confirmed",
+    "evidence_url": "https://registry.npmjs.org/typescript/7.0.2",
+    "note": "dist-tags: latest 7.0.2 (2026-07-08T15:55Z), beta 7.1.0-beta, rc 7.0.1-rc, next 7.1.0-dev.20261202.1. Platform binaries are @typescript/typescript-<os>-<arch> optional dependencies. exports also has '.' pointing to lib/version.cjs, a version stub, and './package.json'; all API entry points are ./unstable/*. The last 6.x stable is 6.0.3 (2026-04-16)."
+   },
+   {
+    "claim": "TypeScript 7.0 ships no programmatic API; a new API is expected in 7.1. Tools that import 'typescript', such as typescript-eslint, must use the side-by-side package @typescript/typescript6 (provides tsc6 and the 6.0 API; npm latest 6.0.2) via an npm alias. Changes in 7.0:\n- strict is on by default and module defaults to esnext.\n- target es5, node/node10/classic moduleResolution, baseUrl and the amd/umd/systemjs module values are now hard errors.",
+    "verdict": "confirmed",
+    "evidence_url": "https://devblogs.microsoft.com/typescript/announcing-typescript-7-0/",
+    "note": "The blog says 7.0 'does not ship with an API' and that 7.1 is expected to bring a new one. It describes @typescript/typescript6 (tsc6, re-exports the 6.0 API). Note: the blog 'recommends' the npm alias rather than requiring it, and plain typescript@6.0.3 also provides the 6.0 API. The default and hard-error lists match. @typescript/typescript6 is 6.0.2 on npm."
+   },
+   {
+    "claim": "TypeScript 7.0.2 supports the compiler options Node recommends for type stripping. erasableSyntaxOnly, verbatimModuleSyntax, rewriteRelativeImportExtensions and allowImportingTsExtensions are all declared in typescript-go at tag typescript/v7.0.2. tsc 7.0.2 itself was not run locally.",
+    "verdict": "confirmed",
+    "evidence_url": "https://raw.githubusercontent.com/microsoft/typescript-go/typescript/v7.0.2/internal/tsoptions/declscompiler.go",
+    "note": "At that tag, declscompiler.go declares verbatimModuleSyntax (line 494), erasableSyntaxOnly (513), allowImportingTsExtensions (833) and rewriteRelativeImportExtensions (843)."
+   },
+   {
+    "claim": "pm2 latest is 7.1.3 (2026-12-02, engines node>=18). 'pm2 startup' supports only systemd/upstart/launchd/openrc/rcd/smf/systemv, not Windows. Its docs send Windows users to the third-party pm2-installer (jessety/pm2-installer), whose last release is v3.4.3 from 2022-12-20 and last push 2024-01-23.",
+    "verdict": "confirmed",
+    "evidence_url": "https://pm2.keymetrics.io/docs/usage/startup/",
+    "note": "The docs also list rcd-openbsd. Under 'Windows startup script' they link https://github.com/jessety/pm2-installer. Registry: pm2 7.1.3, 2026-12-02, node>=18.0.0. GitHub API: latest release v3.4.3 from 2022-12-20, pushed_at 2024-01-23."
+   },
+   {
+    "claim": "Windows service wrappers:\n- WinSW: latest stable v2.14.2 (2026-11-29), with WinSW-x64.exe asset; v3.0.0-alpha.11 dates from 2023-01-29. Repo winsw/winsw pushed 2026-12-01, MIT license.\n- NSSM: latest stable is still 2.24 (2014-08-31); newest build is prerelease 2.24-101-g897c7ad (2017-04-26).\n- node-windows: 1.0.0-beta.8 (2022).",
+    "verdict": "confirmed",
+    "evidence_url": "https://api.github.com/repos/winsw/winsw/releases?per_page=5 ; https://nssm.cc/download ; https://registry.npmjs.org/node-windows",
+    "note": "WinSW v2.14.2 (2026-11-29, stable) ships WinSW-x64.exe; releases/latest is v2.14.2. v3.0.0-alpha.11 is from 2023-01-29. The repo is MIT and was pushed 2026-12-01. The nssm.cc page says 'Latest release nssm 2.24 (2014-08-31)' with featured pre-release 2.24-101-g897c7ad (2017-04-26). node-windows 1.0.0-beta.8 was published 2022-08-17."
+   },
+   {
+    "claim": "`powercfg /a` on the user's laptop lists only 'Standby (S0 Low Power Idle) Network Connected', Hibernate and Fast Startup. S1/S2/S3 and Hybrid Sleep are unavailable, so sleeping or closing the lid enters Modern Standby.",
+    "verdict": "confirmed",
+    "evidence_url": "local command: powercfg /a on the user's Windows 11 machine, re-run 2026-12-03",
+    "note": "Reproduced exactly. Closing the lid enters standby only if the lid action is Sleep, which is the default. powercfg /q did not show LIDACTION for the current High performance scheme, so the configured lid action was not verified."
+   },
+   {
+    "claim": "In Modern Standby, which is entered when the display turns off, including on lid close or idle timeout:\n- The DAM phase suspends all desktop applications.\n- Session-0 (third-party) services are throttled to no more than 1 s of activity every 30 s, and 'As of 24H2, additional session-0 services may be suspended'.\n- Power requests block standby entry indefinitely on AC, but for at most 5 minutes on battery.\nSo neither pm2 (desktop process) nor WinSW/NSSM (service) keeps 24/7 WebSockets alive while the laptop sleeps. Power settings must keep the machine awake, and the app needs reconnect plus REST backfill on resume.",
+    "verdict": "corrected",
+    "evidence_url": "https://learn.microsoft.com/en-us/windows-hardware/design/device-experiences/prepare-software-for-modern-standby",
+    "corrected_claim": "Modern Standby starts when the display turns off: power button, lid close, Sleep, or idle timeout. Its first phase is No-CS, which waits for the sleep timeout and for outstanding power requests. Power requests block No-CS indefinitely on AC and for up to 5 minutes on battery. Only after that does the DAM phase suspend all desktop applications. In the low-power/resiliency phase, third-party session-0 services are throttled to no more than 1 s of activity every 30 s. 'As of 24H2, additional session-0 services may be suspended, and session-0 service throttling may be stopped to decrease battery drain.' Once DAM is reached, neither pm2 (desktop process) nor WinSW/NSSM (service) keeps WebSockets alive. To run 24/7 on this laptop, either change power settings so it never sleeps, or have the app (or a helper) hold a system-required power request while on AC; on battery that is capped at 5 minutes. The app still needs reconnect plus REST backfill after any resume.",
+    "note": "The facts quoted from the doc are accurate, and the doc says 'third-party system services'. The conclusion 'Power settings must keep the machine awake' was overstated: per the same doc, a held power request on AC also prevents standby indefinitely."
+   }
+  ]
+ }
+]
