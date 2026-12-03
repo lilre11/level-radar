@@ -9,14 +9,15 @@ class FakeWebSocket {
   onclose: (() => void) | null = null
   onerror: (() => void) | null = null
   sent: string[] = []
+  readyState = 0
   closed = false
   url: string
   constructor(url: string) { this.url = url; FakeWebSocket.instances.push(this) }
   send(t: string) { this.sent.push(t) }
-  close() { this.closed = true }
-  open() { this.onopen?.() }
+  close() { this.closed = true; this.readyState = 3 }
+  open() { this.readyState = 1; this.onopen?.() }
   message(t: string) { this.onmessage?.({ data: t }) }
-  drop() { this.onclose?.() }
+  drop() { this.readyState = 3; this.onclose?.() }
 }
 
 interface Timer { id: number; at: number; fn: () => void }
@@ -95,8 +96,13 @@ describe('ReconnectingSocket', () => {
     expect(h.sock.status.lastMessageAt).toBe(20_000)
     h.advance(19_999)
     expect(ws.closed).toBe(false)
-    ws.message('{"a":1}')
-    expect(got).toEqual(['{"a":1}'])
+    h.advance(1)
+    expect(ws.sent).toEqual(['ping', 'ping'])
+    h.advance(19_999)
+    expect(ws.closed).toBe(false)
+    h.advance(1)
+    expect(ws.closed).toBe(true)
+    expect(got).toEqual([])
   })
 
   it('art arda bağlantı hatalarında bekleme 1000, 2000, 4000 olur', () => {
@@ -183,11 +189,16 @@ describe('ReconnectingSocket', () => {
     expect(h.statuses.map((s) => s.connected)).toEqual([true, false])
   })
 
-  it('send açık bağlantıya yazar', () => {
+  it('send: bağlanırken false (fırlatmaz), kopukken false, açıkken true', () => {
     const h = harness()
     h.sock.start()
+    expect(h.sock.send('x')).toBe(false)
+    expect(h.last().sent).toEqual([])
     h.last().open()
-    h.sock.send('hello')
+    expect(h.sock.send('hello')).toBe(true)
+    expect(h.last().sent).toEqual(['hello'])
+    h.last().drop()
+    expect(h.sock.send('y')).toBe(false)
     expect(h.last().sent).toEqual(['hello'])
   })
 })

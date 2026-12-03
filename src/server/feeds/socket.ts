@@ -61,8 +61,11 @@ export class ReconnectingSocket {
     this.connect()
   }
 
-  send(text: string): void {
-    this.ws?.send(text)
+  /** Yalnızca bağlantı açıkken gönderir; gönderildiyse true. Asla fırlatmaz. */
+  send(text: string): boolean {
+    if (!this.ws || this.ws.readyState !== 1) return false
+    this.ws.send(text)
+    return true
   }
 
   private connect(): void {
@@ -109,7 +112,7 @@ export class ReconnectingSocket {
   private armIdle(): void {
     if (this.idleTimer) this.clearT(this.idleTimer)
     this.idleTimer = this.setT(() => {
-      this.ws?.send(this.o.pingText)
+      this.send(this.o.pingText)
       this.idleTimer = this.setT(() => {
         this.idleTimer = null
         const ws = this.ws

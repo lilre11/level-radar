@@ -17,6 +17,13 @@ describe('routeOkxMessage', () => {
     expect(routeOkxMessage('{"event":"notice","code":"64008","msg":"The connection will soon be closed"}'))
       .toEqual({ kind: 'event', event: 'notice', code: '64008', msg: 'The connection will soon be closed' })
   })
+  it('geçersiz veya nesne olmayan JSON asla fırlatmaz', () => {
+    for (const t of ['null', '42', '"str"', '{bozuk', '', '[1]']) {
+      expect(() => routeOkxMessage(t)).not.toThrow()
+      expect(routeOkxMessage(t)).toMatchObject({ kind: 'event' })
+    }
+    expect(routeOkxMessage('null')).toEqual({ kind: 'event', event: 'unparseable' })
+  })
   it('error olayı', () => {
     expect(routeOkxMessage('{"event":"error","code":"60012","msg":"bad"}')).toMatchObject({ kind: 'event', event: 'error', code: '60012' })
   })

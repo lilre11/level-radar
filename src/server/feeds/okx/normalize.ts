@@ -24,8 +24,9 @@ export type OkxMessage =
 
 export function routeOkxMessage(text: string): OkxMessage {
   if (text === 'pong') return { kind: 'pong' }
-  let m: { event?: string; code?: string; msg?: string; arg?: { channel?: string; instId?: string }; data?: unknown }
+  let m: null | { event?: string; code?: string; msg?: string; arg?: { channel?: string; instId?: string }; data?: unknown }
   try { m = JSON.parse(text) } catch { return { kind: 'event', event: 'unparseable' } }
+  if (m === null || typeof m !== 'object') return { kind: 'event', event: 'unparseable' }
   if (m.event) return { kind: 'event', event: m.event, code: m.code, msg: m.msg }
   if (m.arg?.channel && Array.isArray(m.data)) {
     return { kind: 'data', channel: m.arg.channel, instId: m.arg.instId, data: m.data }
