@@ -13,6 +13,10 @@ describe('formatPct', () => {
     expect(formatPct(0.0084)).toBe('+%0,84')
     expect(formatPct(-0.012)).toBe('−%1,20')
   })
+  it('0,00 olarak yuvarlanan değeri eksisiz yazar', () => {
+    expect(formatPct(-0.00001)).toBe('+%0,00')
+    expect(formatPct(-0)).toBe('+%0,00')
+  })
 })
 
 describe('formatPrice', () => {

@@ -11,8 +11,9 @@ export function formatTR(ts: number): string {
 
 /** Oran → '+%0,84' / '−%1,20' (2 ondalık, virgül, U+2212 eksi). */
 export function formatPct(x: number): string {
-  const sign = x < 0 ? '−' : '+'
-  return `${sign}%${Math.abs(x * 100).toFixed(2).replace('.', ',')}`
+  const body = Math.abs(x * 100).toFixed(2)
+  const sign = x < 0 && body !== '0.00' ? '−' : '+'
+  return `${sign}%${body.replace('.', ',')}`
 }
 
 /** tickSz ondalığıyla, binlik ayırıcı nokta, ondalık virgül. */

@@ -1,0 +1,201 @@
+@import "tailwindcss";
+
+/* ==========================================================================
+   Tasarım belirteçleri — docs/design/ui-direction.md (onaylı taslak: docs/design/ui-draft.html).
+   Renkler OKLCH. Renk = veri ilkesi: kabuk gri; renk yalnızca seviye aileleri, mum yönü ve durumlar için.
+   ========================================================================== */
+:root {
+  color-scheme: dark;
+
+  /* Zeminler */
+  --bg:            oklch(0.185 0.005 260);  /* sayfa */
+  --surface:       oklch(0.215 0.006 260);  /* paneller, grafik zemini */
+  --surface-2:     oklch(0.25  0.007 260);  /* girdiler, üzerine gelme, çipler */
+  --surface-3:     oklch(0.29  0.008 260);  /* basılı / seçili */
+  --border:        oklch(0.32  0.008 260);
+  --border-strong: oklch(0.42  0.010 260);
+
+  /* Metin */
+  --text:   oklch(0.945 0.004 260);  /* birincil */
+  --text-2: oklch(0.80  0.007 260);  /* ikincil */
+  --text-3: oklch(0.68  0.009 260);  /* soluk (yüzeyde ≥ 4,5:1) */
+
+  /* Anlam */
+  --pos:  oklch(0.78 0.12 165);   /* yükseliş, bağlı */
+  --neg:  oklch(0.72 0.15 28);    /* düşüş, kopuk */
+  --warn: oklch(0.84 0.12 85);    /* yeniden bağlanıyor, geri dolduruluyor */
+  --accent:        oklch(0.74 0.13 262);  /* seçili sekme, bağlantı */
+  --accent-strong: oklch(0.52 0.17 262);  /* birincil düğme zemini (beyaz metin 5,6:1) */
+  --focus:         oklch(0.80 0.11 262);  /* odak halkası */
+
+  /* Mumlar: bilerek düşük doygunlukta. Yükselen içi boş, düşen dolu. */
+  --candle-up:   oklch(0.72 0.06 195);
+  --candle-down: oklch(0.60 0.09 25);
+
+  /* 7 seviye ailesi — Okabe-Ito tabanlı, koyu zemine uyarlanmış. Her zaman metin etiketiyle. */
+  --fam-daily:   oklch(0.78 0.11  235);  /* Günlük: gök mavisi */
+  --fam-weekly:  oklch(0.80 0.155 72);   /* Haftalık: turuncu */
+  --fam-monthly: oklch(0.70 0.14  345);  /* Aylık/Yıllık: kırmızımsı mor */
+  --fam-npoc:    oklch(0.93 0.17  106);  /* nPOC: sarı */
+  --fam-vwap:    oklch(0.62 0.12  168);  /* VWAP: mavimsi yeşil (noktalı çizgi) */
+  --fam-va:      oklch(0.66 0.17  38);   /* Değer alanı: kırmızı-turuncu */
+  --fam-manual:  oklch(0.86 0.005 260);  /* Manuel: açık gri */
+  --zone-line:   oklch(0.80 0.007 260);  /* bölge sınırı (kesikli) */
+
+  /* Boşluk ölçeği (4 px tabanlı) */
+  --sp-1: 4px;  --sp-2: 8px;  --sp-3: 12px; --sp-4: 16px;
+  --sp-5: 24px; --sp-6: 32px; --sp-7: 48px;
+
+  /* Köşe yarıçapı */
+  --r-1: 4px;   /* düğme, girdi, çip */
+  --r-2: 6px;   /* panel, açılır pencere */
+
+  /* Yazı ölçeği (sabit rem, ~1,125 oran) */
+  --font-ui: "Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, BlinkMacSystemFont, "Helvetica Neue", Arial, sans-serif;
+  --font-mono: ui-monospace, "Cascadia Mono", "SF Mono", Consolas, monospace;
+  --fs-xs:   0.6875rem; /* 11 px — eksen, mikro etiket */
+  --fs-sm:   0.75rem;   /* 12 px — üst bilgi, tablo başlığı */
+  --fs-md:   0.8125rem; /* 13 px — yoğun gövde */
+  --fs-base: 0.875rem;  /* 14 px — kontroller, fiyat listesi */
+  --fs-lg:   1rem;      /* 16 px — bölüm başlığı */
+  --fs-xl:   1.25rem;   /* 20 px — üst çubuk fiyatı */
+  --lh-tight: 1.25;
+  --lh-body:  1.45;
+
+  /* Katman sırası */
+  --z-sticky: 10;
+  --z-popover: 30;
+  --z-toast: 40;
+
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur: 160ms;
+}
+
+/* Tailwind yardımcıları (bg-surface, text-text-2, border-border, font-ui ...) belirteçleri kullanır. */
+@theme inline {
+  --color-bg: var(--bg);
+  --color-surface: var(--surface);
+  --color-surface-2: var(--surface-2);
+  --color-surface-3: var(--surface-3);
+  --color-border: var(--border);
+  --color-border-strong: var(--border-strong);
+  --color-text: var(--text);
+  --color-text-2: var(--text-2);
+  --color-text-3: var(--text-3);
+  --color-pos: var(--pos);
+  --color-neg: var(--neg);
+  --color-warn: var(--warn);
+  --color-accent: var(--accent);
+  --color-accent-strong: var(--accent-strong);
+  --color-focus: var(--focus);
+  --font-sans: var(--font-ui);
+}
+
+/* ---------- Temel ---------- */
+html { -webkit-text-size-adjust: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 400 var(--fs-md)/var(--lh-body) var(--font-ui);
+}
+#root {
+  height: 100dvh;
+  overflow: hidden;
+  display: grid;
+  grid-template-rows: auto auto minmax(0, 1fr);
+}
+button, input, select { font: inherit; color: inherit; }
+button { cursor: pointer; }
+:focus-visible { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-1); }
+a { color: var(--accent); text-underline-offset: 2px; }
+a:hover { color: var(--text); }
+
+.skip { position: absolute; left: var(--sp-2); top: -40px; z-index: var(--z-toast); background: var(--surface-3); padding: var(--sp-2) var(--sp-3); border-radius: var(--r-1); color: var(--text); }
+.skip:focus { top: var(--sp-2); }
+
+/* ---------- Ortak kontroller ---------- */
+.seg { display: inline-flex; padding: 2px; gap: 2px; background: var(--bg); border: 1px solid var(--border); border-radius: var(--r-1); }
+.seg button {
+  border: 0; background: transparent; color: var(--text-2);
+  padding: 3px var(--sp-2); min-width: 36px; border-radius: 3px;
+  font-size: var(--fs-sm); font-weight: 500; line-height: 20px;
+  transition: background var(--dur) var(--ease-out), color var(--dur) var(--ease-out);
+}
+.seg button:hover { background: var(--surface-2); color: var(--text); }
+.seg button[aria-checked="true"] { background: var(--surface-3); color: var(--text); box-shadow: inset 0 0 0 1px var(--border-strong); }
+
+/* ---------- Üst çubuk ---------- */
+.topbar {
+  position: sticky; top: 0; z-index: var(--z-sticky);
+  display: flex; align-items: center; gap: var(--sp-5);
+  height: 52px; padding: 0 var(--sp-4);
+  background: var(--surface); border-bottom: 1px solid var(--border);
+}
+.brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-base); letter-spacing: -0.005em; white-space: nowrap; }
+.brand svg { flex: none; }
+.quote { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
+.quote-price { font-size: var(--fs-xl); font-weight: 600; letter-spacing: -0.01em; line-height: 1; }
+.quote-price.is-stale { color: var(--text-3); }
+.chg { font-size: var(--fs-md); font-weight: 600; }
+.chg.up { color: var(--pos); }
+.chg.down { color: var(--neg); }
+.quote-meta { font-size: var(--fs-sm); color: var(--text-3); white-space: nowrap; }
+.topbar-right { margin-left: auto; display: flex; align-items: center; gap: var(--sp-5); }
+
+.conns { display: flex; gap: var(--sp-4); list-style: none; margin: 0; padding: 0; }
+.conn { display: flex; align-items: center; gap: 6px; font-size: var(--fs-sm); color: var(--text-2); white-space: nowrap; }
+.conn-name { color: var(--text); font-weight: 500; }
+.dot { width: 8px; height: 8px; border-radius: 50%; flex: none; }
+.dot.ok   { background: var(--pos); }
+.dot.warn { background: transparent; box-shadow: inset 0 0 0 2px var(--warn); }
+.dot.bad  { background: transparent; box-shadow: inset 0 0 0 2px var(--neg); }
+.conn-state.ok { color: var(--pos); }
+.conn-state.warn { color: var(--warn); }
+.conn-state.bad { color: var(--neg); }
+
+.tabs { display: flex; gap: 2px; height: 52px; }
+.tab {
+  position: relative; border: 0; background: transparent; color: var(--text-2);
+  padding: 0 var(--sp-3); font-size: var(--fs-base); font-weight: 500;
+}
+.tab:hover { color: var(--text); }
+.tab[aria-selected="true"] { color: var(--text); }
+.tab[aria-selected="true"]::after { content: ""; position: absolute; left: var(--sp-3); right: var(--sp-3); bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
+.tab:focus-visible { outline-offset: -4px; }
+
+/* ---------- Durum şeridi ---------- */
+.banner {
+  display: flex; align-items: center; gap: var(--sp-3);
+  padding: var(--sp-2) var(--sp-4);
+  background: var(--surface-2); border-bottom: 1px solid var(--border);
+  font-size: var(--fs-md); color: var(--text-2);
+}
+.banner strong { color: var(--text); font-weight: 600; }
+.banner-icon { width: 16px; height: 16px; flex: none; color: var(--warn); }
+.banner-link { margin-left: auto; white-space: nowrap; }
+
+/* ---------- Sayfalar ---------- */
+main { min-height: 0; overflow: auto; }
+.page { padding: var(--sp-5); }
+.page h1 { margin: 0; font-size: var(--fs-lg); font-weight: 600; }
+
+/* ---------- Duyarlı ---------- */
+@media (max-width: 1100px) {
+  .quote-meta { display: none; }
+}
+@media (max-width: 860px) {
+  #root { display: block; height: auto; overflow: visible; }
+  main { overflow: visible; }
+  .topbar { flex-wrap: wrap; height: auto; padding: var(--sp-2) var(--sp-3); gap: var(--sp-2) var(--sp-3); }
+  .topbar-right { display: contents; }
+  .tabs { order: 1; margin-left: auto; height: 36px; }
+  .tab[aria-selected="true"]::after { bottom: 0; }
+  .quote { order: 2; flex-basis: 100%; }
+  .conns { order: 3; flex-basis: 100%; gap: var(--sp-3); }
+  .banner { flex-wrap: wrap; padding: var(--sp-2) var(--sp-3); }
+  .banner-link { margin-left: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation: none !important; transition: none !important; }
+}
