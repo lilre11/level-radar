@@ -81,7 +81,7 @@ export function Panel({ sym, tickSz, stream }: Props) {
   return (
     <section className="panel" role="tabpanel" id="page-panel" aria-labelledby="tab-panel">
       <h1 className="sr-only">Panel</h1>
-      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} live={stream.lastCandle[id]} onAdd={add}>
+      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} live={stream.lastCandle[id]} reloadKey={stream.catchupSeq} onAdd={add}>
         <div className="families" role="group" aria-labelledby="fam-title">
           <span className="families-title" id="fam-title">Seviye aileleri</span>
           {FAMILIES.map(f => (

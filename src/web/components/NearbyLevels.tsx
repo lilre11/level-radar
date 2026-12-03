@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from 'react'
-import type { LevelFamily, LevelsPayload, Zone } from '../../shared/types.ts'
+import type { Level, LevelFamily, LevelsPayload, Zone } from '../../shared/types.ts'
 import { formatPct, formatPrice } from '../../shared/format.ts'
 import { familyName } from '../chart/colors.ts'
 import { nearbyZones, type EnabledFamilies } from '../chart/levelsToLines.ts'
@@ -22,6 +22,10 @@ function errText(e: unknown): string {
   return e instanceof Error ? e.message : 'İşlem tamamlanamadı.'
 }
 
+const DelIcon = () => (
+  <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+)
+
 function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; price: number; tickSz: number; onDelete: (id: string) => void }) {
   const fmt = (p: number) => formatPrice(p, tickSz)
   const dist = side === 'in' ? 0 : ((side === 'up' ? z.low : z.high) - price) / price
@@ -43,7 +47,7 @@ function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; pr
             {m.family === 'manual' && (
               <button type="button" className="tag-del" onClick={() => onDelete(m.id)}
                 aria-label={`Manuel seviyeyi sil: ${m.label} (${fmt(m.price)})`}>
-                <svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true"><path d="M2 2l6 6M8 2l-6 6" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" /></svg>
+                <DelIcon />
               </button>
             )}
           </span>
@@ -51,6 +55,34 @@ function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; pr
       </span>
       <span className="lv-score">{isZone ? `bölge · ${z.score} aile` : '1 aile'}</span>
     </li>
+  )
+}
+
+/** Sembolün tüm manuel seviyeleri: ±%10 penceresi ve taraf başına 5 sınırı dışında da silinebilsinler. */
+function ManualRows({ levels, price, tickSz, onDelete }: { levels: Level[]; price: number | null; tickSz: number; onDelete: (id: string) => void }) {
+  const fmt = (p: number) => formatPrice(p, tickSz)
+  return (
+    <>
+      <div className="lv-cap"><span>Manuel seviyeler</span><span>uzaklık</span></div>
+      <ol className="lv-group" aria-label="Manuel seviyeler">
+        {levels.map(m => (
+          <li key={m.id} className="lv">
+            <span className="lv-price num">{fmt(m.price)}</span>
+            <span className="lv-dist num">{price !== null ? formatPct((m.price - price) / price) : '—'}</span>
+            <span className="lv-tags">
+              <span className="tag" style={{ '--fc': 'var(--fam-manual)' } as React.CSSProperties}>
+                <span className="sw" aria-hidden="true" />
+                {m.label}
+                <button type="button" className="tag-del" onClick={() => onDelete(m.id)}
+                  aria-label={`Manuel seviyeyi sil: ${m.label} (${fmt(m.price)})`}>
+                  <DelIcon />
+                </button>
+              </span>
+            </span>
+          </li>
+        ))}
+      </ol>
+    </>
   )
 }
 
@@ -63,6 +95,7 @@ export function NearbyLevels({ error, payload, enabled, price, tickSz, onAdd, on
   const [busy, setBusy] = useState(false)
 
   const near = payload && price !== null ? nearbyZones(payload, price, 0.10, 5, enabled) : null
+  const manual = (payload?.levels ?? []).filter(l => l.family === 'manual').sort((a, b) => b.price - a.price)
 
   async function del(id: string) {
     setErr('')
@@ -116,6 +149,7 @@ export function NearbyLevels({ error, payload, enabled, price, tickSz, onAdd, on
             {rows(near.below, 'down', 'Fiyatın %10 altında etkin seviye yok.', 'Fiyatın altındaki seviyeler')}
           </>
         )}
+        {manual.length > 0 && <ManualRows levels={manual} price={price} tickSz={tickSz} onDelete={del} />}
         {err && <p className="field-error lv-err" role="alert">{err}</p>}
       </div>
       <form className="add-form" onSubmit={submit} noValidate autoComplete="off">

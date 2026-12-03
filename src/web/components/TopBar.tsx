@@ -1,6 +1,7 @@
-import type { KeyboardEvent } from 'react'
+import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
 import { instId, SYMBOLS, type Sym, type TabId } from '../route.ts'
+import { topStatus } from '../topStatus.ts'
 import type { StreamState } from '../useStream.ts'
 
 interface Props {
@@ -40,8 +41,17 @@ function connView(connected: boolean | undefined, sseUp: boolean): { cls: 'ok' |
 export function TopBar({ sym, tab, tickSz, stream, onSym, onTab }: Props) {
   const id = instId(sym)
   const t = stream.prices[id]
-  const stale = !stream.connected
+  // Fiyat akışı dururken olay gelmez; bayatlık saniyede bir yeniden değerlendirilir.
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const timer = setInterval(() => setNow(Date.now()), 1000)
+    return () => clearInterval(timer)
+  }, [])
+  const status = topStatus(stream, id, now)
+  const stale = status.kind === 'sse' || status.kind === 'offline'
   const chg = t ? (t.last - t.open24h) / t.open24h : null
+  const lastAt = t ? formatTR(t.ts).slice(6) : null
+  const toSystem = (e: MouseEvent) => { e.preventDefault(); onTab('sistem') }
 
   return (
     <>
@@ -71,7 +81,7 @@ export function TopBar({ sym, tab, tickSz, stream, onSym, onTab }: Props) {
             </span>
           )}
           <span className="quote-meta">
-            {stale && t ? `son veri ${formatTR(t.ts).slice(6)} · eski` : `24 sa · ${sym}-USDT sürekli`}
+            {stale && lastAt ? `son veri ${lastAt} · eski` : `24 sa · ${sym}-USDT sürekli`}
           </span>
         </div>
 
@@ -97,14 +107,29 @@ export function TopBar({ sym, tab, tickSz, stream, onSym, onTab }: Props) {
         </div>
       </header>
 
-      {!stream.connected && (
+      {status.kind !== 'live' && (
         <div className="banner" role="status" aria-live="polite">
           <svg className="banner-icon" viewBox="0 0 16 16" aria-hidden="true">
             <circle cx="8" cy="8" r="6.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
             <path d="M8 4.6v4.2M8 10.9v.5" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" />
           </svg>
-          <span><strong>SSE bağlantısı yok.</strong> Sunucuyla canlı bağlantı kesildi; fiyatlar son bilinen değerde kalıyor. Bağlantı gelince kendiliğinden yenilenecek.</span>
-          <a href="?t=sistem" className="banner-link" onClick={e => { e.preventDefault(); onTab('sistem') }}>Ayrıntılar: Sistem</a>
+          {status.kind === 'sse' && (
+            <span><strong>SSE bağlantısı yok.</strong> Sunucuyla canlı bağlantı kesildi; fiyatlar son bilinen değerde kalıyor. Bağlantı gelince kendiliğinden yenilenecek.</span>
+          )}
+          {status.kind === 'offline' && (
+            <span><strong>Çevrimdışı.</strong> OKX'e ulaşılamıyor{lastAt ? `; son veri ${lastAt}` : ''}. Grafik son bilinen veriyi gösteriyor; bağlantı gelince eksik dakikalar kendiliğinden doldurulacak.</span>
+          )}
+          {status.kind === 'backfill' && (
+            <>
+              {/* Yüzde canlı bölgede her adımda yeniden okunmasın: değer ilerleme çubuğunda. */}
+              <span><strong>Geri dolduruluyor.</strong> {status.symbol.split('-')[0]} için eksik dakikalar OKX'ten alınıyor<span aria-hidden="true"> (%{status.pct})</span>. Seviyeler bitince güncellenecek.</span>
+              <div className="meter busy" role="progressbar" aria-label={`${status.symbol} geri doldurma`}
+                aria-valuenow={status.pct} aria-valuemin={0} aria-valuemax={100}>
+                <span style={{ width: `${status.pct}%` }} />
+              </div>
+            </>
+          )}
+          <a href="?t=sistem" className="banner-link" onClick={toSystem}>Ayrıntılar: Sistem</a>
         </div>
       )}
     </>

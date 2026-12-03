@@ -1,17 +1,23 @@
 import { useSyncExternalStore } from 'react'
 import type { Candle, LevelsPayload, StreamStatus, Ticker } from '../shared/types.ts'
 import { getSystem } from './api.ts'
+import type { BackfillProgress } from './topStatus.ts'
 
 export interface StreamState {
   prices: Record<string, Ticker>
+  /** Sembol başına son fiyatın alındığı an (istemci saati). */
+  priceAt: Record<string, number>
   lastCandle: Record<string, { candle: Candle; closed: boolean }>
   levels: Record<string, LevelsPayload>
   streams: Record<string, StreamStatus>
+  backfill: Record<string, BackfillProgress>
+  /** Sunucudaki her başarılı yakalamada artar; grafik mumları yeniden yükler. */
+  catchupSeq: number
   connected: boolean
 }
 
 // Uygulama başına tek EventSource: modül düzeyinde, React StrictMode çift bağlanmasından bağımsız.
-let state: StreamState = { prices: {}, lastCandle: {}, levels: {}, streams: {}, connected: true }
+let state: StreamState = { prices: {}, priceAt: {}, lastCandle: {}, levels: {}, streams: {}, backfill: {}, catchupSeq: 0, connected: true }
 const listeners = new Set<() => void>()
 let source: EventSource | null = null
 const RETRY_MS = 3000
@@ -24,15 +30,20 @@ function set(patch: Partial<StreamState>): void {
 
 function parse<T>(e: MessageEvent): T { return JSON.parse(e.data as string) as T }
 
-/** Akış durumları yalnızca değişimde yayınlanır; açılışta ve yeniden bağlanınca anlık görüntüyü /api/system'den al. */
-function seedStreams(): void {
-  // Anlık görüntü, istekten önceki yerel durumu ezer; istek sürerken gelen olaylar korunur.
-  const before = state.streams
+/** Anlık görüntü önceki yerel durumu ezer; istek sürerken olayla gelen girdiler korunur. */
+function overlay<T>(seeded: Record<string, T>, before: Record<string, T>, now: Record<string, T>): Record<string, T> {
+  return { ...seeded, ...Object.fromEntries(Object.entries(now).filter(([k, v]) => before[k] !== v)) }
+}
+
+/** Akış durumları ve geri doldurma yalnızca değişimde yayınlanır; açılışta ve yeniden bağlanınca anlık görüntüyü /api/system'den al. */
+function seedFromSystem(): void {
+  const before = { streams: state.streams, backfill: state.backfill }
   getSystem()
     .then(sys => {
-      const seeded = Object.fromEntries(sys.streams.map(s => [s.name, s]))
-      const newer = Object.fromEntries(Object.entries(state.streams).filter(([k, v]) => before[k] !== v))
-      set({ streams: { ...seeded, ...newer } })
+      set({
+        streams: overlay(Object.fromEntries(sys.streams.map(s => [s.name, s])), before.streams, state.streams),
+        backfill: overlay(Object.fromEntries(sys.backfill.map(b => [b.symbol, b])), before.backfill, state.backfill),
+      })
     })
     .catch(() => { /* sunucu yoksa banner zaten gösterilir */ })
 }
@@ -51,7 +62,7 @@ function connect(): void {
     set({ connected: true })
     fn(e as MessageEvent)
   })
-  es.addEventListener('open', () => { arm(); if (!state.connected) seedStreams(); set({ connected: true }) })
+  es.addEventListener('open', () => { arm(); if (!state.connected) seedFromSystem(); set({ connected: true }) })
   es.addEventListener('error', () => {
     set({ connected: false })
     // Tarayıcı yalnızca ağ kopmasında kendiliğinden yeniden bağlanır; sunucu/vekil HTTP hatası verirse akış kapanır.
@@ -63,7 +74,7 @@ function connect(): void {
   es.addEventListener('ping', arm)
   on('price', e => {
     const t = parse<Ticker>(e)
-    set({ prices: { ...state.prices, [t.symbol]: t } })
+    set({ prices: { ...state.prices, [t.symbol]: t }, priceAt: { ...state.priceAt, [t.symbol]: Date.now() } })
   })
   on('candle', e => {
     const p = parse<{ symbol: string; candle: Candle; closed: boolean }>(e)
@@ -77,7 +88,12 @@ function connect(): void {
     const s = parse<StreamStatus>(e)
     set({ streams: { ...state.streams, [s.name]: s } })
   })
-  seedStreams()
+  on('backfill', e => {
+    const b = parse<BackfillProgress>(e)
+    set({ backfill: { ...state.backfill, [b.symbol]: b } })
+  })
+  on('catchup', () => set({ catchupSeq: state.catchupSeq + 1 }))
+  seedFromSystem()
 }
 
 function subscribe(listener: () => void): () => void {

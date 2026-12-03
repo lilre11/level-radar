@@ -1,22 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import {
   CandlestickSeries, createChart, CrosshairMode, LineStyle, TickMarkType,
-  type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp,
+  type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
 import type { Candle, Tf } from '../../shared/types.ts'
 import { formatPct, formatPrice } from '../../shared/format.ts'
-import { HOUR, tfStart } from '../../shared/time.ts'
 import { getCandles } from '../api.ts'
 import { readChartColors, type ChartColors } from '../chart/colors.ts'
 import type { Band, ChartLine } from '../chart/levelsToLines.ts'
+import { mergeLiveCandle, toBar, type Bar } from '../chart/liveMerge.ts'
 import { parsePrice } from '../chart/parsePrice.ts'
 import { ZoneBands } from '../chart/zoneBands.ts'
 
-/**
- * Lightweight Charts saat dilimi bilmez; zaman damgaları +3 sa kaydırılır ki eksen Türkiye saatini (UTC+3) göstersin.
- * Kaydırılmış değerler yalnızca grafiğe girer; tfStart / API her zaman gerçek UTC ms ile çalışır.
- */
-const TR_OFFSET_S = 3 * HOUR / 1000
 const CANDLE_LIMIT = 500
 const TFS: Array<{ tf: Tf; label: string }> = [
   { tf: '15m', label: '15m' }, { tf: '1h', label: '1h' }, { tf: '4h', label: '4h' }, { tf: '1d', label: '1G' },
@@ -28,8 +23,8 @@ const DAYS = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt']
 const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara']
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-interface Bar { time: UTCTimestamp; open: number; high: number; low: number; close: number }
-const toBar = (c: Candle): Bar => ({ time: (c.ts / 1000 + TR_OFFSET_S) as UTCTimestamp, open: c.o, high: c.h, low: c.l, close: c.c })
+// Bar.time zaten TSİ'ye kaydırılmış saniye; grafiğe verirken yalnızca tür daraltılır.
+const lwc = (b: Bar) => b as CandlestickData<UTCTimestamp>
 
 function barTimeLabel(t: number, tf: Tf): string {
   const d = new Date(t * 1000)
@@ -53,6 +48,8 @@ interface Props {
   lines: ChartLine[]
   bands: Band[]
   live: { candle: Candle; closed: boolean } | undefined
+  /** Her değişimde (sunucuda biten yakalama) mumlar yerinde yeniden yüklenir. */
+  reloadKey: number
   /** Manuel seviye ekler; sunucu hatasında `Error(mesaj)` ile reddeder. */
   onAdd: (price: number, label: string) => Promise<void>
   /** Grafiğin altına (aile anahtarları). */
@@ -65,7 +62,7 @@ interface Pop { x: number; y: number }
 const POP_W = 296
 const POP_H = 200
 
-export function Chart({ symbol, tickSz, lines, bands, live, onAdd, children }: Props) {
+export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -156,42 +153,45 @@ export function Chart({ symbol, tickSz, lines, bands, live, onAdd, children }: P
     seriesRef.current?.applyOptions({ priceFormat: { type: 'price', precision: Math.max(0, Math.round(-Math.log10(tickSz))), minMove: tickSz } })
   }, [tickSz])
 
-  // Sembol / zaman dilimi değişince mumları yeniden yükle.
+  // Sembol / zaman dilimi değişince mumları sıfırdan yükle; sunucuda yakalama bitince (reloadKey) yerinde yenile:
+  // REST ile dolan dakikalar canlı birleştirmeyle gelmez. Yenileme hatasında eldeki çubuklar kalır; 'error'dan yeniden denenir.
+  const loadedFor = useRef('')
   useEffect(() => {
     let off = false
     const series = seriesRef.current!
-    setStatus('loading')
-    setPop(null)
-    barsRef.current = []
-    series.setData([])
+    const key = `${symbol}|${tf}`
+    if (loadedFor.current !== key) {
+      loadedFor.current = key
+      setStatus('loading')
+      setPop(null)
+      barsRef.current = []
+      series.setData([])
+    }
     getCandles(symbol, tf, CANDLE_LIMIT).then(candles => {
       if (off) return
+      const ts = chartRef.current!.timeScale()
+      const fresh = barsRef.current.length === 0
+      const atEdge = !fresh && ts.scrollPosition() >= 0 // sağ kenardaysa yeni çubuklar görünür kalsın
       const bars = candles.map(toBar)
       barsRef.current = bars
-      series.setData(bars)
+      series.setData(bars.map(lwc))
       const n = bars.length
-      chartRef.current!.timeScale().setVisibleLogicalRange({ from: n - (VISIBLE_BARS[tf] ?? 150), to: n + 8 })
-      setShown(bars[n - 1] ?? null)
+      if (fresh) ts.setVisibleLogicalRange({ from: n - (VISIBLE_BARS[tf] ?? 150), to: n + 8 })
+      else if (atEdge) ts.scrollToRealTime()
+      if (fresh || !hoveringRef.current) setShown(bars[n - 1] ?? null)
       setStatus(n ? 'ready' : 'empty')
-    }).catch(() => { if (!off) setStatus('error') })
+    }).catch(() => { if (!off && barsRef.current.length === 0) setStatus('error') })
     return () => { off = true }
-  }, [symbol, tf])
+  }, [symbol, tf, reloadKey])
 
   // Canlı 1m mumu, seçili zaman diliminin son çubuğuna katılır (yeni kova ise yeni çubuk açılır).
   useEffect(() => {
     if (!live || status !== 'ready') return
-    const c = live.candle
-    const bars = barsRef.current
-    const last = bars[bars.length - 1]
-    const time = (tfStart(c.ts, tf) / 1000 + TR_OFFSET_S) as UTCTimestamp
-    if (!last || time < last.time) return
-    const next: Bar = time === last.time
-      ? { time, open: last.open, high: Math.max(last.high, c.h), low: Math.min(last.low, c.l), close: c.c }
-      : { time, open: c.o, high: c.h, low: c.l, close: c.c }
-    if (time === last.time) bars[bars.length - 1] = next
-    else bars.push(next)
-    seriesRef.current!.update(next)
-    if (!hoveringRef.current) setShown(next)
+    const m = mergeLiveCandle(barsRef.current, live.candle, tf)
+    if (!m) return
+    barsRef.current = m.bars
+    seriesRef.current!.update(lwc(m.bar))
+    if (!hoveringRef.current) setShown(m.bar)
   }, [live, status, tf])
 
   // Seviye çizgileri anahtara göre farklanır: yalnızca değişen eklenir/silinir/güncellenir.

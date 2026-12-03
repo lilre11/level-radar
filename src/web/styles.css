@@ -173,6 +173,7 @@ a:hover { color: var(--text); }
 }
 .banner strong { color: var(--text); font-weight: 600; }
 .banner-icon { width: 16px; height: 16px; flex: none; color: var(--warn); }
+.banner .meter { width: 140px; flex: none; }
 .banner-link { margin-left: auto; white-space: nowrap; }
 
 /* ---------- Sayfalar ---------- */
