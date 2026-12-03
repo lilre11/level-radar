@@ -1,0 +1,85 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { Bus } from '../bus.ts'
+import { lastCandleTs } from '../db/candles.ts'
+import { addGap } from '../db/gaps.ts'
+import { kvGet, kvSet } from '../db/kv.ts'
+import { backfillCandles, fillMissing } from '../feeds/okx/backfill.ts'
+import { backfillFundingHistory, backfillOiHistory } from '../feeds/okx/history.ts'
+import type { OkxRest } from '../feeds/okx/rest.ts'
+import type { CandleIngest } from '../market/ingest.ts'
+import { DAY, MIN, tfStart } from '../../shared/time.ts'
+import type { InstrumentInfo } from '../../shared/types.ts'
+
+/** Sonradan geri alınamayan akışlar: çevrimdışı kalınan süre gap olarak kaydedilir. */
+const UNRECOVERABLE_STREAMS = ['okx:liquidations', 'okx:funding-predicted', 'okx:oi-1m', 'okx:trades-taker']
+const OFFLINE_GAP_MIN_MS = 60_000
+const RACE_WINDOW_MIN = 10
+/** history-candles tek istekte en çok 300 satır verir; parça = tek istek, böylece yarım kalan çalışma bitişik bir önek bırakır. */
+const CHUNK_MS = 300 * MIN
+const HEARTBEAT_MS = 60_000
+
+export interface CatchUpDeps {
+  rest: OkxRest
+  db: DatabaseSync
+  bus: Bus
+  ingest: CandleIngest
+  instruments: InstrumentInfo[]
+  now: () => number
+  initialDays?: number
+  candlesOnly?: boolean
+}
+
+const queues = new WeakMap<DatabaseSync, Promise<void>>()
+
+/** Aynı DB için çağrılar sıraya girer: ikincisi birincinin bitmesini bekler (hata sırayı bozmaz). */
+export function catchUp(d: CatchUpDeps): Promise<void> {
+  const run = (queues.get(d.db) ?? Promise.resolve()).then(() => runCatchUp(d))
+  queues.set(d.db, run.catch(() => {}))
+  return run
+}
+
+async function runCatchUp(d: CatchUpDeps): Promise<void> {
+  // lastAlive heartbeat tarafından ezilmeden önce, çalışma başında okunur.
+  const startedAt = d.now()
+  const lastAlive = kvGet<number>(d.db, 'lastAlive')
+
+  // Hata olursa ingest tutulu kalır (ara bellek korunur); sonraki başarılı çağrı release eder.
+  d.ingest.hold()
+  for (const inst of d.instruments) {
+    const last = lastCandleTs(d.db, inst.instId)
+    const to = tfStart(d.now(), '1m')
+    const from = last !== null ? last + MIN : tfStart(d.now() - (d.initialDays ?? 400) * DAY, '1d')
+    // Eskiden yeniye parçalar: ilerleme DB'de bitişik kalır, tekrar çalışma kaldığı yerden sürer.
+    for (let chunkFrom = from; chunkFrom < to; chunkFrom += CHUNK_MS) {
+      const chunkTo = Math.min(chunkFrom + CHUNK_MS, to)
+      await backfillCandles(d.rest, d.db, inst.instId, chunkFrom, chunkTo)
+      d.bus.emit('backfill:progress', { symbol: inst.instId, doneMs: chunkTo - from, totalMs: to - from })
+    }
+    await fillMissing(d.rest, d.db, inst.instId, from, to)
+  }
+  d.ingest.release()
+  // Yarış penceresi: release öncesi/sonrası kapanan dakikalar.
+  for (const inst of d.instruments) {
+    await fillMissing(d.rest, d.db, inst.instId, tfStart(d.now(), '1m') - RACE_WINDOW_MIN * MIN, tfStart(d.now(), '1m'))
+  }
+  if (d.candlesOnly) return
+
+  for (const inst of d.instruments) {
+    await backfillOiHistory(d.rest, d.db, inst, d.now())
+    await backfillFundingHistory(d.rest, d.db, inst, d.now())
+  }
+
+  if (lastAlive !== undefined && startedAt - lastAlive >= OFFLINE_GAP_MIN_MS) {
+    for (const stream of UNRECOVERABLE_STREAMS) {
+      addGap(d.db, { stream, fromTs: lastAlive, toTs: startedAt, reason: 'offline' })
+    }
+  }
+}
+
+/** `lastAlive`'ı hemen ve sonra dakikada bir yazar; dönen fonksiyon durdurur. */
+export function startHeartbeat(db: DatabaseSync, now: () => number, setIntervalFn: typeof setInterval = setInterval): () => void {
+  const beat = () => kvSet(db, 'lastAlive', now())
+  beat()
+  const handle = setIntervalFn(beat, HEARTBEAT_MS)
+  return () => clearInterval(handle)
+}

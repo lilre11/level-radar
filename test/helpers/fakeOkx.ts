@@ -8,6 +8,10 @@ export interface FakeOkxOpts {
   unconfirmedFrom?: number
   /** Gelen isteklerin URL'leri buraya eklenir. */
   requests?: URL[]
+  /** open-interest-history satırları (instId -> ts, period '5m'|'1H', coin cinsinden OI). */
+  oiHistory?: Map<string, Array<{ ts: number; period: '5m' | '1H'; oiCoin: number }>>
+  /** funding-rate-history satırları (instId -> fundingTime, fundingRate). */
+  funding?: Map<string, Array<{ fundingTime: number; rate: number }>>
 }
 
 /**
@@ -31,6 +35,33 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
     if (opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
       failed = true
       return reply(opts.failOnce.code, [], 'fake error')
+    }
+    if (path.endsWith('/rubik/stat/contracts/open-interest-history')) {
+      // Doğrulandı (canlı): satır = [ts, oi(kontrat), oiCcy(coin), oiUsd]; end = ts'den KESİN eski;
+      // yeniden eskiye; limit en çok 100.
+      const q = url.searchParams
+      let rows = (opts.oiHistory?.get(q.get('instId') ?? '') ?? [])
+        .filter(r => r.period === q.get('period')).sort((a, b) => b.ts - a.ts)
+      const end = q.get('end')
+      if (end) rows = rows.filter(r => r.ts < Number(end))
+      const limit = Math.min(Number(q.get('limit') ?? 100), 100)
+      return reply('0', rows.slice(0, limit).map(r => [
+        String(r.ts), String(r.oiCoin / 0.01), String(r.oiCoin), String(r.oiCoin * 100),
+      ]))
+    }
+    if (path.endsWith('/public/funding-rate-history')) {
+      // Doğrulandı (canlı): nesne satırları; after = fundingTime'dan KESİN eski; yeniden eskiye; limit en çok 400.
+      const q = url.searchParams
+      let rows = [...(opts.funding?.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.fundingTime - a.fundingTime)
+      const after = q.get('after')
+      if (after) rows = rows.filter(r => r.fundingTime < Number(after))
+      const limit = Math.min(Number(q.get('limit') ?? 100), 400)
+      return new Response(JSON.stringify({
+        code: '0', msg: '', data: rows.slice(0, limit).map(r => ({
+          instId: q.get('instId'), fundingTime: String(r.fundingTime),
+          fundingRate: String(r.rate), realizedRate: String(r.rate), method: 'current_period',
+        })),
+      }), { status: 200 })
     }
     if (!path.endsWith('/market/history-candles') && !path.endsWith('/market/candles')) {
       return reply('51000', [], 'Parameter path error')

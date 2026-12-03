@@ -31,6 +31,12 @@ export class Bus {
   }
 
   emit<K extends keyof BusEvents>(k: K, p: BusEvents[K]): void {
-    for (const fn of [...(this.#listeners.get(k) ?? [])]) (fn as Listener<K>)(p)
+    for (const fn of [...(this.#listeners.get(k) ?? [])]) {
+      try {
+        (fn as Listener<K>)(p)
+      } catch (err) {
+        console.error('[bus] listener error', k, err)
+      }
+    }
   }
 }

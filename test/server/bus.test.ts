@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { Bus } from '../../src/server/bus.ts'
 import type { Ticker } from '../../src/shared/types.ts'
 
@@ -27,5 +27,17 @@ describe('Bus', () => {
     bus.on('oi', () => n++)
     bus.emit('ticker', tick)
     expect(n).toBe(0)
+  })
+  it('hata fırlatan dinleyici emit dışına sızmaz, diğerleri çalışır', () => {
+    const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const bus = new Bus()
+    const boom = new Error('boom')
+    let ran = 0
+    bus.on('ticker', () => { throw boom })
+    bus.on('ticker', () => { ran++ })
+    expect(() => bus.emit('ticker', tick)).not.toThrow()
+    expect(ran).toBe(1)
+    expect(spy).toHaveBeenCalledWith('[bus] listener error', 'ticker', boom)
+    spy.mockRestore()
   })
 })
