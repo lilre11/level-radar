@@ -50,7 +50,8 @@ describe('signals deposu', () => {
     expect(ids({ limit: 10, sent: true })).toEqual([c, a])
     expect(ids({ limit: 10, taken: true })).toEqual([c])
     expect(ids({ limit: 10, paramVersion: 2 })).toEqual([c])
-    expect(ids({ limit: 10, fromTs: 2000, toTs: 2000 })).toEqual([b])
+    expect(ids({ limit: 10, fromTs: 2000, toTs: 3000 })).toEqual([b])
+    expect(ids({ limit: 10, fromTs: 2000, toTs: 2000 })).toEqual([])
   })
 
   it('listOpenSignals yalnızca sonuçlanmamışları döner', () => {

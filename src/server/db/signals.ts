@@ -49,7 +49,7 @@ export function listSignals(db: DatabaseSync, q: SignalQuery): Signal[] {
   if (q.taken) where.push("user_action = 'taken'")
   if (q.paramVersion !== undefined) { where.push('param_version = ?'); args.push(q.paramVersion) }
   if (q.fromTs !== undefined) { where.push('ts >= ?'); args.push(q.fromTs) }
-  if (q.toTs !== undefined) { where.push('ts <= ?'); args.push(q.toTs) }
+  if (q.toTs !== undefined) { where.push('ts < ?'); args.push(q.toTs) }
   if (q.beforeId !== undefined) { where.push('id < ?'); args.push(q.beforeId) }
   const sql = `SELECT * FROM signals${where.length ? ' WHERE ' + where.join(' AND ') : ''} ORDER BY id DESC LIMIT ?`
   return (db.prepare(sql).all(...args, q.limit) as Row[]).map(fromRow)
