@@ -7,6 +7,7 @@ export default defineConfig({
   plugins: [react(), tailwindcss()],
   build: { outDir: '../../dist/web', emptyOutDir: true },
   server: {
-    proxy: { '/api/': { target: 'http://127.0.0.1:8787', changeOrigin: true } },
+    // Sunucu değiştiren isteklerde aynı kökenli Origin ister; dev'de tarayıcı localhost:5173 yollar, bu yüzden yeniden yazılır.
+    proxy: { '/api/': { target: 'http://127.0.0.1:8787', changeOrigin: true, headers: { Origin: 'http://127.0.0.1:8787' } } },
   },
 })

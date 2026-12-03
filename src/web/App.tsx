@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getInstruments } from './api.ts'
 import { TopBar } from './components/TopBar.tsx'
+import { Panel } from './pages/Panel.tsx'
 import type { InstrumentInfo } from '../shared/types.ts'
 import { parseRoute, instId, type Route, type Sym, type TabId } from './route.ts'
 import { useStream } from './useStream.ts'
@@ -46,7 +47,7 @@ export function App() {
       />
       <main id="main">
         {route.tab === 'panel'
-          ? <section className="page" role="tabpanel" id="page-panel" aria-labelledby="tab-panel"><h1>Panel</h1></section>
+          ? <Panel sym={route.sym} tickSz={inst?.tickSz ?? null} stream={stream} />
           : <section className="page" role="tabpanel" id="page-sistem" aria-labelledby="tab-sistem"><h1>Sistem</h1></section>}
       </main>
     </>
