@@ -8,7 +8,14 @@ const HEARTBEAT_MS = 15_000
 
 /** Bus olaylarını SSE olarak akıtır; istemci kapanınca tüm abonelikler ve zamanlayıcılar bırakılır. */
 export function sseHandler(bus: Bus) {
-  return (c: Context) => streamSSE(c, async stream => {
+  // Hono HEAD'i GET yoluyla çalıştırıp gövdeyi iptal etmeden atar: onAbort hiç gelmez, abonelikler sızardı.
+  return (c: Context) => c.req.method === 'HEAD'
+    ? c.body(null, 200, { 'Content-Type': 'text/event-stream' })
+    : open(bus, c)
+}
+
+function open(bus: Bus, c: Context) {
+  return streamSSE(c, async stream => {
     const send = (event: string, data: unknown) => { void stream.writeSSE({ event, data: JSON.stringify(data) }) }
 
     // price: sembol başına pencere başına en çok 1; aradaki tickerlar atılır, pencere sonunda en yenisi gider.
@@ -40,6 +47,8 @@ export function sseHandler(bus: Bus) {
       bus.on('candle1m:stored', p => send('candle', { symbol: p.symbol, candle: p.candle, closed: true })),
       bus.on('levels:update', p => send('levels', p)),
       bus.on('stream:status', p => send('system', p)),
+      bus.on('catchup:done', p => send('catchup', p)),
+      bus.on('backfill:progress', p => send('backfill', p)),
     ]
     const heartbeat = setInterval(() => { void stream.writeSSE({ event: 'ping', data: '{}' }) }, HEARTBEAT_MS)
 

@@ -69,7 +69,7 @@ export function parseLiquidations(data: unknown[], ctVals: Record<string, number
   const out: Liquidation[] = []
   for (const item of data as LiqData[]) {
     const ctVal = ctVals[item.instId]
-    if (ctVal === undefined) continue
+    if (ctVal === undefined || !Array.isArray(item.details)) continue
     for (const d of item.details) {
       const ts = Number(d.ts)
       const qtyCoin = Number(d.sz) * ctVal

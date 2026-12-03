@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { ReconnectingSocket } from '../../../src/server/feeds/socket.ts'
 import type { StreamStatus } from '../../../src/shared/types.ts'
 
@@ -200,5 +200,37 @@ describe('ReconnectingSocket', () => {
     h.last().drop()
     expect(h.sock.send('y')).toBe(false)
     expect(h.last().sent).toEqual(['hello'])
+  })
+
+  it('onMessage fırlatırsa hata loglanır, soket açık kalır ve sonraki mesajlar işlenir', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const got: string[] = []
+      const h = harness({ onMessage: (t) => { if (t === 'bozuk') throw new TypeError('x'); got.push(t) } })
+      h.sock.start()
+      const ws = h.last()
+      ws.open()
+      expect(() => ws.message('bozuk')).not.toThrow()
+      ws.message('iyi')
+      expect(got).toEqual(['iyi'])
+      expect(h.sock.status.connected).toBe(true)
+      expect(ws.closed).toBe(false)
+      expect(h.count()).toBe(1)
+      expect(errors).toHaveBeenCalledWith('[okx-public] mesaj işlenemedi', expect.any(TypeError))
+    } finally { errors.mockRestore() }
+  })
+
+  it('onOpen fırlatırsa hata loglanır, bağlantı ve mesajlar sürer', () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      const got: string[] = []
+      const h = harness({ onOpen: () => { throw new Error('abone olunamadı') }, onMessage: (t) => got.push(t) })
+      h.sock.start()
+      expect(() => h.last().open()).not.toThrow()
+      h.last().message('a')
+      expect(got).toEqual(['a'])
+      expect(h.sock.status.connected).toBe(true)
+      expect(errors).toHaveBeenCalledWith('[okx-public] açılış işlenemedi', expect.any(Error))
+    } finally { errors.mockRestore() }
   })
 })

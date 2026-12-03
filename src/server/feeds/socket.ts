@@ -78,14 +78,24 @@ export class ReconnectingSocket {
       this.status.connectedSince = this.now()
       this.emit()
       this.armIdle()
-      this.o.onOpen(this)
+      try {
+        this.o.onOpen(this)
+      } catch (err) {
+        console.error(`[${this.o.name}] açılış işlenemedi`, err)
+      }
     }
     ws.onmessage = (e: MessageEvent) => {
       const at = this.now()
       this.status.lastMessageAt = at
       this.armIdle()
       const text = String(e.data)
-      if (!this.o.isPong(text)) this.o.onMessage(text, at)
+      if (this.o.isPong(text)) return
+      // Bozuk/beklenmedik bir mesaj süreci düşürmesin: hata loglanır, soket açık kalır.
+      try {
+        this.o.onMessage(text, at)
+      } catch (err) {
+        console.error(`[${this.o.name}] mesaj işlenemedi`, err)
+      }
     }
     ws.onclose = () => this.handleClose(ws)
     ws.onerror = () => {} // onclose her zaman ardından gelir

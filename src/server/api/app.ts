@@ -39,7 +39,7 @@ export function createApi(d: Deps): Hono {
 
   // DNS rebinding ve CSRF: Host izin listesinde olmalı; değiştiren isteklerde JSON içerik türü ve aynı kökenli Origin.
   app.use('*', async (c, next) => {
-    const host = c.req.header('host')
+    const host = c.req.header('host')?.toLowerCase()
     if (!host || !allowedHosts.has(host)) return c.json({ error: 'Host izinli değil' }, 403)
     if (c.req.method !== 'GET' && c.req.method !== 'HEAD') {
       if (!(c.req.header('content-type') ?? '').toLowerCase().startsWith('application/json')) {

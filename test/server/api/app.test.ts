@@ -9,6 +9,7 @@ import { Bus } from '../../../src/server/bus.ts'
 import { LevelEngine } from '../../../src/server/levels/engine.ts'
 import { Health } from '../../../src/server/system/health.ts'
 import { createApi } from '../../../src/server/api/app.ts'
+import { loadConfig } from '../../../src/server/config.ts'
 import { DAY, HOUR } from '../../../src/shared/time.ts'
 import type { Candle, InstrumentInfo, LevelsPayload, StreamStatus } from '../../../src/shared/types.ts'
 import { makeCandles } from '../../helpers/candles.ts'
@@ -238,6 +239,15 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
+  it('catchup:done → catchup, backfill:progress → backfill olayı', async () => {
+    const s = await connect()
+    bus.emit('catchup:done', { reason: 'uyanma', candlesOnly: false, at: 123 })
+    bus.emit('backfill:progress', { symbol: BTC, doneMs: 5, totalMs: 10 })
+    expect(parse(await s.next())).toEqual({ event: 'catchup', data: { reason: 'uyanma', candlesOnly: false, at: 123 } })
+    expect(parse(await s.next())).toEqual({ event: 'backfill', data: { symbol: BTC, doneMs: 5, totalMs: 10 } })
+    await s.close()
+  })
+
   it('price sembol başına 250 ms pencerede kısılır, sonuncu gönderilir', async () => {
     const s = await connect()
     const t = (last: number) => bus.emit('ticker', { symbol: BTC, last, open24h: 1, ts: last })
@@ -268,6 +278,18 @@ describe('GET /api/stream', () => {
     expect(subs.total).toBeGreaterThanOrEqual(5)
     expect(subs.live).toBe(subs.total)
     await s.close()
+    await new Promise(r => setTimeout(r, 20))
+    expect(subs.live).toBe(0)
+  })
+
+  it('HEAD 200 text/event-stream döner ve abonelik bırakmaz', async () => {
+    const subs = countSubs()
+    for (let i = 0; i < 3; i++) {
+      const res = await call('/api/stream', { method: 'HEAD' })
+      expect(res.status).toBe(200)
+      expect(res.headers.get('content-type')).toContain('text/event-stream')
+      expect(res.body).toBeNull()
+    }
     await new Promise(r => setTimeout(r, 20))
     expect(subs.live).toBe(0)
   })
@@ -353,6 +375,16 @@ describe('Host / Origin / Content-Type koruması', () => {
   it('izinli Host 200 (ALLOWED_HOSTS girdisi dahil)', async () => {
     expect((await call('/api/instruments', { headers: { host: 'pc.tail.ts.net:8787' } })).status).toBe(200)
     expect((await call('/api/instruments', { headers: { host: '127.0.0.1:8787' } })).status).toBe(200)
+  })
+
+  it('Host karşılaştırması büyük/küçük harfe duyarsız', async () => {
+    expect((await call('/api/instruments', { headers: { host: 'PC.Tail.TS.net:8787' } })).status).toBe(200)
+    expect((await call('/api/instruments', { headers: { host: 'LOCALHOST:8787' } })).status).toBe(200)
+    // İzin listesi büyük harfli verilse de (config küçültür) eşleşir; Origin da küçük harfle kabul edilir.
+    app = createApi({ db, bus, engine, health, instruments, allowedHosts: loadConfig({ ALLOWED_HOSTS: 'LAPTOP:8787' }).allowedHosts })
+    expect((await call('/api/instruments', { headers: { host: 'laptop:8787' } })).status).toBe(200)
+    expect((await call('/api/instruments', { headers: { host: 'Laptop:8787' } })).status).toBe(200)
+    expect((await post({ symbol: BTC, price: 5 }, { host: 'laptop:8787', origin: 'http://laptop:8787' })).status).toBe(201)
   })
 
   it('POST text/plain 415', async () => {

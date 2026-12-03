@@ -5,7 +5,7 @@ import { join } from 'node:path'
 const MIGRATIONS_DIR = join(import.meta.dirname, 'migrations')
 
 export function openDb(path: string): DatabaseSync {
-  const db = new DatabaseSync(path)
+  const db = new DatabaseSync(path, { timeout: 5000 }) // başka bağlantı yazarken hemen SQLITE_BUSY verme
   if (path !== ':memory:') db.exec('PRAGMA journal_mode=WAL')
   migrate(db)
   return db

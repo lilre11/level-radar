@@ -21,6 +21,12 @@ describe('openDb', () => {
     }
   })
 
+  it('meşgul bekleme süresi 5 sn', () => {
+    const db = openDb(':memory:')
+    expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
+    db.close()
+  })
+
   it(':memory: şemayı kurar', () => {
     const db = openDb(':memory:')
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)

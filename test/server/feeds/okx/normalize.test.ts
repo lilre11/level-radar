@@ -136,4 +136,10 @@ describe('parseLiquidations', () => {
     expect(parseLiquidations(mk('BTC-USDT-250327', 'long'), ct, 1000)).toEqual([])
     expect(parseLiquidations(mk('SOL-USDT-SWAP', 'long'), ct, 1000)).toEqual([])
   })
+  it('details eksik ya da dizi değilse o öğe atlanır, diğerleri işlenir', () => {
+    const data = [{ instId: 'BTC-USDT-SWAP' }, { instId: 'BTC-USDT-SWAP', details: null }, ...mk('BTC-USDT-SWAP', 'long')]
+    const out = parseLiquidations(data, ct, 1000)
+    expect(out).toHaveLength(1)
+    expect(out[0]).toMatchObject({ symbol: 'BTC-USDT-SWAP', liqSide: 'long', qtyCoin: 0.1 })
+  })
 })

@@ -182,7 +182,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     retryMs = nextRetryMs(retryMs)
   }
 
-  const follow = (p: Promise<void>) => {
+  const follow = (p: Promise<void>, reason: string, candlesOnly: boolean) => {
     p.then(() => {
       if (stopped) return
       engine.init() // profiller (gün sınırı geçtiyse yenileri) + her sembol için yeniden hesap
@@ -190,6 +190,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
         engine.start()
         engineStarted = true
       }
+      bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // REST ile dolan dakikalar: grafik mumları yeniden yükler
       retryMs = RETRY_START_MS
       markReady()
       flushMissedBlip()
@@ -205,7 +206,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     if (stopped) return
     const p = callCatchUp(reason, offlineFrom, candlesOnly)
     kvSet(db, 'lastAlive', now())
-    follow(p)
+    follow(p, reason, candlesOnly)
   }
 
   // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala. Süren/bekleyen ya da son 60 sn içinde
@@ -255,7 +256,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   const first = callCatchUp('açılış')
   const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: sonraki açılış güncel lastAlive görür
   blipArmed = true
-  follow(first)
+  follow(first, 'açılış', false)
 
   const wake = new WakeDetector({ now, setIntervalFn: deps.setIntervalFn })
   wake.start((from, to) => {

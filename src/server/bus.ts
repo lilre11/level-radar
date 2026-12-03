@@ -16,6 +16,8 @@ export interface BusEvents {
   'level:touch': { symbol: string; level: Level; ts: number; price: number }
   'system:wake': { from: number; to: number }
   'backfill:progress': { symbol: string; doneMs: number; totalMs: number }
+  /** Başarılı yakalama ve seviye yeniden hesabından sonra; istemci mumları yeniden yükler. */
+  'catchup:done': { reason: string; candlesOnly: boolean; at: number }
 }
 
 type Listener<K extends keyof BusEvents> = (p: BusEvents[K]) => void

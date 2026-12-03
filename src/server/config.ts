@@ -26,12 +26,12 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ? env.SYMBOLS.split(',').map(s => s.trim()).filter(Boolean)
     : ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']
 
-  // Host başlığı izin listesi (DNS rebinding / CSRF savunması).
+  // Host başlığı izin listesi (DNS rebinding / CSRF savunması); ad karşılaştırması harfe duyarsız.
   const bound = isIP(host) === 6 ? `[${host}]` : host
   const allowedHosts = [...new Set([
     `127.0.0.1:${port}`, `localhost:${port}`, `[::1]:${port}`, `${bound}:${port}`,
     ...(env.ALLOWED_HOSTS ?? '').split(',').map(s => s.trim()).filter(Boolean),
-  ])]
+  ].map(h => h.toLowerCase()))]
 
   return { host, port, dbPath: env.DB_PATH || 'data/radar.db', symbols, allowedHosts }
 }

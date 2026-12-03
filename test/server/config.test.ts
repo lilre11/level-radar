@@ -41,4 +41,9 @@ describe('loadConfig', () => {
       '127.0.0.1:9000', 'localhost:9000', '[::1]:9000', '100.64.0.5:9000', 'pc.tail.ts.net:9000', 'x:1',
     ])
   })
+
+  it('allowedHosts küçük harfe çevrilir (Host karşılaştırması harfe duyarsız)', () => {
+    const c = loadConfig({ HOST: 'LAPTOP', ALLOWED_HOSTS: 'LAPTOP:8787,Pc.Tail.ts.NET:8787' })
+    expect(c.allowedHosts).toEqual(['127.0.0.1:8787', 'localhost:8787', '[::1]:8787', 'laptop:8787', 'pc.tail.ts.net:8787'])
+  })
 })

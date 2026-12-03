@@ -141,6 +141,29 @@ async function get<T>(app: { api: { request: (p: string, i?: RequestInit) => Res
 }
 const offlineGaps = (s: SystemStatus) => s.gaps.filter((g: GapRow) => g.reason === 'offline')
 
+/** /api/stream'i açar; gelen olaylar arka planda toplanır. */
+async function sse(app: { api: { request: (p: string, i?: RequestInit) => Response | Promise<Response> } }) {
+  const res = await app.api.request('/api/stream', { headers: { host: '127.0.0.1:8787' } })
+  const reader = res.body!.getReader()
+  const dec = new TextDecoder()
+  const events: Array<{ event: string; data: unknown }> = []
+  let buf = ''
+  void (async () => {
+    for (;;) {
+      const { value, done } = await reader.read().catch(() => ({ value: undefined, done: true as const }))
+      if (done) return
+      buf += dec.decode(value, { stream: true })
+      for (let i = buf.indexOf('\n\n'); i >= 0; i = buf.indexOf('\n\n')) {
+        const chunk = buf.slice(0, i)
+        buf = buf.slice(i + 2)
+        events.push({ event: /^event: (.*)$/m.exec(chunk)?.[1] ?? '', data: JSON.parse(/^data: (.*)$/m.exec(chunk)?.[1] ?? 'null') })
+      }
+    }
+  })()
+  const catchups = () => events.filter(e => e.event === 'catchup').map(e => e.data)
+  return { events, catchups, close: () => reader.cancel() }
+}
+
 describe('startApp', () => {
   it('başlar, seviye verir; uyanma tek tam yakalama yapar; WS kopması yakalar; stop zamanlayıcı bırakmaz', async () => {
     const errors = vi.spyOn(console, 'error')
@@ -194,6 +217,27 @@ describe('startApp', () => {
     expect(errors).not.toHaveBeenCalled() // tekrar eden yakalamalar (OI/funding yeniden yazımı dahil) hatasız
 
     await expect(app.stop()).resolves.toBeUndefined()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('her başarılı yakalamadan sonra SSE catchup olayı gider (neden ve yalnızca-mumlar bilgisiyle)', async () => {
+    const { clock, start } = setup()
+    const app = await start()
+    await app.ready
+    const s = await sse(app)
+
+    clock.t += 6 * MIN
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(reasons()).toEqual(['açılış', 'uyanma', CANDLES_ONLY]))
+    await vi.waitFor(() => expect(s.catchups()).toHaveLength(2))
+    expect(s.catchups()).toEqual([
+      { reason: 'uyanma', candlesOnly: false, at: clock.t },
+      { reason: CANDLES_ONLY, candlesOnly: true, at: clock.t },
+    ])
+
+    await s.close()
+    await app.stop()
+    await vi.advanceTimersByTimeAsync(0)
     expect(vi.getTimerCount()).toBe(0)
   })
 
@@ -288,6 +332,7 @@ describe('startApp', () => {
 
     await vi.waitFor(() => expect(errors).toHaveBeenCalled())
     expect(ready).toBe(false)
+    const s = await sse(app)
     // Init öncesi de seviye ucu yanıt verir (boş).
     const early = await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)
     expect(early.status).toBe(200)
@@ -303,6 +348,8 @@ describe('startApp', () => {
     await app.ready
     expect(reasons()).toEqual(['açılış', 'yeniden deneme'])
     expect(count(HISTORY)).toBeGreaterThan(1)
+    await vi.waitFor(() => expect(s.catchups()).toEqual([{ reason: 'yeniden deneme', candlesOnly: false, at: clock.t }]))
+    await s.close()
     const levels = await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)
     expect(levels.body.levels.length).toBeGreaterThan(0)
     expect(offlineGaps((await get<SystemStatus>(app, '/api/system')).body)).toHaveLength(4)
