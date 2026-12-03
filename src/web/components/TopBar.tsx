@@ -1,6 +1,6 @@
 import type { KeyboardEvent } from 'react'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
-import { instId, SYMBOLS, type Sym, type TabId } from '../App.tsx'
+import { instId, SYMBOLS, type Sym, type TabId } from '../route.ts'
 import type { StreamState } from '../useStream.ts'
 
 interface Props {
@@ -18,12 +18,17 @@ const STREAMS = [{ key: 'okx:public', label: 'OKX · genel' }, { key: 'okx:busin
 /** Ok tuşlarıyla grup içinde dolaş (tek tabindex'li radyo / sekme grubu). */
 function arrowNav<T>(items: readonly T[], current: T, pick: (v: T) => void) {
   return (e: KeyboardEvent) => {
-    const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0
-    if (!step) return
+    const i = items.indexOf(current)
+    const target = e.key === 'ArrowRight' ? (i + 1) % items.length
+      : e.key === 'ArrowLeft' ? (i - 1 + items.length) % items.length
+      : e.key === 'Home' ? 0
+      : e.key === 'End' ? items.length - 1
+      : -1
+    if (target < 0) return
     e.preventDefault()
-    const next = items[(items.indexOf(current) + step + items.length) % items.length]!
-    pick(next)
-    queueMicrotask(() => (e.currentTarget as HTMLElement).querySelector<HTMLElement>('[tabindex="0"]')?.focus())
+    const group = e.currentTarget as HTMLElement // React olay sonrası currentTarget'ı null'lar
+    pick(items[target]!)
+    queueMicrotask(() => group.querySelector<HTMLElement>('[tabindex="0"]')?.focus())
   }
 }
 

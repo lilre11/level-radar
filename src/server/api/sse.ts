@@ -41,7 +41,7 @@ export function sseHandler(bus: Bus) {
       bus.on('levels:update', p => send('levels', p)),
       bus.on('stream:status', p => send('system', p)),
     ]
-    const heartbeat = setInterval(() => { void stream.write(': ping\n\n') }, HEARTBEAT_MS)
+    const heartbeat = setInterval(() => { void stream.writeSSE({ event: 'ping', data: '{}' }) }, HEARTBEAT_MS)
 
     await new Promise<void>(resolve => {
       stream.onAbort(() => {

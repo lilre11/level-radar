@@ -2,26 +2,16 @@ import { useCallback, useEffect, useState } from 'react'
 import { getInstruments } from './api.ts'
 import { TopBar } from './components/TopBar.tsx'
 import type { InstrumentInfo } from '../shared/types.ts'
+import { parseRoute, instId, type Route, type Sym, type TabId } from './route.ts'
 import { useStream } from './useStream.ts'
 
-export const SYMBOLS = ['BTC', 'ETH'] as const
-export type Sym = (typeof SYMBOLS)[number]
-export type TabId = 'panel' | 'sistem'
-export const instId = (s: Sym) => `${s}-USDT-SWAP`
-
-function readUrl(): { sym: Sym; tab: TabId } {
-  const q = new URLSearchParams(window.location.search)
-  const s = q.get('s')
-  return { sym: SYMBOLS.find(x => x === s) ?? 'BTC', tab: q.get('t') === 'sistem' ? 'sistem' : 'panel' }
-}
-
 export function App() {
-  const [route, setRoute] = useState(readUrl)
+  const [route, setRoute] = useState(() => parseRoute(window.location.search))
   const [instruments, setInstruments] = useState<InstrumentInfo[]>([])
   const stream = useStream()
 
   useEffect(() => {
-    const onPop = () => setRoute(readUrl())
+    const onPop = () => setRoute(parseRoute(window.location.search))
     window.addEventListener('popstate', onPop)
     return () => window.removeEventListener('popstate', onPop)
   }, [])
@@ -31,7 +21,8 @@ export function App() {
   }, [stream.connected])
 
   const navigate = useCallback((next: Partial<{ sym: Sym; tab: TabId }>) => {
-    const r = { ...route, ...next }
+    const r: Route = { ...route, ...next }
+    if (r.sym === route.sym && r.tab === route.tab) return
     const q = new URLSearchParams()
     if (r.sym !== 'BTC') q.set('s', r.sym)
     if (r.tab !== 'panel') q.set('t', r.tab)

@@ -15,7 +15,7 @@ let state: StreamState = { prices: {}, lastCandle: {}, levels: {}, streams: {}, 
 const listeners = new Set<() => void>()
 let source: EventSource | null = null
 const RETRY_MS = 3000
-const SILENCE_MS = 20_000
+const SILENCE_MS = 35_000
 
 function set(patch: Partial<StreamState>): void {
   state = { ...state, ...patch }
@@ -26,10 +26,13 @@ function parse<T>(e: MessageEvent): T { return JSON.parse(e.data as string) as T
 
 /** Akış durumları yalnızca değişimde yayınlanır; açılışta ve yeniden bağlanınca anlık görüntüyü /api/system'den al. */
 function seedStreams(): void {
+  // Anlık görüntü, istekten önceki yerel durumu ezer; istek sürerken gelen olaylar korunur.
+  const before = state.streams
   getSystem()
     .then(sys => {
       const seeded = Object.fromEntries(sys.streams.map(s => [s.name, s]))
-      set({ streams: { ...seeded, ...state.streams } })
+      const newer = Object.fromEntries(Object.entries(state.streams).filter(([k, v]) => before[k] !== v))
+      set({ streams: { ...seeded, ...newer } })
     })
     .catch(() => { /* sunucu yoksa banner zaten gösterilir */ })
 }
@@ -37,11 +40,11 @@ function seedStreams(): void {
 function connect(): void {
   const es = new EventSource('/api/stream')
   source = es
-  // Vekil/ağ arkadan kopsa bile akışı açık tutabilir; fiyatlar sürekli aktığı için uzun sessizlik = ölü bağlantı.
+  // Vekil/ağ arkadan kopsa bile akışı açık tutabilir; sunucu 15 sn'de bir `ping` olayı yollar, 35 sn sessizlik = ölü bağlantı.
   let watchdog: ReturnType<typeof setTimeout>
   const arm = () => {
     clearTimeout(watchdog)
-    watchdog = setTimeout(() => { es.close(); connect() }, SILENCE_MS)
+    watchdog = setTimeout(() => { es.close(); set({ connected: false }); connect() }, SILENCE_MS)
   }
   const on = (type: string, fn: (e: MessageEvent) => void) => es.addEventListener(type, e => {
     arm()
@@ -57,6 +60,7 @@ function connect(): void {
       setTimeout(connect, RETRY_MS)
     }
   })
+  es.addEventListener('ping', arm)
   on('price', e => {
     const t = parse<Ticker>(e)
     set({ prices: { ...state.prices, [t.symbol]: t } })

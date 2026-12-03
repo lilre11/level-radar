@@ -286,14 +286,14 @@ describe('GET /api/stream', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('15 sn\'de bir yorum satırı (kalp atışı) gönderilir', async () => {
+  it('15 sn\'de bir adlandırılmış ping olayı (kalp atışı) gönderilir', async () => {
     vi.useFakeTimers()
     const res = await call('/api/stream')
     const reader = res.body!.getReader()
     const p = reader.read()
     await vi.advanceTimersByTimeAsync(15_000)
     const { value } = await p
-    expect(new TextDecoder().decode(value)).toMatch(/^: /)
+    expect(new TextDecoder().decode(value)).toBe('event: ping\ndata: {}\n\n')
     await reader.cancel()
   })
 })
