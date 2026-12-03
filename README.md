@@ -57,7 +57,7 @@ Arayüzün giriş ekranı yoktur. Bu yüzden sunucu **asla `0.0.0.0`'a bağlanma
 
 Tailscale'in ücretsiz kişisel planıyla telefon ve dizüstü aynı özel ağa alınır. `.env` içinde `HOST` dizüstünün Tailscale adresine (ör. `100.x.y.z`) ayarlanır ve telefonda kullanılacak ad `ALLOWED_HOSTS`'a eklenir (ör. `ALLOWED_HOSTS=laptop:8787`; büyük/küçük harf fark etmez). Telefondan `http://laptop:8787` açılır.
 
-Sunucu iki adreste dinler: her zaman `127.0.0.1:8787` (dizüstünde bu adres kullanılmaya devam eder) ve `HOST:8787`. Tailscale kapalıysa (adres bilgisayarda yoksa) uygulama yine açılır ve `127.0.0.1`'de çalışır; konsola Türkçe bir uyarı yazılır ve Tailscale adresi 5 sn → 60 sn aralıklarla yeniden denenir. Adres dinlenmeye başlayınca konsola yazılır.
+Sunucu iki adreste dinler: her zaman `127.0.0.1:8787` (dizüstünde bu adres kullanılmaya devam eder) ve `HOST:8787` (`HOST` `localhost` ya da `::1` ise ikinci dinleyici açılmaz). Tailscale kapalıysa (adres bilgisayarda yoksa) uygulama yine açılır ve `127.0.0.1`'de çalışır; konsola Türkçe bir uyarı yazılır ve Tailscale adresi 5 sn → 60 sn aralıklarla yeniden denenir. Adres dinlenmeye başlayınca konsola yazılır.
 
 ## Güç ve uyku
 

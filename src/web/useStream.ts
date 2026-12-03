@@ -62,7 +62,13 @@ function connect(): void {
     set({ connected: true })
     fn(e as MessageEvent)
   })
-  es.addEventListener('open', () => { arm(); if (!state.connected) seedFromSystem(); set({ connected: true }) })
+  // Kopukken kaçan bir `catchup` olayı olabilir: yeniden bağlanınca mumlar da yenilenir. O an süren bir yakalama varsa
+  // bitişindeki `catchup` olayı bir kez daha yeniler.
+  es.addEventListener('open', () => {
+    arm()
+    if (!state.connected) { seedFromSystem(); set({ catchupSeq: state.catchupSeq + 1 }) }
+    set({ connected: true })
+  })
   es.addEventListener('error', () => {
     set({ connected: false })
     // Tarayıcı yalnızca ağ kopmasında kendiliğinden yeniden bağlanır; sunucu/vekil HTTP hatası verirse akış kapanır.

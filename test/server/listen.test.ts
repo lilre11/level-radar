@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createServer, type AddressInfo, type Server } from 'node:net'
-import { hostUrl, listenOnce, loopbackErrorText, startServers } from '../../src/server/listen.ts'
+import { hostUrl, isLoopback, listenOnce, loopbackErrorText, startServers } from '../../src/server/listen.ts'
 
 const ok = () => new Response('ok')
 const opened: Server[] = []
@@ -38,6 +38,16 @@ describe('startServers', () => {
     const s = await startServers({ host: '127.0.0.1', port: 0, fetch: ok, ...r.opts })
     expect(await (await fetch(`http://127.0.0.1:${s.port}/`)).text()).toBe('ok')
     expect(r.logs).toEqual([`Seviye Radar: http://127.0.0.1:${s.port}`])
+    expect(r.timers).toEqual([])
+    await s.close()
+  })
+
+  it.each(['localhost', 'LOCALHOST', '::1', '[::1]'])('HOST %j döngü sayılır: ikinci dinleyici açılmaz', async host => {
+    const r = recorder()
+    const s = await startServers({ host, port: 0, fetch: ok, ...r.opts })
+    await new Promise(res => setTimeout(res, 100)) // ikinci dinleyici açılsaydı bu sürede yazar ya da hata verirdi
+    expect(r.logs).toEqual([`Seviye Radar: http://127.0.0.1:${s.port}`])
+    expect(r.errors).toEqual([])
     expect(r.timers).toEqual([])
     await s.close()
   })
@@ -86,6 +96,13 @@ describe('listenOnce', () => {
   it('bu bilgisayarda olmayan adres reddedilir (ör. Tailscale kapalı)', async () => {
     const s = createServer()
     await expect(listenOnce(s, '192.0.2.1', 0)).rejects.toMatchObject({ code: 'EADDRNOTAVAIL' })
+  })
+})
+
+describe('isLoopback', () => {
+  it('127.0.0.1, localhost ve ::1 (köşeli parantezli, harfe duyarsız) döngüdür; diğerleri değil', () => {
+    for (const h of ['127.0.0.1', 'localhost', 'LocalHost', '::1', '[::1]']) expect(isLoopback(h)).toBe(true)
+    for (const h of ['127.0.0.2', '100.64.0.5', 'laptop', '::2']) expect(isLoopback(h)).toBe(false)
   })
 })
 

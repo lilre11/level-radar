@@ -7,6 +7,9 @@ export const LOOPBACK = '127.0.0.1'
 const RETRY_START_MS = 5_000
 const RETRY_MAX_MS = 60_000
 
+/** Döngü adresinin eş adları: bunlar için ikinci dinleyici açılmaz. */
+export const isLoopback = (host: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host.toLowerCase())
+
 export const hostUrl = (host: string, port: number) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`
 
 /** Tek deneme: dinlemeye başlayınca çözülür; hata olursa (ör. EADDRINUSE, EADDRNOTAVAIL) reddeder. */
@@ -44,7 +47,7 @@ export interface Servers {
 
 /**
  * Her zaman 127.0.0.1:port'ta dinler; olmazsa reddeder (çağıran başka bir şey açmadan çıkar).
- * host farklıysa (ör. Tailscale adresi) aynı portta ikinci bir sunucu açar; dinlenemezse 5 sn → 60 sn beklemeyle
+ * host döngü değilse (ör. Tailscale adresi) aynı portta ikinci bir sunucu açar; dinlenemezse 5 sn → 60 sn beklemeyle
  * yeniden dener, uygulama bu sırada 127.0.0.1'de çalışır. Adresler yalnızca dinleme başarılı olunca yazılır.
  */
 export async function startServers(o: ServeOptions): Promise<Servers> {
@@ -63,7 +66,7 @@ export async function startServers(o: ServeOptions): Promise<Servers> {
   const servers = [loopback]
   let timer: ReturnType<typeof setTimeout> | null = null
   let closed = false
-  if (o.host !== LOOPBACK) {
+  if (!isLoopback(o.host)) {
     const extra = createAdaptorServer({ fetch: o.fetch })
     servers.push(extra)
     const url = hostUrl(o.host, port)
