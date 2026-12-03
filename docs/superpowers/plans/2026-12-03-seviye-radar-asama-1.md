@@ -66,7 +66,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 1: Proje iskeleti, ortak tipler, zaman yardımcıları, olay yolu
+### Task 1: Proje iskeleti, ortak tipler, zaman yardımcıları, olay yolu
 
 **Files:**
 - Create: `package.json`, `tsconfig.json`, `tsconfig.web.json`, `vitest.config.ts`, `.gitignore`, `.env.example`, `data/.gitkeep`
@@ -152,7 +152,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 2: Veritabanı ve depo fonksiyonları
+### Task 2: Veritabanı ve depo fonksiyonları
 
 **Files:**
 - Create: `src/server/db/db.ts`, `src/server/db/migrations/001_init.sql`, `src/server/db/candles.ts`, `src/server/db/series.ts`, `src/server/db/gaps.ts`, `src/server/db/kv.ts`
@@ -196,7 +196,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 3: Zaman dilimi üretimi ve ATR
+### Task 3: Zaman dilimi üretimi ve ATR
 
 **Files:**
 - Create: `src/server/market/aggregate.ts`, `src/server/market/indicators.ts`, `src/server/db/tf.ts`
@@ -233,7 +233,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 4: OKX REST istemcisi ve 1m mum geri doldurma
+### Task 4: OKX REST istemcisi ve 1m mum geri doldurma
 
 **Files:**
 - Create: `src/server/util/tokenBucket.ts`, `src/server/feeds/okx/rest.ts`, `src/server/feeds/okx/normalize.ts`, `src/server/feeds/okx/backfill.ts`
@@ -272,7 +272,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 5: Yeniden bağlanan WebSocket ve OKX normalizasyonu
+### Task 5: Yeniden bağlanan WebSocket ve OKX normalizasyonu
 
 **Files:**
 - Create: `src/server/feeds/socket.ts`, `scripts/record-okx.ts`, `test/fixtures/okx/*.jsonl`
@@ -324,7 +324,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 6: OKX akışı ve kaydedici
+### Task 6: OKX akışı ve kaydedici
 
 **Files:**
 - Create: `src/server/feeds/okx/feed.ts`, `src/server/market/recorder.ts`
@@ -364,7 +364,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 7: Mum alımı, yakalama (catch-up) ve uyanma algılama
+### Task 7: Mum alımı, yakalama (catch-up) ve uyanma algılama
 
 **Files:**
 - Create: `src/server/market/ingest.ts`, `src/server/feeds/okx/history.ts`, `src/server/system/catchup.ts`, `src/server/system/wake.ts`
@@ -404,7 +404,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 8: Hacim profili ve VWAP
+### Task 8: Hacim profili ve VWAP
 
 **Files:**
 - Create: `src/server/market/profile.ts`, `src/server/market/vwap.ts`
@@ -445,7 +445,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 9: Statik seviyeler ve nPOC takibi
+### Task 9: Statik seviyeler ve nPOC takibi
 
 **Files:**
 - Create: `src/server/levels/sources.ts`, `src/server/levels/npoc.ts`, `src/server/db/levels.ts`
@@ -487,7 +487,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 10: Confluence bölgeleri ve seviye motoru
+### Task 10: Confluence bölgeleri ve seviye motoru
 
 **Files:**
 - Create: `src/server/levels/confluence.ts`, `src/server/levels/engine.ts`
@@ -527,7 +527,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 11: Seviye doğrulama betiği
+### Task 11: Seviye doğrulama betiği
 
 **Files:**
 - Create: `src/server/verify/compareBars.ts`, `scripts/verify-levels.ts`
@@ -547,7 +547,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 12: API sunucusu ve SSE
+### Task 12: API sunucusu ve SSE
 
 **Files:**
 - Create: `src/server/api/app.ts`, `src/server/api/sse.ts`, `src/server/system/health.ts`, `src/server/config.ts`
@@ -577,7 +577,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 13: Arayüz görsel taslağı — **kullanıcı onayı kapısı**
+### Task 13: Arayüz görsel taslağı — **kullanıcı onayı kapısı**
 
 **Files:**
 - Create: `docs/design/ui-draft.html`, `docs/design/ui-direction.md`
@@ -589,7 +589,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 14: Arayüz kabuğu
+### Task 14: Arayüz kabuğu
 
 **Files:**
 - Create: `vite.config.ts`, `src/web/index.html`, `src/web/main.tsx`, `src/web/App.tsx`, `src/web/styles.css`, `src/web/api.ts`, `src/web/useStream.ts`, `src/web/components/TopBar.tsx`
@@ -610,7 +610,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 15: Panel — grafik ve seviyeler
+### Task 15: Panel — grafik ve seviyeler
 
 **Files:**
 - Create: `src/web/pages/Panel.tsx`, `src/web/components/Chart.tsx`, `src/web/components/NearbyLevels.tsx`, `src/web/chart/levelsToLines.ts`
@@ -630,7 +630,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 16: Sistem sayfası
+### Task 16: Sistem sayfası
 
 **Files:**
 - Create: `src/web/pages/System.tsx`
@@ -644,7 +644,7 @@ docs/design/ui-draft.html · docs/design/ui-direction.md
 
 ---
 
-### Görev 17: Bağlama, README ve Aşama 1 kabulü
+### Task 17: Bağlama, README ve Aşama 1 kabulü
 
 **Files:**
 - Create: `src/server/startup.ts`, `src/server/main.ts`, `README.md`
