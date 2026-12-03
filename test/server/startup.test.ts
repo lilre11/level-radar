@@ -6,7 +6,7 @@ import { loadConfig } from '../../src/server/config.ts'
 import { openDb } from '../../src/server/db/db.ts'
 import { kvSet } from '../../src/server/db/kv.ts'
 import { startApp } from '../../src/server/startup.ts'
-import { DAY, MIN, tfStart } from '../../src/shared/time.ts'
+import { DAY, HOUR, MIN, tfStart } from '../../src/shared/time.ts'
 import type { Candle, GapRow, InstrumentInfo, LevelsPayload } from '../../src/shared/types.ts'
 import type { SystemStatus } from '../../src/server/system/health.ts'
 import { fakeOkxFetch } from '../helpers/fakeOkx.ts'
@@ -74,8 +74,19 @@ function setup(fakeOpts: Parameters<typeof fakeOkxFetch>[1] = {}) {
   const from = tfStart(NOW0 - 2 * DAY, '1d')
   const minutes = (NOW0 - from) / MIN + 30 // uyanmadan sonraki dakikalar da borsada var
   const store = new Map<string, Candle[]>([[BTC, seededCandles(from, minutes, 1)], [ETH, seededCandles(from, minutes, 2)]])
+  // Her yakalama aynı OI/funding geçmişini yeniden yazar (pencere dışındaki satır sayfalamayı tek istekte bitirir).
+  const oi = (oiCoin: number) => [
+    { ts: tfStart(NOW0, '1h') - HOUR, period: '1H' as const, oiCoin }, { ts: NOW0 - 61 * DAY, period: '1H' as const, oiCoin },
+    { ts: tfStart(NOW0, '15m') - 5 * MIN, period: '5m' as const, oiCoin }, { ts: NOW0 - 6 * DAY, period: '5m' as const, oiCoin },
+  ]
+  const funding = [{ fundingTime: tfStart(NOW0, '1d'), rate: 0.0001 }, { fundingTime: NOW0 - 91 * DAY, rate: 0.0001 }]
   const requests: URL[] = []
-  const fetchFn = fakeOkxFetch(store, { instruments: INSTRUMENTS, requests, ...fakeOpts })
+  const fetchFn = fakeOkxFetch(store, {
+    instruments: INSTRUMENTS, requests,
+    oiHistory: new Map([[BTC, oi(1000)], [ETH, oi(20000)]]),
+    funding: new Map([[BTC, funding], [ETH, funding]]),
+    ...fakeOpts,
+  })
   const dbPath = join(dir, 'radar.db')
   const cfg = { ...loadConfig({}), dbPath }
   const start = () => startApp(cfg, {
@@ -97,6 +108,7 @@ const offlineGaps = (s: SystemStatus) => s.gaps.filter((g: GapRow) => g.reason =
 
 describe('startApp', () => {
   it('başlar, seviye verir; uyanma ve WS kopması yeniden bağlanıp yakalar; stop zamanlayıcı bırakmaz', async () => {
+    const errors = vi.spyOn(console, 'error')
     const { clock, start, count } = setup()
     const app = await start()
     expect(FakeWs.count(PUBLIC_URL)).toBe(1)
@@ -133,6 +145,7 @@ describe('startApp', () => {
       const sys = (await get<SystemStatus>(app, '/api/system')).body
       expect(offlineGaps(sys)).toHaveLength(4)
     })
+    expect(errors).not.toHaveBeenCalled() // tekrar eden yakalamalar (OI/funding yeniden yazımı dahil) hatasız
 
     await expect(app.stop()).resolves.toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
