@@ -1,18 +1,13 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { InstrumentInfo, Level, LevelFamily, LevelKind, LevelsPayload } from '../../shared/types.ts'
-import { HOUR, MIN, tfStart } from '../../shared/time.ts'
+import { MIN, tfStart } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
 import { getCandles, lastCandleTs } from '../db/candles.ts'
 import { kvGet } from '../db/kv.ts'
-import { listManualLevels } from '../db/levels.ts'
-import { ohlcRange, queryTfCandles } from '../db/tf.ts'
-import { isBucketComplete } from '../market/aggregate.ts'
-import { atrWilder } from '../market/indicators.ts'
-import { vwapSince } from '../market/vwap.ts'
+import { atr1hAt, composeLevels } from './compose.ts'
 import { buildZones, zoneTolerance } from './confluence.ts'
 import { NpocTracker } from './npoc.ts'
 import type { NpocLimits } from './npoc.ts'
-import { computeStaticLevels } from './sources.ts'
 
 export interface LevelSettings {
   sources: Record<LevelFamily, boolean>
@@ -74,6 +69,7 @@ export class LevelEngine {
         // Gün (dolayısıyla hafta/ay) sınırı: yeni oturumun profilleri hemen kurulsun.
         const end = candle.ts + MIN
         if (tfStart(end, '1d') === end) tracker.ensureProfiles(this.now(), this.settings().npoc)
+        tracker.onStored(candle.h, candle.l, candle.ts)
         this.recompute(symbol)
       }),
       this.bus.on('candle1m:forming', ({ symbol, candle }) => this.onForming(symbol, candle)),
@@ -91,11 +87,17 @@ export class LevelEngine {
     this.bus.emit('levels:update', payload)
   }
 
+  trackerFor(symbol: string): NpocTracker {
+    const t = this.trackers.get(symbol)
+    if (!t) throw new Error(`Bilinmeyen sembol: ${symbol}`)
+    return t
+  }
+
   get(symbol: string): LevelsPayload {
     return this.payloads.get(symbol) ?? this.compute(symbol)
   }
 
-  private settings(): LevelSettings {
+  settings(): LevelSettings {
     return kvGet<LevelSettings>(this.db, 'levelSettings') ?? DEFAULT_LEVEL_SETTINGS
   }
 
@@ -113,27 +115,11 @@ export class LevelEngine {
     const lastTs = lastCandleTs(this.db, symbol)
     const price = this.tickerPrice.get(symbol) ?? this.lastClose(symbol)
 
-    const all: Level[] = computeStaticLevels(symbol, now, (f, t) => ohlcRange(this.db, symbol, f, t))
-    if (price !== null) all.push(...tracker.npocLevels(price, now, s.npoc))
-    all.push(...tracker.prevDayValueArea(now))
-    const dayStart = tfStart(now, '1d')
-    const weekStart = tfStart(now, '1w')
-    const vd = vwapSince(this.db, symbol, dayStart, now + MIN)
-    if (vd !== null) all.push({ id: `VWAP_D:${dayStart}`, symbol, kind: 'VWAP_D', family: 'vwap', price: vd, label: 'VWAP-G' })
-    const vw = vwapSince(this.db, symbol, weekStart, now + MIN)
-    if (vw !== null) all.push({ id: `VWAP_W:${weekStart}`, symbol, kind: 'VWAP_W', family: 'vwap', price: vw, label: 'VWAP-H' })
-    for (const m of listManualLevels(this.db, symbol)) {
-      all.push({ id: `MANUAL:${m.id}`, symbol, kind: 'MANUAL', family: 'manual', price: m.price, label: m.label })
-    }
-    const levels = all.filter(l => s.sources[l.family])
+    const npoc = price !== null ? tracker.npocLevels(price, now, s.npoc) : []
+    const levels = composeLevels({ db: this.db, symbol, tracker, settings: s }, now, npoc, now + MIN)
 
     const refPrice = price ?? 0
-    let atr: number | null = null
-    if (lastTs !== null) {
-      const bars = queryTfCandles(this.db, symbol, '1h', lastTs - 101 * HOUR, lastTs + MIN)
-        .filter(c => isBucketComplete(c.ts, '1h', lastTs)).slice(-100)
-      atr = atrWilder(bars, 14)
-    }
+    const atr = lastTs !== null ? atr1hAt(this.db, symbol, lastTs) : null
     const tol = zoneTolerance(refPrice, atr, s.confluencePct, s.atrMult)
     return { symbol, levels, zones: buildZones(levels, tol), tol, price }
   }

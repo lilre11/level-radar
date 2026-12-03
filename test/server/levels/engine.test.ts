@@ -2,7 +2,7 @@ import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
-import { addManualLevel } from '../../../src/server/db/levels.ts'
+import { addManualLevel, listProfiles } from '../../../src/server/db/levels.ts'
 import { Bus } from '../../../src/server/bus.ts'
 import { LevelEngine, DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
 import { makeCandles } from '../../helpers/candles.ts'
@@ -168,6 +168,31 @@ describe('LevelEngine', () => {
     const p = engine.get(SYM)
     expect(kinds(p)).toEqual(expect.arrayContaining(['VAH', 'VAL']))
     expect(p.levels.find(l => l.kind === 'VAH')!.id).toBe(`VAH:${d1}`)
+  })
+
+  it('candle1m:stored: kayıtlı mumun H/L\'si değen nPOC işaretlenir (forming olmadan)', () => {
+    const db = openDb(':memory:')
+    const bus = new Bus()
+    upsertCandles(db, SYM, makeCandles(d1, 1440))
+    upsertCandles(db, SYM, makeCandles(d2, 1440, () => ({ o: 120, h: 120, l: 120, c: 120 })))
+    upsertCandles(db, SYM, makeCandles(d3, 600, () => ({ o: 120, h: 120, l: 120, c: 120 })))
+    const engine = new LevelEngine({ db, bus, instruments: [inst], now: () => NOW })
+    engine.init()
+    engine.start()
+    tick(bus, 101)
+    engine.recompute(SYM)
+    expect(engine.get(SYM).levels.some(l => l.id === `NPOC_D:${d1}`)).toBe(true)
+    const candle = { ...makeCandles(NOW, 1)[0]!, h: 101, l: 99 }
+    bus.emit('candle1m:stored', { symbol: SYM, candle, live: true })
+    expect(listProfiles(db, SYM, 'D', 0).find(p => p.sessionStart === d1)!.touchedAt).toBe(NOW)
+    expect(engine.get(SYM).levels.some(l => l.id === `NPOC_D:${d1}`)).toBe(false)
+  })
+
+  it('trackerFor ve settings public; bilinmeyen sembol hata', () => {
+    const { engine } = setup()
+    expect(engine.trackerFor(SYM)).toBeDefined()
+    expect(engine.settings()).toEqual(DEFAULT_LEVEL_SETTINGS)
+    expect(() => engine.trackerFor('XYZ')).toThrow(/XYZ/)
   })
 
   it('stop() sonrası olaylar işlenmez', () => {

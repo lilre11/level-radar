@@ -71,12 +71,35 @@ export class NpocTracker {
     return touched
   }
 
+  /** Kayıtlı 1m mumun H/L'siyle de dokunuşu işaretler (onForming ile aynı; tekrar çağrıya dayanıklı). */
+  onStored(h: number, l: number, ts: number): ProfileRow[] {
+    return this.onForming(h, l, ts)
+  }
+
   npocLevels(price: number, now: number, limits: NpocLimits): Level[] {
     const out: Level[] = []
     for (const session of SESSIONS) {
       const cutoff = now - limits.maxAgeDays[session] * DAY
       for (const p of listProfiles(this.db, this.inst.instId, session, cutoff)) {
         if (p.touchedAt !== null) continue
+        if (Math.abs(p.poc - price) / price > limits.maxDistancePct / 100) continue
+        out.push({ id: `${KIND[session]}:${p.sessionStart}`, symbol: this.inst.instId, kind: KIND[session], family: 'npoc', price: p.poc, label: LABEL[session] })
+      }
+    }
+    return out
+  }
+
+  /**
+   * ts anında dokunulmamış nPOC'lar: oturum ts'den önce bitmiş ve (hiç dokunulmamış ya da dokunuş ts veya sonrası).
+   * Yaş ve mesafe süzgeçleri ts'ye göre.
+   */
+  npocLevelsAt(price: number, ts: number, limits: NpocLimits): Level[] {
+    const out: Level[] = []
+    for (const session of SESSIONS) {
+      const cutoff = ts - limits.maxAgeDays[session] * DAY
+      for (const p of listProfiles(this.db, this.inst.instId, session, cutoff)) {
+        if (tfEnd(p.sessionStart, TF[session]) > ts) continue
+        if (p.touchedAt !== null && p.touchedAt < ts) continue
         if (Math.abs(p.poc - price) / price > limits.maxDistancePct / 100) continue
         out.push({ id: `${KIND[session]}:${p.sessionStart}`, symbol: this.inst.instId, kind: KIND[session], family: 'npoc', price: p.poc, label: LABEL[session] })
       }

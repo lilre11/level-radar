@@ -62,6 +62,29 @@ describe('NpocTracker', () => {
     expect(t.onForming(130, 110, now).map(p => p.sessionStart)).toEqual([d2])
   })
 
+  it('npocLevelsAt: ts anında dokunulmamış (sonradan dokunulan dahil), bitmemiş oturum hariç', () => {
+    const db = seed()
+    const t = new NpocTracker(db, inst)
+    t.ensureProfiles(now, limits)
+    t.onForming(101, 99, now) // gün-1 POC'u now'da dokunuldu
+    expect(t.npocLevelsAt(101, now, limits).map(l => l.id)).toEqual(['NPOC_D:' + d1]) // touchedAt >= ts
+    expect(t.npocLevelsAt(101, now + MIN, limits)).toEqual([])
+    expect(t.npocLevelsAt(101, d1 + DAY - MIN, limits)).toEqual([]) // oturum henüz bitmedi
+    expect(t.npocLevelsAt(101, now, { ...limits, maxDistancePct: 0.01 })).toEqual([])
+    expect(t.npocLevelsAt(101, d1 + 31 * DAY, limits)).toEqual([]) // yaş ts'ye göre
+  })
+
+  it('onStored: kayıtlı mumun H/L\'si değen nPOC işaretlenir (touchedAt = mum ts), idempotent', () => {
+    const db = seed()
+    const t = new NpocTracker(db, inst)
+    t.ensureProfiles(now, limits)
+    const hit = t.onStored(101, 99, now + 5 * MIN)
+    expect(hit.map(p => p.sessionStart)).toEqual([d1])
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(now + 5 * MIN)
+    expect(t.onStored(101, 99, now + 6 * MIN)).toEqual([])
+    expect(listProfiles(db, SYM, 'D', 0)[0]!.touchedAt).toBe(now + 5 * MIN)
+  })
+
   it('mesafe: %9 uzak fiyat için listelenmez', () => {
     const db = seed()
     const t = new NpocTracker(db, inst)
