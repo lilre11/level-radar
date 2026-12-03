@@ -11,6 +11,7 @@ const STREAM_LABELS: Record<string, string> = {
 
 const REASON_LABELS: Record<string, string> = {
   offline: 'Bilgisayar kapalı / uykudaydı',
+  outage: 'OKX bağlantısı kesildi',
 }
 
 export const streamLabel = (name: string): string => STREAM_LABELS[name] ?? name

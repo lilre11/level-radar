@@ -11,7 +11,7 @@ import { DAY, MIN, tfStart } from '../../shared/time.ts'
 import type { InstrumentInfo } from '../../shared/types.ts'
 
 /** Sonradan geri alınamayan akışlar: çevrimdışı kalınan süre gap olarak kaydedilir. */
-const UNRECOVERABLE_STREAMS = ['okx:liquidations', 'okx:funding-predicted', 'okx:oi-1m', 'okx:trades-taker']
+export const UNRECOVERABLE_STREAMS = ['okx:liquidations', 'okx:funding-predicted', 'okx:oi-1m', 'okx:trades-taker']
 const OFFLINE_GAP_MIN_MS = 60_000
 const RACE_WINDOW_MIN = 10
 /** history-candles tek istekte en çok 300 satır verir; parça = tek istek, böylece yarım kalan çalışma bitişik bir önek bırakır. */

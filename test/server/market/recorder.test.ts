@@ -5,6 +5,7 @@ import { getFunding, getOi } from '../../../src/server/db/series.ts'
 import { Recorder } from '../../../src/server/market/recorder.ts'
 import type { StreamStatus } from '../../../src/shared/types.ts'
 import { MIN } from '../../../src/shared/time.ts'
+import { listGaps } from '../../../src/server/db/gaps.ts'
 
 const S = 'BTC-USDT-SWAP'
 const T0 = 1_800_000_000_000 - (1_800_000_000_000 % MIN) // dakika başı
@@ -91,5 +92,74 @@ describe('Recorder', () => {
     bus.emit('liquidation', l)
     bus.emit('liquidation', l)
     expect((db.prepare('SELECT COUNT(*) n FROM liquidations').get() as { n: number }).n).toBe(1)
+  })
+
+  describe('OKX kesintisi (uyanıkken)', () => {
+    function outageSetup() {
+      let t = T0
+      const ctx = setup(() => t)
+      return { ...ctx, at: (ms: number) => { t = ms } }
+    }
+    const outages = (db: ReturnType<typeof openDb>) => listGaps(db, 100).filter((g) => g.reason === 'outage')
+
+    it('90 sn kopma → 4 outage satırı, doğru aralık', () => {
+      const { db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      at(T0 + 100_000); status(true, T0 + 100_000)
+      const rows = outages(db)
+      expect(rows.map((g) => g.stream).sort()).toEqual(['okx:funding-predicted', 'okx:liquidations', 'okx:oi-1m', 'okx:trades-taker'])
+      for (const g of rows) expect([g.fromTs, g.toTs]).toEqual([T0 + 10_000, T0 + 100_000])
+    })
+
+    it('30 sn kopma → satır yok', () => {
+      const { db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      at(T0 + 40_000); status(true, T0 + 40_000)
+      expect(outages(db)).toHaveLength(0)
+    })
+
+    it('kopma sırasında system:wake → satır yok', () => {
+      const { bus, db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      bus.emit('system:wake', { from: T0 + 10_000, to: T0 + 5 * MIN })
+      at(T0 + 5 * MIN); status(true, T0 + 5 * MIN)
+      expect(outages(db)).toHaveLength(0)
+    })
+
+    it('kopma içinde tekrarlayan connected:false başlangıcı sıfırlamaz', () => {
+      const { db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      at(T0 + 50_000); status(false, null)
+      at(T0 + 100_000); status(true, T0 + 100_000)
+      expect(outages(db).every((g) => g.fromTs === T0 + 10_000)).toBe(true)
+      expect(outages(db)).toHaveLength(4)
+    })
+
+    it('iki ardışık kopma → iki ayrı küme', () => {
+      const { db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      at(T0 + 100_000); status(true, T0 + 100_000)
+      at(T0 + 200_000); status(false, null)
+      at(T0 + 300_000); status(true, T0 + 300_000)
+      const rows = outages(db)
+      expect(rows).toHaveLength(8)
+      expect(new Set(rows.map((g) => g.fromTs))).toEqual(new Set([T0 + 10_000, T0 + 200_000]))
+    })
+
+    it('wake bayrağı bir sonraki kopmaya taşınmaz', () => {
+      const { bus, db, status, at } = outageSetup()
+      at(T0); status(true, T0 - 1000)
+      at(T0 + 10_000); status(false, null)
+      bus.emit('system:wake', { from: T0, to: T0 + 5 * MIN })
+      at(T0 + 5 * MIN); status(true, T0 + 5 * MIN)
+      at(T0 + 6 * MIN); status(false, null)
+      at(T0 + 8 * MIN); status(true, T0 + 8 * MIN)
+      expect(outages(db)).toHaveLength(4)
+    })
   })
 })

@@ -1,5 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Bus } from '../bus.ts'
+import { addGap } from '../db/gaps.ts'
+import { UNRECOVERABLE_STREAMS } from '../system/catchup.ts'
 import { insertFunding, insertLiquidation, insertOi } from '../db/series.ts'
 import { MIN, tfStart } from '../../shared/time.ts'
 import type { OiSample } from '../../shared/types.ts'
@@ -7,6 +9,7 @@ import type { OiSample } from '../../shared/types.ts'
 const FUNDING_EVERY_MS = 5 * MIN
 const KEEP_MINUTES = 10
 const PUBLIC = 'okx:public'
+const MIN_OUTAGE_MS = 60_000
 
 /** Sonradan çekilemeyen akışları (OI, tahmini funding, likidasyon) yazar; dakika başına taker alımını toplar. */
 export class Recorder {
@@ -18,6 +21,7 @@ export class Recorder {
   private readonly buys = new Map<string, Map<number, number>>()
   private publicSince: number | null = null // son bilinen bağlantı başlangıcı
   private publicDownAt: number | null = null // kopma anı; bağlıyken null
+  private wokeDuringOutage = false // kopma sırasında uyanma oldu (offline satırları zaten yazıldı)
 
   constructor(d: { bus: Bus; db: DatabaseSync; now?: () => number }) {
     this.bus = d.bus
@@ -44,11 +48,17 @@ export class Recorder {
     this.bus.on('stream:status', (s) => {
       if (s.name !== PUBLIC) return
       if (s.connected && s.connectedSince !== null) {
+        if (this.publicSince !== null && this.publicDownAt !== null) this.recordOutage(this.publicDownAt, this.now())
+        this.wokeDuringOutage = false
         this.publicSince = s.connectedSince
         this.publicDownAt = null
       } else if (this.publicDownAt === null) {
         this.publicDownAt = this.now()
+        this.wokeDuringOutage = false
       }
+    })
+    this.bus.on('system:wake', () => {
+      if (this.publicDownAt !== null) this.wokeDuringOutage = true
     })
   }
 
@@ -56,6 +66,11 @@ export class Recorder {
     if (this.publicSince === null) return { takerBuyCoin: null, takerCoverage: null }
     const covered = this.publicSince <= minuteTs && (this.publicDownAt === null || this.publicDownAt >= minuteTs + MIN)
     return { takerBuyCoin: this.buys.get(symbol)?.get(minuteTs) ?? 0, takerCoverage: covered ? 1 : 0 }
+  }
+
+  private recordOutage(fromTs: number, toTs: number): void {
+    if (this.wokeDuringOutage || toTs - fromTs < MIN_OUTAGE_MS) return
+    for (const stream of UNRECOVERABLE_STREAMS) addGap(this.db, { stream, fromTs, toTs, reason: 'outage' })
   }
 
   private onOi(s: OiSample): void {

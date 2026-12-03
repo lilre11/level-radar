@@ -46,6 +46,7 @@ describe('etiketler', () => {
   it('bilinmeyen akış ham', () => { expect(streamLabel('foo:bar')).toBe('foo:bar') })
   it('sebep', () => {
     expect(gapReasonLabel('offline')).toBe('Bilgisayar kapalı / uykudaydı')
+    expect(gapReasonLabel('outage')).toBe('OKX bağlantısı kesildi')
     expect(gapReasonLabel('weird')).toBe('weird')
   })
 })
