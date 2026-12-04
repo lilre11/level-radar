@@ -7,6 +7,7 @@ import { getSignal, listSignals } from '../../../src/server/db/signals.ts'
 import { ohlcRange, queryTfCandles } from '../../../src/server/db/tf.ts'
 import { Bus } from '../../../src/server/bus.ts'
 import { LevelEngine, DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
+import { atr1hAt } from '../../../src/server/levels/compose.ts'
 import { computeStaticLevels } from '../../../src/server/levels/sources.ts'
 import { buildZones } from '../../../src/server/levels/confluence.ts'
 import { atrWilder } from '../../../src/server/market/indicators.ts'
@@ -252,6 +253,116 @@ describe('SignalEngine: kırılım', () => {
     expect(rows).toHaveLength(1)
     expect(rows[0]).toMatchObject({ ts: B + HOUR, tf: '15m', trigger: 'breakout', direction: 'long', entry: 98.5 })
     expect(rows[0]!.zoneMembers).toEqual([`MANUAL:${id}`])
+  })
+})
+
+describe('SignalEngine: kırılım gün dönümü', () => {
+  it('22:00 kırılımı, 00:00 sonrası geri test: dondurulmuş üyeler ve aileler korunur, gönderilir', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'signalSettings', { timeframes: ['1h'], crtTimeframes: [] })
+    // 7 Ara (Pzt) yükseği 101 → 8 Ara'da PDH:7Ara = MONH = 101; manuel 101
+    fill(db, DEC7, DEC7 + 6 * HOUR, 100)
+    put(db, DEC7 + 6 * HOUR, { ...flat(100), h: 101 })
+    fill(db, DEC7 + 6 * HOUR + MIN, DEC8 + 22 * HOUR, 100)
+    const manual = addManualLevel(db, SYM, 101, 'direnç')
+    const tight = (p: number): P => ({ o: p, h: p + 0.05, l: p - 0.05, c: p, volCoin: 1, volQuote: p })
+    const tightFill = (from: number, to: number, p: number) =>
+      upsertCandles(db, SYM, makeCandles(from, (to - from) / MIN, () => tight(p)))
+    // 22:00 kırılım mumu: 100'de açılır, 101,5'te kapanır
+    const B = DEC8 + 22 * HOUR
+    fill(db, B, B + 30 * MIN, 100)
+    put(db, B + 30 * MIN, { o: 100, h: 101.6, l: 99.75, c: 101.5 })
+    tightFill(B + 31 * MIN, B + 3 * HOUR, 101.5) // kırılımın kalanı + 23:00 ve 00:00 kabul mumları
+    // 01:00 (9 Ara) geri test: 101,1'e iner, 101,5'te kapanır
+    const R = DEC9 + HOUR
+    tightFill(R, R + 20 * MIN, 101.5)
+    put(db, R + 20 * MIN, { o: 101.5, h: 101.55, l: 101.1, c: 101.5 })
+    tightFill(R + 21 * MIN, R + HOUR, 101.5)
+    addManualLevel(db, SYM, 104, 'hedef')
+
+    closeAt(B + HOUR, { live: false })
+    closeAt(DEC9, { live: false })
+    closeAt(DEC9 + HOUR, { live: false })
+    closeAt(R + HOUR)
+    const rows = all()
+    expect(rows).toHaveLength(1)
+    const s = rows[0]!
+    expect(s).toMatchObject({ trigger: 'breakout', tf: '1h', direction: 'long', entry: 101.5, tp1: 104, sent: true, reasons: [] })
+    expect([...s.zoneMembers].sort()).toEqual([`MANUAL:${manual}`, `MONH:${DEC7}`, `PDH:${DEC7}`].sort())
+    expect([...s.families].sort()).toEqual(['daily', 'manual', 'weekly'])
+    expect(s.scoreParts.find(p => p.key === 'families')?.points).toBe(16)
+    expect(s.scoreParts.find(p => p.key === 'htf')?.points).toBe(10)
+    expect(s.levelsSnapshot.some(l => l.id === `PDH:${DEC7}`)).toBe(true)
+  })
+})
+
+describe('SignalEngine: çakışmaya katılım', () => {
+  it('(a) aynı kapanışta zıt yönlü iki aday → ikisi de conflict, gönderilmez', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'levelSettings', {
+      ...DEFAULT_LEVEL_SETTINGS,
+      sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
+    })
+    addManualLevel(db, SYM, 95.1, 'destek')
+    addManualLevel(db, SYM, 96.5, 'direnç')
+    fill(db, T1 - 110 * HOUR, T1, 97)
+    // 1h: 97'de açılır, 95,0'a fitil (95,1 desteğine LONG tepki), 96,2'de kapanır
+    fill(db, T1, T1 + 20 * MIN, 97)
+    put(db, T1 + 20 * MIN, { o: 97, h: 97.25, l: 95, c: 96.2 })
+    upsertCandles(db, SYM, makeCandles(T1 + 21 * MIN, 39, () => ({ o: 96.2, h: 96.3, l: 96.1, c: 96.2, volCoin: 1, volQuote: 96.2 })))
+    // son 15m: 96,55'e fitil (96,5 direncine SHORT tepki), 96,2'de kapanır
+    put(db, T1 + 50 * MIN, { o: 96.2, h: 96.55, l: 96.1, c: 96.2 })
+    closeAt(END1)
+    const rows = all()
+    expect(rows.map(r => `${r.tf}:${r.direction}`).sort()).toEqual(['15m:short', '1h:long'])
+    for (const r of rows) {
+      expect(r.reasons).toContain('conflict')
+      expect(r.sent).toBe(false)
+      expect(r.primaryState).not.toBeNull()
+    }
+  })
+
+  it('(b) 1h no_target LONG + işlem yapılabilir 15m LONG → 15m kalır ve gönderilir, 1h yalnızca no_target', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'signalSettings', { minScore: 0 })
+    kvSet(db, 'levelSettings', {
+      ...DEFAULT_LEVEL_SETTINGS,
+      sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
+    })
+    // Testere geçmiş: saatlik 94↔98 düzgün hareket → ATR(1h) ≈ 4, ATR(15m) ≈ 1
+    const S = T1 - 110 * HOUR
+    upsertCandles(db, SYM, makeCandles(S, 110 * 60, i => {
+      const up = Math.floor(i / 60) % 2 === 0
+      const j = i % 60
+      const p0 = up ? 94 + (4 * j) / 60 : 98 - (4 * j) / 60
+      const p1 = up ? 94 + (4 * (j + 1)) / 60 : 98 - (4 * (j + 1)) / 60
+      return { o: p0, c: p1, h: Math.max(p0, p1) + 0.02, l: Math.min(p0, p1) - 0.02, volCoin: 1, volQuote: p0 }
+    }))
+    // tetik saati: 96'da yatay, son 15m'de destek altına fitil, 95,9'da kapanış
+    const tiny = (p: number): P => ({ o: p, h: p + 0.02, l: p - 0.02, c: p, volCoin: 1, volQuote: p })
+    upsertCandles(db, SYM, makeCandles(T1, 60, () => tiny(96)))
+    upsertCandles(db, SYM, makeCandles(T1 + 51 * MIN, 9, () => tiny(95.9)))
+    // 1h tetik mumunun TR'si fitilden bağımsız (|h − önceki kapanış 94|): toleranslar fitilden önce hesaplanabilir
+    const tolZone = Math.max(0.0015 * 96, 0.25 * atr1hAt(db, SYM, T1 - MIN)!)
+    const tol1h = Math.max(0.0015 * 95.9, 0.25 * atrWilder(queryTfCandles(db, SYM, '1h', END1 - 100 * HOUR, END1), 14)!)
+    const support = 95.9 - 0.15 * tol1h
+    const d = (Math.max(tolZone - 0.15 * tol1h, 0.0015 * 95.9) + tol1h) / 2 // tol15 ≤ d < tol1h ve bölgeler ayrı
+    const target = 95.9 + d
+    put(db, T1 + 50 * MIN, { o: 96, h: 96.02, l: support - 0.02, c: 95.9 })
+    addManualLevel(db, SYM, support, 'destek')
+    addManualLevel(db, SYM, target, 'hedef')
+    const tol15 = Math.max(0.0015 * 95.9, 0.25 * atrWilder(queryTfCandles(db, SYM, '15m', END1 - 25 * HOUR, END1), 14)!)
+    expect(tol15).toBeLessThan(d)
+    expect(target - support).toBeGreaterThan(tolZone)
+
+    closeAt(END1)
+    const rows = all()
+    const r15 = rows.find(r => r.tf === '15m')
+    const r1h = rows.find(r => r.tf === '1h')
+    expect(rows).toHaveLength(2)
+    expect(r15).toMatchObject({ direction: 'long', tp1: target, reasons: [], sent: true })
+    expect(r15!.notes.some(n => n.includes('ayrıca'))).toBe(false)
+    expect(r1h).toMatchObject({ direction: 'long', reasons: ['no_target'], primaryState: 'no_target', sent: false })
   })
 })
 

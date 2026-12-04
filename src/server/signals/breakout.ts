@@ -1,4 +1,4 @@
-import type { Candle, Zone } from '../../shared/types.ts'
+import type { Candle, Level, Zone } from '../../shared/types.ts'
 import type { Direction } from '../../shared/signals.ts'
 import { gte, lte } from './num.ts'
 import type { TriggerHit } from './triggers.ts'
@@ -9,7 +9,7 @@ export interface BreakoutSetup {
   low: number
   high: number // kırılım mumunda dondurulmuş
   breakIdx: number
-  members: string[]
+  members: Level[] // kırılım mumunda dondurulmuş (spec §10.2(c)); gün/hafta dönünce kimlikler değişse de korunur
 }
 /** barIdx: bir sonraki işlenecek mumun sırası (başlangıç 0). */
 export interface BreakoutBook { setups: BreakoutSetup[]; barIdx: number }
@@ -20,10 +20,9 @@ const LAST_RETEST_BAR = 14
 
 const keyOf = (z: Zone): string => z.members.map(m => m.id).sort().join('|')
 
-/** Dondurulmuş sınırlardan bölge; üye/puan bilgisi güncel bölgeden (aynı anahtar) alınır, yoksa boş. */
-function frozenZone(s: BreakoutSetup, zones: Zone[]): Zone {
-  const live = zones.find(z => keyOf(z) === s.key)
-  return { low: s.low, high: s.high, mid: (s.low + s.high) / 2, score: live?.score ?? 0, members: live?.members ?? [] }
+/** Kırılım mumunda dondurulmuş sınır ve üyelerden bölge; puan = farklı aile sayısı (buildZones ile aynı). */
+function frozenZone(s: BreakoutSetup): Zone {
+  return { low: s.low, high: s.high, mid: (s.low + s.high) / 2, score: new Set(s.members.map(m => m.family)).size, members: s.members }
 }
 
 /**
@@ -47,7 +46,7 @@ export function breakoutStep(book: BreakoutBook, bar: Candle, staticZones: Zone[
       if (touched) {
         signaled.add(s.key)
         hits.push({
-          trigger: 'breakout', direction: s.direction, zone: frozenZone(s, staticZones), entry: bar.c,
+          trigger: 'breakout', direction: s.direction, zone: frozenZone(s), entry: bar.c,
           slBase: long ? Math.min(s.low, bar.l) : Math.max(s.high, bar.h),
         })
         continue
@@ -67,7 +66,7 @@ export function breakoutStep(book: BreakoutBook, bar: Candle, staticZones: Zone[
     else if (lte(bar.c, dn) && bar.o > dn) direction = 'short'
     if (direction === null) continue
     taken.add(key)
-    kept.push({ key, direction, low: z.low, high: z.high, breakIdx: idx, members: z.members.map(m => m.id).sort() })
+    kept.push({ key, direction, low: z.low, high: z.high, breakIdx: idx, members: [...z.members] })
   }
 
   return { book: { setups: kept, barIdx: idx + 1 }, hits }

@@ -33,7 +33,8 @@ describe('breakoutStep (spec 10.2c) - long', () => {
     expect(run([bar(101, 103, 100.5, 102.1)]).book.setups).toEqual([])
     const r = run([bar(101, 103, 100.5, 102.2)])
     expect(r.book.setups).toHaveLength(1)
-    expect(r.book.setups[0]).toMatchObject({ key: 'A', direction: 'long', low: 100, high: 102, breakIdx: 0, members: ['A'] })
+    expect(r.book.setups[0]).toMatchObject({ key: 'A', direction: 'long', low: 100, high: 102, breakIdx: 0 })
+    expect(r.book.setups[0]!.members.map(m => m.id)).toEqual(['A'])
     expect(r.book.barIdx).toBe(1)
     expect(run([bar(101, 103, 100.5, 102 * 1.001)]).book.setups).toHaveLength(1)
   })
@@ -42,7 +43,7 @@ describe('breakoutStep (spec 10.2c) - long', () => {
     const z = zone(100, 102, ['B', 'A'])
     const r = run([bar(101, 104, 100.5, 103)], [z])
     expect(r.book.setups[0]!.key).toBe('A|B')
-    expect(r.book.setups[0]!.members).toEqual(['A', 'B'])
+    expect(r.book.setups[0]!.members.map(m => m.id).sort()).toEqual(['A', 'B'])
   })
 
   it('3. mumda geri test -> sinyal (slBase = min(Z.low, bar.l)), sonra kurulum kapanır', () => {
@@ -109,6 +110,15 @@ describe('breakoutStep (spec 10.2c) - long', () => {
     const { hits } = run([bar(101, 104, 100.5, 103), away(), away(), retest()], i => (i === 0 ? [Z] : [moved]))
     expect(hits[3]).toHaveLength(1)
     expect(hits[3]![0]!.zone).toMatchObject({ low: 100, high: 102 })
+  })
+
+  it('üyeler kırılım mumunda dondurulur: bölge sonradan dağılsa da geri test aynı üyeleri ve puanı taşır', () => {
+    const z = { ...zone(100, 102, ['PDH:1', 'PWH:1']), score: 2 }
+    z.members[1] = { ...z.members[1]!, kind: 'PWH', family: 'weekly' }
+    const { hits } = run([bar(101, 104, 100.5, 103), away(), away(), retest()], i => (i === 0 ? [z] : [zone(100, 102, ['PDH:2'])]))
+    expect(hits[3]).toHaveLength(1)
+    expect(hits[3]![0]!.zone.members.map(m => m.id)).toEqual(['PDH:1', 'PWH:1'])
+    expect(hits[3]![0]!.zone.score).toBe(2)
   })
 
   it('geri test fitili Z.high + tolTf e erişmezse sinyal yok', () => {

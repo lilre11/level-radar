@@ -1,5 +1,5 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { Candle, InstrumentInfo, Level, Zone } from '../../shared/types.ts'
+import type { Candle, InstrumentInfo, Level } from '../../shared/types.ts'
 import type { Reason, Signal, SignalTf, Trigger } from '../../shared/signals.ts'
 import { HOUR, MIN, tfStart } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
@@ -10,7 +10,7 @@ import { zoneTolerance } from '../levels/confluence.ts'
 import type { LevelEngine, LevelSettings } from '../levels/engine.ts'
 import { atrWilder } from '../market/indicators.ts'
 import { breakoutStep } from './breakout.ts'
-import type { BreakoutBook, BreakoutSetup } from './breakout.ts'
+import type { BreakoutBook } from './breakout.ts'
 import { gte } from './num.ts'
 import { applyStops, primaryState, resolveConflicts, rMultiple, selectTargets } from './plan.ts'
 import { scoreParts, totalScore } from './score.ts'
@@ -27,6 +27,7 @@ const TRIGGER_TR: Record<Trigger, string> = { reaction: 'tepki', crt: 'CRT', bre
 const LIVE_MAX_DELAY_MS = 60_000
 const ATR_BARS = 100 // tetik dahil
 const WARM_BARS = 200
+const DROPPED: Reason[] = ['data_gap', 'no_target', 'sl_too_wide']
 
 /** Sembol × TF durumu. lastOpen: son işlenen mumun açılışı. Kırılım defteri yalnızca bellekte (P2-K4). */
 interface TfState { lastOpen: number; crt: CrtState; book: BreakoutBook }
@@ -124,16 +125,15 @@ export class SignalEngine {
     const tfMs = TF_MS[tf]
     const openTs = end - tfMs
     const key = `${symbol}|${tf}`
-    let st = this.states.get(key)
-    if (st && openTs <= st.lastOpen) return []
+    const prev = this.states.get(key)
+    if (prev && openTs <= prev.lastOpen) return []
     const bars = queryTfCandles(this.db, symbol, tf, end - ATR_BARS * tfMs, end)
     const bar = bars.at(-1)
     if (!bar || bar.ts !== openTs) return []
     const withCrt = ss.crtTimeframes.includes(tf)
     // Süreksizlik (ilk mum ya da REST ile olay yayınlanmadan dolan aralık): CRT geçmişten yeniden kurulur, kurulumlar düşer.
-    if (!st || openTs !== st.lastOpen + tfMs) st = this.rebuild(symbol, tf, openTs, withCrt)
-    st.lastOpen = openTs
-    this.states.set(key, st)
+    const base = !prev || openTs !== prev.lastOpen + tfMs ? this.rebuild(symbol, tf, openTs, withCrt) : prev
+    let { crt, book } = base
 
     const atr = atrWilder(bars, 14)
     const tolTf = zoneTolerance(bar.c, atr, ls.confluencePct, ls.atrMult)
@@ -143,24 +143,25 @@ export class SignalEngine {
     const hits: TriggerHit[] = []
     if (reactionTf) hits.push(...detectReaction(bar, snap.zones, tolTf))
     if (withCrt) {
-      const r = crtStep(st.crt, bar)
-      st.crt = r.state
+      const r = crtStep(crt, bar)
+      crt = r.state
       const h = r.sweep ? crtHit(r.sweep, bar, snap.zones, tolTf) : null
       if (h) hits.push(h)
     }
-    const prevSetups = st.book.setups
     if (reactionTf) {
       // spec §10.2(c): VWAP üyeleri hariç
-      const r = breakoutStep(st.book, bar, snap.staticZones, tolTf)
-      st.book = r.book
+      const r = breakoutStep(book, bar, snap.staticZones, tolTf)
+      book = r.book
       hits.push(...r.hits)
     }
+    // Durum yalnızca anlık görüntü/CRT/kırılım adımları başarılıysa yazılır; hata sonraki mumu süreksiz yapar.
+    this.states.set(key, { lastOpen: openTs, crt, book })
 
     if (!fresh || atr === null || hits.length === 0) return []
     // Eksik 1m satırı birleştirilmiş mumda görünmez (takerCoverage 1 kalır): puanlamadan önce kontrol.
     const gap = findMissingMinutes(this.db, symbol, openTs, end).length > 0
     const ctx: BarCtx = { symbol, tf, end, bars, snap, atr, tolTf, gap, ss }
-    return hits.map(h => this.draft(ctx, h, prevSetups))
+    return hits.map(h => this.draft(ctx, h))
   }
 
   private rebuild(symbol: string, tf: SignalTf, openTs: number, withCrt: boolean): TfState {
@@ -173,13 +174,14 @@ export class SignalEngine {
   }
 
   /** Hedef, durak, R filtresi ve puan; çakışma/tekrar/düşük puan finalize'da. */
-  private draft(c: BarCtx, hit: TriggerHit, prevSetups: BreakoutSetup[]): Draft {
-    const zone = triggerZone(hit, c.snap, prevSetups)
+  private draft(c: BarCtx, hit: TriggerHit): Draft {
+    // Kırılımda hit.zone kırılım mumunda dondurulmuş üyeleri taşır (anlık görüntüde arama yok).
+    const zone = hit.zone
     const zoneIds = new Set(zone.members.map(m => m.id))
     const long = hit.direction === 'long'
     const bar = c.bars.at(-1)!
 
-    const targets = selectTargets({ ...hit, zone }, c.snap.zones, c.tolTf)
+    const targets = selectTargets(hit, c.snap.zones, c.tolTf)
     const stop = applyStops(hit, c.atr, c.ss.bufferAtr, c.ss.minSlAtr, c.ss.maxSlPct)
     // sl_too_wide: tamponlu gerçek durak saklanır (sonuç takibi için)
     const sl = 'sl' in stop ? stop.sl : hit.slBase + (long ? -1 : 1) * c.ss.bufferAtr * c.atr
@@ -223,9 +225,10 @@ export class SignalEngine {
     }
   }
 
-  /** Spec §10.4: çakışma (data_gap adayları hariç), tekrar, düşük puan; sent = sebep yok. */
+  /** Spec §10.4: çakışma (yalnızca düşmemiş adaylar), tekrar, düşük puan; sent = sebep yok. */
   private finalize(drafts: Draft[], symbol: string, end: number, ss: SignalSettings): Draft[] {
-    const live = drafts.filter(d => !d.reasons.includes('data_gap'))
+    // Düşen aday (data_gap/no_target/sl_too_wide) kendi sebepleriyle saklanır; işlem yapılabilir adayı bastıramaz.
+    const live = drafts.filter(d => !d.reasons.some(r => DROPPED.includes(r)))
     const { keep, conflict, superseded } = resolveConflicts(live)
     const winners = [...keep, ...conflict]
     for (const i of conflict) live[i]!.reasons.push('conflict')
@@ -251,16 +254,4 @@ export class SignalEngine {
     }
     return out
   }
-}
-
-/**
- * Tetik bölgesi. Kırılım geri testinde hit.zone dondurulmuş sınırlarla yeniden kurulur; üyeleri aynı anahtarlı
- * güncel statik bölgeden gelir (yani bu anlık görüntüden). O bölge dağılmışsa üyeler kurulumun dondurulmuş
- * kimliklerinden anlık görüntüde bulunanlarla doldurulur (tekrar kuralı ve aileler için).
- */
-function triggerZone(hit: TriggerHit, snap: Snapshot, prevSetups: BreakoutSetup[]): Zone {
-  if (hit.trigger !== 'breakout' || hit.zone.members.length > 0) return hit.zone
-  const setup = prevSetups.find(s => s.direction === hit.direction && s.low === hit.zone.low && s.high === hit.zone.high)
-  const ids = new Set(setup?.members ?? [])
-  return { ...hit.zone, members: snap.levels.filter(l => ids.has(l.id)) }
 }
