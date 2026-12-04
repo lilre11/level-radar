@@ -1,0 +1,118 @@
+import type { InstrumentInfo } from '../../shared/types.ts'
+import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
+import { formatPct, formatPrice } from '../../shared/format.ts'
+import { positionSize, rMultiple } from '../signals/plan.ts'
+import type { PositionSettings } from '../signals/settings.ts'
+
+const MAX_LEN = 4096
+
+const TRIGGER_TEXT: Record<Trigger, string> = { reaction: 'Seviye tepkisi', crt: 'CRT süpürme', breakout: 'Kırılım' }
+// Destek satırı yalnızca kanıt bileşenlerini gösterir (tetik/aile/HTF/TF zaten mesajda); değerler saklanmaz, puan yazılır.
+const SUPPORT_TEXT: Array<[key: string, text: string]> = [
+  ['liq', 'Likidasyon'], ['oi', 'OI'], ['funding', 'Funding'], ['volume', 'Hacim'], ['taker', 'Taker'],
+]
+
+/** Telegram HTML: & önce kaçışlanır. */
+export function escapeHtml(s: string): string {
+  return s.replaceAll('&', '&amp;').replaceAll('<', '&lt;').replaceAll('>', '&gt;')
+}
+
+/** Yarım kalan varlık (&am) ve yarım vekil çifti bırakmadan 4096'ya kırpar. */
+function fit(text: string): string {
+  if (text.length <= MAX_LEN) return text
+  return text.slice(0, MAX_LEN - 1).replace(/(&[a-z]*|[\uD800-\uDBFF])$/, '') + '…'
+}
+
+const shortSymbol = (symbol: string): string => symbol.split('-')[0] ?? symbol
+
+/** Ondalık virgül, binlik nokta, sondaki sıfırlar atılır. */
+function num(x: number, maxDecimals: number): string {
+  const s = formatPrice(Number(x.toFixed(maxDecimals)), 10 ** -maxDecimals)
+  return s.includes(',') ? s.replace(/,?0+$/, '') : s
+}
+
+const rText = (r: number): string => r.toFixed(1).replace('.', ',')
+const signedR = (r: number): string => {
+  const body = Math.abs(r).toFixed(1).replace('.', ',')
+  return `${r < 0 && body !== '0,0' ? '−' : '+'}${body}R`
+}
+
+function triggerLine(s: Signal, tickSz: number): string {
+  const head = `Tetik: ${TRIGGER_TEXT[s.trigger]}`
+  const members = s.zoneMembers.flatMap(id => s.levelsSnapshot.find(l => l.id === id) ?? [])
+  const [first, ...rest] = members
+  if (!first) return head
+  let line = `${head} — ${escapeHtml(first.label)} ${formatPrice(first.price, tickSz)}`
+  if (rest.length > 0) {
+    const extra = [rest.map(l => escapeHtml(l.label)).join(', ')]
+    if (s.families.length > 1) extra.push(`${s.families.length} aile`)
+    line += ` (+ ${extra.join(' · ')})`
+  }
+  return line
+}
+
+function supportLine(s: Signal): string | null {
+  const items: string[] = []
+  for (const [key, text] of SUPPORT_TEXT) {
+    const points = s.scoreParts.find(p => p.key === key)?.points
+    if (points !== null && points !== undefined && points > 0) items.push(`${text} +${points}`)
+  }
+  return items.length > 0 ? `Destek: ${items.join(' · ')}` : null
+}
+
+function sizeLine(s: Signal, inst: InstrumentInfo, pos: PositionSettings): string | null {
+  const size = positionSize(s.entry, s.sl, inst, pos)
+  if (size === null || pos.balance === null) return null
+  const riskUsd = pos.balance * pos.riskPct / 100
+  const lev = (Math.ceil(size.minLeverage * 10 - 1e-9) / 10).toFixed(1).replace('.', ',')
+  return `Boyut: ${num(size.contracts, 4)} kontrat = ${num(size.coin, 4)} ${shortSymbol(s.symbol)} ≈ ${num(size.notional, 0)} $ · risk ${num(riskUsd, 0)} $ · ≥ ${lev}x`
+}
+
+/** Spec §12.3 sinyal mesajı. `test: true` (P2-K8): başa "🧪 TEST" satırı, buton yok. */
+export function signalMessage(
+  s: Signal, o: { inst: InstrumentInfo; pos: PositionSettings; test?: boolean },
+): { text: string; buttons: Array<{ text: string; data: string }> } {
+  const tick = o.inst.tickSz
+  const long = s.direction === 'long'
+  const tp = (label: string, price: number): string => `${label} ${formatPrice(price, tick)} (${rText(rMultiple(s.direction, s.entry, s.sl, price))}R)`
+  const lines = [
+    ...(o.test ? ['🧪 TEST'] : []),
+    `${long ? '🟢 LONG' : '🔴 SHORT'} · ${shortSymbol(s.symbol)} · ${s.tf} · Güven ${s.score}`,
+    triggerLine(s, tick),
+    `Giriş ${formatPrice(s.entry, tick)} · SL ${formatPrice(s.sl, tick)} (${formatPct((s.sl - s.entry) / s.entry)})`,
+    [tp('TP1', s.tp1), ...(s.tp2 === null ? [] : [tp('TP2', s.tp2)])].join(' · '),
+  ]
+  const support = supportLine(s)
+  if (support !== null) lines.push(support)
+  const size = sizeLine(s, o.inst, o.pos)
+  if (size !== null) lines.push(size)
+  const buttons = o.test ? [] : [{ text: '✅ Girdim', data: `t:${s.id}` }, { text: '❌ Geçtim', data: `k:${s.id}` }]
+  return { text: fit(lines.join('\n')), buttons }
+}
+
+const UPDATE_TEXT: Record<SignalState, { head: string; tail?: string }> = {
+  open: { head: '🔔 Açık' },
+  tp1: { head: '🎯 TP1 geldi', tail: ' — stopu girişe çekmeyi düşün' },
+  tp2: { head: '🏁 TP2 geldi' },
+  sl: { head: '🛑 Stop oldu' },
+  be: { head: '⚖️ Başa baş (BE)', tail: ' · TP1 sonrası stop girişte kapandı' },
+  timeout: { head: '⏱ Zaman aşımı' },
+  ambiguous: { head: '❓ Belirsiz', tail: ' — aynı dakikada hem SL hem TP1 görüldü, sıra bilinmiyor (kazanç sayılmaz)' },
+}
+
+/** Spec §12.3 sinyal takibi (sinyal mesajına yanıt, sessiz). BE ve belirsizde R yazılmaz: anlamı durumun metninde. */
+export function updateMessage(s: Signal, u: SignalUpdate): string {
+  const { head, tail = '' } = UPDATE_TEXT[u.state]
+  const showR = u.rGross !== null && u.state !== 'be' && u.state !== 'ambiguous'
+  const who = `${shortSymbol(s.symbol)} ${s.direction === 'long' ? 'LONG' : 'SHORT'} #${s.id}`
+  return `${head} · ${who}${showR ? ` · ${signedR(u.rGross!)}` : ''}${tail}`
+}
+
+/** P2-K1: /start yanıtı; kimlik veritabanına yazılmaz, kullanıcı .env'ye kendisi yazar. */
+export function startReply(chatId: number, configured: boolean): string {
+  const id = `Bu sohbetin kimliği: <code>${chatId}</code>`
+  const how = 'Bunu <code>.env</code> dosyasına <code>TELEGRAM_CHAT_ID</code> olarak yaz ve uygulamayı yeniden başlat.'
+  return configured
+    ? `${id}\nUygulama zaten bir sohbete bağlı ve yalnızca oraya yazar. Başka bir sohbete geçmek istersen: ${how}`
+    : `${id}\n${how}`
+}
