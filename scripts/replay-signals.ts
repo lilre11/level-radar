@@ -92,8 +92,6 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     }
     feed.sort((a, b) => a.candle.ts - b.candle.ts) // kararlı: aynı dakikada sembol sırası korunur
 
-    // Sonuç takibi olaylarla değil dakika sonunda açıkça çalıştırılır (sıra ve bekleme belirgin); son dakikadan sonraki
-    // çağrı da bekleniyor, böylece dönüşte sonuçlar çözülmüştür.
     for (let i = 0; i < feed.length;) {
       const ts = feed[i]!.candle.ts
       now = ts + MIN // motor "kapanıştan 60 sn içinde işlendi" kontrolünü geçsin
@@ -102,10 +100,12 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
         upsertCandles(db, symbol, [candle])
         bus.emit('candle1m:stored', { symbol, candle, live: true })
       }
-      await outcome.resolveAll()
     }
     engine.stop()
     levels.stop()
+    // Sonuçlar yalnızca mumlardan türetilir ve sinyal kararları sonuç durumuna bakmaz (tekrar kuralı yalnızca `sent`
+    // satırlarını okur): her dakika çözmek yerine tüm mumlar yazıldıktan sonra tek geçişte çözülür (aynı sonuç, çok daha hızlı).
+    await outcome.resolveAll()
     return { signals: listSignals(db, { limit: 1_000_000 }).reverse() }
   } finally {
     db.close()
@@ -147,6 +147,7 @@ export function printReport(signals: Signal[], all: boolean, days: number): void
   console.log(`\nadaylar: ${signals.length}  gönderilen: ${sent.length}  gönderilmeyen: ${unsent.length}  (gönderilen/gün: ${(sent.length / days).toFixed(2)})`)
   console.log(`gönderilmeyen nedenleri: ${counts(unsent.map(s => s.primaryState ?? s.reasons[0] ?? 'bilinmiyor'))}`)
   console.log(`gönderilen durum dağılımı: ${counts(sent.map(s => s.state))}`)
+  console.log(`tüm adayların durum dağılımı: ${counts(signals.map(s => s.state))}`)
   console.log(`gönderilen tetik dağılımı: ${counts(sent.map(s => `${s.tf}/${s.trigger}`))}`)
   console.log(`ortalama R (gönderilen, çözülmüş ${resolved.length}): brüt ${avg(resolved.map(s => s.rGross!))}  net ${avg(resolved.map(s => s.rNet!))}`)
 }
