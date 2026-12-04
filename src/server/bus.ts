@@ -1,6 +1,7 @@
 import type {
   Candle, FundingSample, Level, Liquidation, LevelsPayload, OiSample, StreamStatus, Ticker, TradeTick,
 } from '../shared/types.ts'
+import type { Signal, SignalUpdate } from '../shared/signals.ts'
 
 export interface BusEvents {
   'candle1m:forming': { symbol: string; candle: Candle }
@@ -18,6 +19,9 @@ export interface BusEvents {
   'backfill:progress': { symbol: string; doneMs: number; totalMs: number }
   /** Başarılı yakalama ve seviye yeniden hesabından sonra; istemci mumları yeniden yükler. */
   'catchup:done': { reason: string; candlesOnly: boolean; at: number }
+  /** Her aday (gönderilsin gönderilmesin), kayıttan sonra. */
+  'signal:new': Signal
+  'signal:update': { signal: Signal; update: SignalUpdate }
 }
 
 type Listener<K extends keyof BusEvents> = (p: BusEvents[K]) => void

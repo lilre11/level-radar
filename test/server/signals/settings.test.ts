@@ -1,0 +1,72 @@
+import { describe, it, expect } from 'vitest'
+import { openDb } from '../../../src/server/db/db.ts'
+import { kvSet } from '../../../src/server/db/kv.ts'
+import { getParamVersion } from '../../../src/server/db/signals.ts'
+import { DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
+import {
+  DEFAULT_POSITION_SETTINGS, DEFAULT_SIGNAL_SETTINGS, currentParamVersion, loadPositionSettings, loadSignalSettings,
+  savePositionSettings,
+} from '../../../src/server/signals/settings.ts'
+
+describe('sinyal ayarları', () => {
+  it('varsayılanlar', () => {
+    expect(DEFAULT_SIGNAL_SETTINGS).toEqual({
+      timeframes: ['15m', '1h', '4h'], crtTimeframes: ['1h', '4h'], bufferAtr: 0.25, minSlAtr: 0.3, maxSlPct: 0.03,
+      minR: 1.5, minScore: 50, dedupHours: 4, timeoutBars: 48, breakoutAcceptBars: 2, breakoutRetestTo: 14,
+      breakoutBufferPct: 0.001,
+    })
+    expect(DEFAULT_POSITION_SETTINGS).toEqual({ balance: null, riskPct: 1, feePct: 0.05 })
+    const db = openDb(':memory:')
+    expect(loadSignalSettings(db)).toEqual(DEFAULT_SIGNAL_SETTINGS)
+    expect(loadPositionSettings(db)).toEqual(DEFAULT_POSITION_SETTINGS)
+  })
+
+  it('kv signalSettings varsayılanların üzerine yazar', () => {
+    const db = openDb(':memory:')
+    kvSet(db, 'signalSettings', { minR: 2 })
+    expect(loadSignalSettings(db)).toEqual({ ...DEFAULT_SIGNAL_SETTINGS, minR: 2 })
+  })
+
+  it('savePositionSettings geçerli değeri saklar', () => {
+    const db = openDb(':memory:')
+    savePositionSettings(db, { balance: 1000, riskPct: 0.05, feePct: 0 })
+    expect(loadPositionSettings(db)).toEqual({ balance: 1000, riskPct: 0.05, feePct: 0 })
+    savePositionSettings(db, { balance: null, riskPct: 10, feePct: 0.5 })
+    expect(loadPositionSettings(db)).toEqual({ balance: null, riskPct: 10, feePct: 0.5 })
+  })
+
+  it.each([
+    { balance: 0, riskPct: 1, feePct: 0.05 },
+    { balance: -5, riskPct: 1, feePct: 0.05 },
+    { balance: Number.NaN, riskPct: 1, feePct: 0.05 },
+    { balance: 1000, riskPct: 0.04, feePct: 0.05 },
+    { balance: 1000, riskPct: 10.01, feePct: 0.05 },
+    { balance: 1000, riskPct: Number.POSITIVE_INFINITY, feePct: 0.05 },
+    { balance: 1000, riskPct: 1, feePct: -0.01 },
+    { balance: 1000, riskPct: 1, feePct: 0.51 },
+  ])('savePositionSettings geçersiz değeri reddeder: %o', p => {
+    const db = openDb(':memory:')
+    expect(() => savePositionSettings(db, p)).toThrow()
+    expect(loadPositionSettings(db)).toEqual(DEFAULT_POSITION_SETTINGS)
+  })
+
+  it('currentParamVersion: aynı ayar aynı sürüm, farklı minR yeni sürüm', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    const v1b = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, { ...DEFAULT_SIGNAL_SETTINGS }, 2000)
+    const v2 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, { ...DEFAULT_SIGNAL_SETTINGS, minR: 2 }, 3000)
+    expect(v1b).toBe(v1)
+    expect(v2).toBe(v1 + 1)
+    expect(JSON.parse(getParamVersion(db, v2)!).signal.minR).toBe(2)
+  })
+
+  it('currentParamVersion: anahtar sırası sürüm üretmez; seviye kaynakları sürüm üretir', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    const reordered = Object.fromEntries(Object.entries(DEFAULT_SIGNAL_SETTINGS).reverse()) as typeof DEFAULT_SIGNAL_SETTINGS
+    const levelsReordered = { atrMult: 0.25, confluencePct: 0.0015, npoc: DEFAULT_LEVEL_SETTINGS.npoc, sources: DEFAULT_LEVEL_SETTINGS.sources }
+    expect(currentParamVersion(db, levelsReordered, reordered, 2000)).toBe(v1)
+    const off = { ...DEFAULT_LEVEL_SETTINGS, sources: { ...DEFAULT_LEVEL_SETTINGS.sources, vwap: false } }
+    expect(currentParamVersion(db, off, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1 + 1)
+  })
+})
