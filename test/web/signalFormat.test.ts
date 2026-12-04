@@ -165,6 +165,7 @@ describe('süzgeç', () => {
     expect(dateToTs('2026-12-04', true)).toBe(Date.UTC(2026, 11, 4, 21))
     expect(dateToTs('', false)).toBeNull()
     expect(dateToTs('2026-13-45', false)).toBeNull()
+    expect(dateToTs('0202-12-04', false)).toBeNull() // yıl yazılırken gelen ara değer
   })
 })
 

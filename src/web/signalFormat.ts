@@ -200,13 +200,16 @@ export function applySignalEvent(rows: Signal[], ev: SignalEvent, f: SignalFilte
   return at < 0 ? [...without, s] : [...without.slice(0, at), s, ...without.slice(at)]
 }
 
-/** 'YYYY-MM-DD' (Türkiye günü) → UTC ms; endOfDay ise ertesi gün 00:00 TSİ (dışlayıcı üst sınır). Geçersizse null. */
+/**
+ * 'YYYY-MM-DD' (Türkiye günü) → UTC ms; endOfDay ise ertesi gün 00:00 TSİ (dışlayıcı üst sınır). Geçersizse null.
+ * Yıl yazılırken tarayıcı '0002-12-04' gibi ara değerler yollar: 1970 öncesi geçersiz sayılır (sunucu negatif ts'i reddeder).
+ */
 export function dateToTs(value: string, endOfDay: boolean): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)
   if (!m) return null
   const [y, mo, d] = [Number(m[1]), Number(m[2]), Number(m[3])]
   const midnight = Date.UTC(y, mo - 1, d)
   const back = new Date(midnight)
-  if (back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null
+  if (y < 1970 || back.getUTCFullYear() !== y || back.getUTCMonth() !== mo - 1 || back.getUTCDate() !== d) return null
   return midnight - 3 * HOUR + (endOfDay ? 24 * HOUR : 0)
 }

@@ -11,10 +11,6 @@ const TFS: SignalTf[] = ['15m', '1h', '4h']
 const SYMBOL_OPTIONS = [{ v: '', label: 'Hepsi' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
 const STATES = Object.keys(STATE_LABEL) as SignalState[]
 
-/** ts → 'YYYY-MM-DD' (Türkiye günü). */
-const tsToDate = (ts: number | null, endExclusive: boolean): string =>
-  ts === null ? '' : new Date(ts + 3 * 3_600_000 - (endExclusive ? 86_400_000 : 0)).toISOString().slice(0, 10)
-
 interface FiltersProps {
   filter: SignalFilter
   onFilter: (patch: Partial<SignalFilter>) => void
@@ -65,10 +61,10 @@ function Filters({ filter, onFilter, nSent, nCandidates, hasMore }: FiltersProps
         </select></div>
       <div className="field"><span id="f-date" className="lbl">Tarih aralığı</span>
         <div className="sg-dates" role="group" aria-labelledby="f-date">
-          <input type="date" className="input date num" aria-label="Başlangıç" value={tsToDate(filter.from, false)}
+          <input type="date" className="input date num" aria-label="Başlangıç"
             onChange={e => onFilter({ from: dateToTs(e.target.value, false) })} />
           <span aria-hidden="true">–</span>
-          <input type="date" className="input date num" aria-label="Bitiş" value={tsToDate(filter.to, true)}
+          <input type="date" className="input date num" aria-label="Bitiş"
             onChange={e => onFilter({ to: dateToTs(e.target.value, true) })} />
         </div>
       </div>
