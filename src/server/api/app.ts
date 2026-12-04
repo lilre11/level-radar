@@ -84,12 +84,17 @@ export function createApi(d: Deps): Hono {
     if (!API_TFS.includes(tf as Tf)) return bad(`tf şunlardan biri olmalı: ${API_TFS.join(', ')}`)
     const limit = limitRaw === undefined ? DEFAULT_LIMIT : /^\d+$/.test(limitRaw) ? Number(limitRaw) : NaN
     if (!(limit >= 1 && limit <= MAX_LIMIT)) return bad(`limit 1-${MAX_LIMIT} arasında olmalı`)
+    // end (isteğe bağlı, UTC ms): yalnızca bu andan önceki 1m mumlarla oluşan son `limit` çubuk; yoksa en son çubuklar.
+    const end = uint(c.req.query('end'), 0)
+    if (end === 'bad') return bad('end ms cinsinden bir tam sayı olmalı')
 
     const lastTs = lastCandleTs(d.db, symbol)
     if (lastTs === null) return c.json([])
-    let fromTs = tfStart(lastTs, tf as Tf)
+    const toTs = Math.min(lastTs + MIN, end ?? Infinity)
+    if (toTs <= 0) return c.json([])
+    let fromTs = tfStart(toTs - 1, tf as Tf)
     for (let i = 1; i < limit; i++) fromTs = tfStart(fromTs - 1, tf as Tf)
-    return c.json(queryTfCandles(d.db, symbol, tf as Tf, fromTs, lastTs + MIN).slice(-limit))
+    return c.json(queryTfCandles(d.db, symbol, tf as Tf, fromTs, toTs).slice(-limit))
   })
 
   app.get('/api/levels', c => {

@@ -18,7 +18,7 @@ type Status = 'loading' | 'ready' | 'missing' | 'error'
 
 /**
  * Sinyal anının grafiği: tetik mumunun çevresindeki mumlar (sinyalin zaman diliminde), sinyal anındaki seviye anlık görüntüsü,
- * bölge bandı ve giriş / SL / TP çizgileri. Mumlar `/api/candles`'ten gelir (yalnızca "son N mum"; en çok 1500).
+ * bölge bandı ve giriş / SL / TP çizgileri. Mumlar `/api/candles`'ten pencerenin bitişine (`end`) kadar istenir; açık sinyalde bitiş veriden sonradır, en son mumlar gelir.
  * Sinyal değişmezdir: yalnızca kimliği değişince yeniden kurulur.
  */
 export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number }) {
@@ -33,8 +33,8 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
     let off = false
     let dispose = () => {}
     setStatus('loading')
-    const w = signalCandleWindow(s, Date.now())
-    getCandles(s.symbol, s.tf, w.limit).then(candles => {
+    const w = signalCandleWindow(s)
+    getCandles(s.symbol, s.tf, w.limit, w.to).then(candles => {
       if (off) return
       const inWindow = candles.filter(c => c.ts >= w.from && c.ts < w.to)
       if (!inWindow.some(c => c.ts === w.triggerOpen)) { setStatus('missing'); return }
@@ -118,7 +118,7 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
       {status !== 'ready' && (
         <div className="chart-msg" role="status">
           {status === 'loading' ? 'Mumlar yükleniyor…'
-            : status === 'missing' ? 'Bu sinyalin mumları saklanan aralığın dışında.'
+            : status === 'missing' ? 'Bu sinyalin zamanı için kayıtlı mum yok.'
             : 'Mumlar alınamadı.'}
         </div>
       )}

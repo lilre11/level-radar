@@ -47,10 +47,9 @@ export function signalLines(s: Signal): SignalLine[] {
 export interface CandleWindow {
   /** Tetik mumunun açılışı (UTC ms). */
   triggerOpen: number
-  /** Gösterilecek mumlar: from <= ts < to. */
+  /** Gösterilecek mumlar: from <= ts < to; `/api/candles`'e `end = to`, `limit` = çubuk sayısı verilir. */
   from: number
   to: number
-  /** `/api/candles` yalnızca "son N mum" verir; pencere başına kadar uzanan N (en çok sunucu sınırı). */
   limit: number
 }
 
@@ -59,22 +58,19 @@ const BARS_AFTER_OPEN = 40
 const BARS_AFTER_MIN = 20
 const BARS_AFTER_MAX = 120
 const BARS_AFTER_RESOLVED = 3
-/** src/server/api/app.ts MAX_LIMIT. */
-export const CANDLE_LIMIT_MAX = 1500
 
 /**
  * Sinyal anı grafiğinin mum penceresi: tetik mumundan 40 mum önce; sonuçlanmışsa sonuçtan 3 mum sonrasına
  * (20–120 mum), açıksa 40 mum sonrasına kadar.
  */
-export function signalCandleWindow(s: Signal, nowMs: number): CandleWindow {
+export function signalCandleWindow(s: Signal): CandleWindow {
   const triggerOpen = tfStart(s.ts - 1, s.tf)
   const size = s.ts - triggerOpen
   const after = s.resolvedAt === null
     ? BARS_AFTER_OPEN
     : Math.min(BARS_AFTER_MAX, Math.max(BARS_AFTER_MIN, Math.ceil((s.resolvedAt - triggerOpen) / size) + BARS_AFTER_RESOLVED))
-  const from = triggerOpen - BARS_BEFORE * size
   return {
-    triggerOpen, from, to: triggerOpen + (after + 1) * size,
-    limit: Math.min(CANDLE_LIMIT_MAX, Math.max(1, Math.ceil((nowMs - from) / size) + 1)),
+    triggerOpen, from: triggerOpen - BARS_BEFORE * size, to: triggerOpen + (after + 1) * size,
+    limit: BARS_BEFORE + after + 1,
   }
 }

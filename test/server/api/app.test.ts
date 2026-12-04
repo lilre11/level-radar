@@ -110,6 +110,43 @@ describe('GET /api/candles', () => {
     expect(await res.json()).toEqual([])
   })
 
+  it('end: o andan önceki 1m mumlarla biten son N çubuk', async () => {
+    const end = START + 3 * DAY + 5 * HOUR
+    const res = await call(`/api/candles?symbol=${BTC}&tf=1h&limit=3&end=${end}`)
+    expect(res.status).toBe(200)
+    const body = await res.json() as Candle[]
+    expect(body.map(c => c.ts)).toEqual([end - 3 * HOUR, end - 2 * HOUR, end - HOUR])
+  })
+
+  it('end: hizasız uçta son çubuk kısmi; hiçbir mum end ve sonrasını içermez', async () => {
+    const end = START + 3 * DAY + 5 * HOUR + 30 * 60_000
+    const body = await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=2&end=${end}`)).json() as Candle[]
+    expect(body.map(c => c.ts)).toEqual([START + 3 * DAY + 4 * HOUR, START + 3 * DAY + 5 * HOUR])
+    expect(body[1]!.c).toBe(100 + (end - START) / 60_000 - 1)
+  })
+
+  it('end: veriden sonraysa end verilmemiş gibi; veriden öncesiyse boş dizi', async () => {
+    const all = await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5`)).json()
+    expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=${START + 99 * DAY}`)).json()).toEqual(all)
+    expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=${START}`)).json()).toEqual([])
+    expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=0`)).json()).toEqual([])
+  })
+
+  it('end ile de limit 1500 ile sınırlı', async () => {
+    upsertCandles(db, ETH, makeCandles(START, 20 * 24 * 60)) // 1920 adet 15m çubuk
+    const end = START + 18 * DAY
+    const body = await (await call(`/api/candles?symbol=${ETH}&tf=15m&limit=1500&end=${end}`)).json() as Candle[]
+    expect(body).toHaveLength(1500)
+    expect(body.at(-1)!.ts).toBe(end - 15 * 60_000)
+    expect((await call(`/api/candles?symbol=${ETH}&tf=15m&limit=1501&end=${end}`)).status).toBe(400)
+  })
+
+  it.each(['abc', '-5', '1.5', '', '1e3', '99999999999999999999'])('geçersiz end 400: %s', async v => {
+    const res = await call(`/api/candles?symbol=${BTC}&tf=1h&end=${v}`)
+    expect(res.status).toBe(400)
+    expect(await res.json()).toHaveProperty('error')
+  })
+
   it.each([
     `symbol=XXX&tf=1h`,
     `symbol=${BTC}&tf=2h`,

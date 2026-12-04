@@ -60,8 +60,12 @@ const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 export const getInstruments = () => request<InstrumentInfo[]>('/api/instruments')
 
-export const getCandles = (symbol: string, tf: Tf, limit: number) =>
-  request<Candle[]>(`/api/candles?${new URLSearchParams({ symbol, tf, limit: String(limit) })}`)
+/** `end` (UTC ms) verilirse yalnızca o andan önceki mumlarla biten son `limit` çubuk; yoksa en son çubuklar. */
+export const getCandles = (symbol: string, tf: Tf, limit: number, end?: number) => {
+  const q = new URLSearchParams({ symbol, tf, limit: String(limit) })
+  if (end !== undefined) q.set('end', String(end))
+  return request<Candle[]>(`/api/candles?${q}`)
+}
 
 export const getLevels = (symbol: string) =>
   request<LevelsPayload>(`/api/levels?${new URLSearchParams({ symbol })}`)

@@ -63,19 +63,26 @@ describe('signalLines', () => {
 describe('signalCandleWindow', () => {
   const M15 = 15 * 60_000
   it('tetik mumu penceredeki ilk/son çubuk arasında; açık sinyalde 40 mum sonrası', () => {
-    const w = signalCandleWindow(sig(), T0 + 100 * M15)
+    const w = signalCandleWindow(sig())
     expect(w.triggerOpen).toBe(T0)
     expect(w.from).toBe(T0 - 40 * M15)
     expect(w.to).toBe(T0 + 41 * M15)
   })
   it('sonuçlanmış sinyalde sonuç anından 3 mum sonrasına kadar (en az 20, en çok 120)', () => {
-    expect(signalCandleWindow(sig({ resolvedAt: T0 + 50 * M15 }), T0 + 500 * M15).to).toBe(T0 + 54 * M15)
-    expect(signalCandleWindow(sig({ resolvedAt: T0 + M15 }), T0 + 500 * M15).to).toBe(T0 + 21 * M15)
-    expect(signalCandleWindow(sig({ resolvedAt: T0 + 9000 * M15 }), T0 + 9999 * M15).to).toBe(T0 + 121 * M15)
+    expect(signalCandleWindow(sig({ resolvedAt: T0 + 50 * M15 })).to).toBe(T0 + 54 * M15)
+    expect(signalCandleWindow(sig({ resolvedAt: T0 + M15 })).to).toBe(T0 + 21 * M15)
+    expect(signalCandleWindow(sig({ resolvedAt: T0 + 9000 * M15 })).to).toBe(T0 + 121 * M15)
   })
-  it('limit: pencere başından şimdiye çubuk sayısı; en çok 1500', () => {
-    expect(signalCandleWindow(sig(), T0 + 10 * M15).limit).toBe(51)
-    expect(signalCandleWindow(sig(), T0 + 5000 * M15).limit).toBe(1500)
+  it('limit = penceredeki çubuk sayısı (sunucu sınırının altında)', () => {
+    for (const r of [null, T0 + M15, T0 + 50 * M15, T0 + 9000 * M15]) {
+      const w = signalCandleWindow(sig({ resolvedAt: r }))
+      expect(w.limit).toBe((w.to - w.from) / M15)
+      expect(w.limit).toBeLessThanOrEqual(1500)
+    }
+  })
+  it('pencere şimdiye bağlı değil: eski sinyal de aynı pencereyi verir', () => {
+    const old = sig({ ts: T0 - 400 * 24 * 3_600_000 + 15 * 60_000 })
+    expect(signalCandleWindow(old).limit).toBe(81)
   })
 })
 
