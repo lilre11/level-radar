@@ -9,7 +9,7 @@ import { DeepTracker, deepReadyKey } from '../../src/server/levels/deep.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../src/server/levels/engine.ts'
 import { HOUR, MIN } from '../../src/shared/time.ts'
 import { makeCandles, makeHourlyCandles } from '../helpers/candles.ts'
-import { seedDeep } from '../helpers/deep.ts'
+import { hourlyFlat, seedDeep } from '../helpers/deep.ts'
 
 const SYM = 'BTC-USDT-SWAP'
 const inst = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
@@ -142,6 +142,39 @@ describe('independentDeepLevels / compareDeep', () => {
     const indep = independentDeepLevels(db, inst, 48000, asOf, S)
     expect(indep.find(l => l.id === `NPOC_W:${week}`)?.price).toBe(before.poc + 0.5)
     const real = new DeepTracker(db, inst).levelsAt(48000, asOf, S)
+    expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
+  })
+
+  it('ocak kuralı: ocakta yıl ucu yok, şubatta var; aynı fiyatlı kasım ucu ocakta bastırılır', () => {
+    for (const marks of [
+      { [U(2025, 11, 10)]: { l: 45000 } },
+      { [U(2025, 10, 10)]: { l: 45000 }, [U(2025, 11, 10)]: { l: 45000 } },
+    ]) {
+      const db = openDb(':memory:')
+      upsertCandles1h(db, SYM, hourlyFlat(U(2025, 0, 1), U(2026, 1, 10), 60000, marks))
+      kvSet(db, deepReadyKey(SYM), true)
+      new DeepTracker(db, inst).ensure(U(2026, 1, 10), S.npoc)
+      for (const asOf of [U(2026, 0, 15), U(2026, 1, 10)]) {
+        const indep = independentDeepLevels(db, inst, 50000, asOf, S)
+        const real = new DeepTracker(db, inst).levelsAt(50000, asOf, S)
+        expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
+        expect(indep.some(l => l.id === `NYL:${U(2025, 0, 1)}`)).toBe(asOf === U(2026, 1, 10))
+        expect(indep.some(l => l.id.startsWith('NML:'))).toBe(false)
+      }
+    }
+  })
+
+  it('yıl ucu aynı fiyattaki ay ucunu bastırır', () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
+      [U(2024, 2, 10)]: { h: 56000 },
+      [U(2024, 8, 10)]: { h: 54000 },
+    }))
+    kvSet(db, deepReadyKey(SYM), true)
+    new DeepTracker(db, inst).ensure(U(2025, 5, 1), S.npoc)
+    const indep = independentDeepLevels(db, inst, 50000, U(2025, 5, 1), S)
+    expect(indep.map(l => l.id).filter(i => /^N[MY]H/.test(i)).sort()).toEqual([`NMH:${U(2024, 8, 1)}`, `NYH:${U(2024, 0, 1)}`].sort())
+    const real = new DeepTracker(db, inst).levelsAt(50000, U(2025, 5, 1), S)
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 })

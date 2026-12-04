@@ -154,19 +154,20 @@ export function independentDeepLevels(
   const months = extremesOf('M')
   const prevMonthStart = Date.UTC(new Date(asOf).getUTCFullYear(), new Date(asOf).getUTCMonth() - 1, 1)
 
-  // Yıl uçları: önceki aya ait aynı fiyatlı uç PMH/PML'dir, derin kümeye girmez (ocak kuralı).
-  const listedYears: Ext[] = []
+  // Yıl uçları: önceki aya ait aynı fiyatlı uç PMH/PML'dir, derin kümeye girmez (ocak kuralı). Yıl ucu ocakta
+  // gösterilmese de aynı fiyatlı eski ay ucunu bastırır: o fiyat zaten PMH/PML olarak gösterilir.
+  const aliveYears: Ext[] = []
   for (const e of extremesOf('Y')) {
     if (!alive(e.side, e.price, e.end)) continue
+    aliveYears.push(e)
     if (months.some(m => m.start === prevMonthStart && m.side === e.side && m.price === e.price)) continue
-    listedYears.push(e)
     if (within(e.price)) push(`${e.side === 'H' ? 'NYH' : 'NYL'}:${e.start}`, e.price, e.end)
   }
-  // Eski aylar (önceki ay hariç); aynı yılın aynı yöndeki listelenen yıl ucuyla aynı fiyatsa yalnızca yıl kalır.
+  // Eski aylar (önceki ay hariç); aynı yılın aynı yöndeki yaşayan yıl ucuyla aynı fiyatsa yalnızca yıl kalır.
   for (const e of months) {
     if (e.start >= prevMonthStart || !within(e.price)) continue
     const yearStart = Date.UTC(new Date(e.start).getUTCFullYear(), 0, 1)
-    if (listedYears.some(y => y.start === yearStart && y.side === e.side && y.price === e.price)) continue
+    if (aliveYears.some(y => y.start === yearStart && y.side === e.side && y.price === e.price)) continue
     if (!alive(e.side, e.price, e.end)) continue
     push(`${e.side === 'H' ? 'NMH' : 'NML'}:${e.start}`, e.price, e.end)
   }
