@@ -15,6 +15,7 @@
     "test": "vitest run",
     "verify:levels": "node --env-file-if-exists=.env scripts/verify-levels.ts",
     "check:profile": "node --env-file-if-exists=.env scripts/check-profile-1s.ts",
+    "check:deep": "node --env-file-if-exists=.env scripts/check-deep.ts",
     "replay:signals": "node --env-file-if-exists=.env scripts/replay-signals.ts",
     "record:okx": "node scripts/record-okx.ts"
   },

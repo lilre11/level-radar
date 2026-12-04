@@ -126,6 +126,14 @@ npm run check:profile -- --days 3
 
 Son `--days` günün hacim profilini (POC/VAH/VAL) yerel 1 dakikalık mumlardan ve OKX'in 1 saniyelik mumlarından kurup farkı satır cinsinden gösterir. Herhangi bir günde POC farkı 2 satırı aşarsa çıkış kodu 1'dir. Veritabanını salt okunur açar. Kapanan günlerin hacim profili gün kapanışından ~6 dk sonra (ve açılışta kaçan günler için) OKX 1 sn mumlarından yeniden kurulur; ilerleme Sistem sayfasında.
 
+## Derin seviye kontrolü
+
+```sh
+npm run check:deep
+```
+
+BTC ve ETH için şu anki fiyatta derin seviyeleri (eski ay/yıl uçları, eski H/A nPOC'ları, yıllık nPOC, geçen yılın VAH/VAL'i) listeler; her seviye için dokunulmamışlık kanıtı olarak dönem sonundan bugüne seviyeye en çok yaklaşan mumun zamanını ve fiyat farkını yazar. Aynı listeyi ham 1H/1m mumlardan `DeepTracker` kullanmadan yeniden hesaplayıp karşılaştırır; uyumsuzlukta çıkış kodu 1'dir. POC yalnızca `source = '1h'` satırları için yeniden kurulur. 1H geri doldurması bitmemiş sembol "hazır değil" diye yazılır. Veritabanını salt okunur açar.
+
 ## Veri
 
 Tüm veri `data/radar.db` dosyasındadır (depoya girmez). Bu dosyayı saklayın: silinirse sonraki açılışta 400 günlük geçmiş baştan, yaklaşık 20 dakikada yeniden indirilir.
