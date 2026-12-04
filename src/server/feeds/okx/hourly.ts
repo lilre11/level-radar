@@ -1,15 +1,18 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Candle } from '../../../shared/types.ts'
-import { HOUR, tfStart } from '../../../shared/time.ts'
+import { DAY, HOUR, tfStart } from '../../../shared/time.ts'
 import { fillHourlyGaps, newestCandle1hTs, oldestCandle1hTs, upsertCandles1h } from '../../db/candles1h.ts'
 import { kvGet, kvSet } from '../../db/kv.ts'
 import { DEEP_START, deepReadyKey } from '../../levels/deep.ts'
 import { pageHistoryCandles } from './backfill.ts'
 import type { OkxRest } from './rest.ts'
 
+/** Boş sayfayla biten geri adım, en eski mum DEEP_START + bu süreden eskiyse hazır sayılır (gerçek listeleme saati ~21 sa). */
+const EMPTY_PAGE_TOLERANCE = 7 * DAY
+
 /**
  * Sembolün 1H deposunu eşitler: önce yeni kapanan saatler (ileri), hazır bayrağı yoksa DEEP_START'a geri doldurma,
- * sonra boşluk doldurma. Bayrak yalnızca geri adım gerçekten DEEP_START'a (ya da OKX'in geçmişinin başına: boş sayfa)
+ * sonra boşluk doldurma. Bayrak yalnızca geri adım gerçekten DEEP_START'a (ya da OKX'in geçmişinin başına: boş sayfa ve en eski mum DEEP_START'tan en çok 7 gün sonra)
  * ulaştıysa ve boşluklar doldurulduktan sonra konur; kısmi veri bayrak koymaz. Hata fırlatırsa yazılanlar kalır.
  */
 export async function syncHourly(
@@ -41,7 +44,15 @@ export async function syncHourly(
       added += c.length
     }, { shouldStop })
     if (end === 'stopped') return { added, complete: false }
-    reachedStart = end === 'reachedFrom' || end === 'emptyPage'
+    // Boş sayfa yalnızca geçmişin gerçekten başıysa (en eski mum DEEP_START'ın ilk günlerinde) hazır sayılır;
+    // geçici boş yanıt kısmi depoyu sonsuza dek dondurmasın: sonraki tur geri adımı yeniden dener.
+    const oldestNow = oldestCandle1hTs(db, instId)
+    const listedEarly = oldestNow !== null && oldestNow < DEEP_START + EMPTY_PAGE_TOLERANCE
+    reachedStart = end === 'reachedFrom' || (end === 'emptyPage' && listedEarly)
+    if (end === 'emptyPage' && !listedEarly) {
+      const from = oldestNow === null ? 'depo boş' : `en eski mum ${new Date(oldestNow).toISOString()}`
+      console.warn(`[derin] ${instId} 1H geçmişi boş sayfayla bitti ama ${from}; hazır işaretlenmedi, sonraki turda yeniden denenecek`)
+    }
   }
 
   // 3. Boşluklar (deponun tamamı), 4. bayrak ancak bundan sonra.

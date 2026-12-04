@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { getCandles1h, newestCandle1hTs, oldestCandle1hTs, upsertCandles1h } from '../../../../src/server/db/candles1h.ts'
 import { openDb } from '../../../../src/server/db/db.ts'
 import { kvGet } from '../../../../src/server/db/kv.ts'
@@ -117,5 +117,33 @@ describe('syncHourly', () => {
     const r = await syncHourly(rest, db, I, NOW)
     expect(r.added).toBe(8) // NOW-9h .. NOW-2h
     expect(newestCandle1hTs(db, I)).toBe(NOW - 2 * HOUR)
+  })
+
+  it('boş sayfa DEEP_START’tan uzak en eski mumda bayrak koymaz; sonraki çağrı kalanı alınca koyar', async () => {
+    const db = openDb(':memory:')
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    const cut = DEEP_START + 500 * HOUR
+    const r1 = await syncHourly(fakeRest(ts => inHistory(ts) && ts >= cut).rest, db, I, NOW)
+    expect(r1.complete).toBe(false)
+    expect(ready(db)).toBeUndefined()
+    expect(oldestCandle1hTs(db, I)).toBe(cut)
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[derin]'))
+    warn.mockRestore()
+
+    const second = fakeRest(inHistory)
+    const r2 = await syncHourly(second.rest, db, I, NOW)
+    expect(second.calls[0]!.after).toBe(cut)
+    expect(r2.complete).toBe(true)
+    expect(ready(db)).toBe(true)
+    expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
+  })
+
+  it('boş sayfa ilk gün içindeki en eski mumdan sonra bayrak koyar (gerçek listeleme saati)', async () => {
+    const db = openDb(':memory:')
+    const listed = DEEP_START + 21 * HOUR
+    const r = await syncHourly(fakeRest(ts => inHistory(ts) && ts >= listed).rest, db, I, NOW)
+    expect(oldestCandle1hTs(db, I)).toBe(listed)
+    expect(r.complete).toBe(true)
+    expect(ready(db)).toBe(true)
   })
 })
