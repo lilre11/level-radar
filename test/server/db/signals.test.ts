@@ -63,6 +63,9 @@ describe('signals deposu', () => {
     updateSignalOutcome(db, tp1, { state: 'tp1', tp1Hit: true })
     updateSignalOutcome(db, done, { state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 5000 })
     updateSignalOutcome(db, tp1Final, { state: 'tp1', tp1Hit: true, resolvedAt: 5000 })
+    // data_gap / no_target: sonuç takibi atlar (resolvedAt dolu, state 'open' kalır)
+    const skipped = insertSignal(db, mk({ reasons: ['data_gap'] }))
+    updateSignalOutcome(db, skipped, { resolvedAt: 1_000 })
     expect(listOpenSignals(db).map(s => s.id)).toEqual([open, tp1])
   })
 

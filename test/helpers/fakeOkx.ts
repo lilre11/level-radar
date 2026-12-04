@@ -14,6 +14,8 @@ export interface FakeOkxOpts {
   funding?: Map<string, Array<{ fundingTime: number; rate: number }>>
   /** /public/instruments yanıtı (instId ile süzülür). */
   instruments?: InstrumentInfo[]
+  /** `bar=1s` istekleri için 1 sn mumlar (instId -> mumlar); yoksa boş yanıt. */
+  seconds?: Map<string, Candle[]>
 }
 
 /**
@@ -78,7 +80,8 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
       return reply('51000', [], 'Parameter path error')
     }
     const q = url.searchParams
-    let rows = [...(store.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.ts - a.ts)
+    const src = q.get('bar') === '1s' ? opts.seconds ?? new Map<string, Candle[]>() : store
+    let rows = [...(src.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.ts - a.ts)
     if (path.endsWith('/market/candles') && rows.length > 0) {
       const newest = rows[0].ts
       rows = rows.filter(r => r.ts > newest - 1440 * MIN)

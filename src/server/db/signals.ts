@@ -55,9 +55,10 @@ export function listSignals(db: DatabaseSync, q: SignalQuery): Signal[] {
   return (db.prepare(sql).all(...args, q.limit) as Row[]).map(fromRow)
 }
 
+/** Sonuç takibinin tarayacakları: çözülmemiş open/tp1 (data_gap/no_target atlanırken resolvedAt alır, state 'open' kalır). */
 export function listOpenSignals(db: DatabaseSync): Signal[] {
   const rows = db.prepare(
-    "SELECT * FROM signals WHERE state = 'open' OR (state = 'tp1' AND resolved_at IS NULL) ORDER BY id",
+    "SELECT * FROM signals WHERE resolved_at IS NULL AND state IN ('open', 'tp1') ORDER BY id",
   ).all() as Row[]
   return rows.map(fromRow)
 }
