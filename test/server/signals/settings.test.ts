@@ -64,7 +64,7 @@ describe('sinyal ayarları', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     const reordered = Object.fromEntries(Object.entries(DEFAULT_SIGNAL_SETTINGS).reverse()) as typeof DEFAULT_SIGNAL_SETTINGS
-    const levelsReordered = { atrMult: 0.25, confluencePct: 0.0015, npoc: DEFAULT_LEVEL_SETTINGS.npoc, sources: DEFAULT_LEVEL_SETTINGS.sources }
+    const levelsReordered = { atrMult: 0.25, confluencePct: 0.0015, deep: DEFAULT_LEVEL_SETTINGS.deep, npoc: DEFAULT_LEVEL_SETTINGS.npoc, sources: DEFAULT_LEVEL_SETTINGS.sources }
     expect(currentParamVersion(db, levelsReordered, reordered, 2000)).toBe(v1)
     const off = { ...DEFAULT_LEVEL_SETTINGS, sources: { ...DEFAULT_LEVEL_SETTINGS.sources, vwap: false } }
     expect(currentParamVersion(db, off, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1 + 1)

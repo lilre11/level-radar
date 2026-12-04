@@ -12,6 +12,8 @@ import type { NpocLimits } from './npoc.ts'
 export interface LevelSettings {
   sources: Record<LevelFamily, boolean>
   npoc: NpocLimits
+  /** Derin seviyeler (eski ay/yıl uçları, eski ve yıllık nPOC, geçen yıl VA) için fiyata en çok uzaklık, %. */
+  deep: { maxDistancePct: number }
   confluencePct: number
   atrMult: number
 }
@@ -19,6 +21,7 @@ export interface LevelSettings {
 export const DEFAULT_LEVEL_SETTINGS: LevelSettings = {
   sources: { daily: true, weekly: true, monthly: true, npoc: true, vwap: true, va: true, manual: true },
   npoc: { maxDistancePct: 8, maxAgeDays: { D: 30, W: 182, M: 365 } },
+  deep: { maxDistancePct: 15 },
   confluencePct: 0.0015,
   atrMult: 0.25,
 }

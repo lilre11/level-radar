@@ -9,6 +9,7 @@ export interface Ticker { symbol: string; last: number; open24h: number; ts: num
 export interface Liquidation { venue: 'okx' | 'bybit'; symbol: string; ts: number; receivedAt: number; liqSide: 'long' | 'short'; qtyCoin: number; price: number; notionalUsd: number; late: boolean }
 export type LevelFamily = 'daily' | 'weekly' | 'monthly' | 'npoc' | 'vwap' | 'va' | 'manual'
 export type LevelKind = 'PDH' | 'PDL' | 'DO' | 'PWH' | 'PWL' | 'WO' | 'MONH' | 'MONL' | 'PMH' | 'PML' | 'MO' | 'YO' | 'NPOC_D' | 'NPOC_W' | 'NPOC_M' | 'VWAP_D' | 'VWAP_W' | 'VAH' | 'VAL' | 'MANUAL'
+  | 'NMH' | 'NML' | 'NYH' | 'NYL' | 'NPOC_Y' | 'VAH_Y' | 'VAL_Y'
 export interface Level { id: string; symbol: string; kind: LevelKind; family: LevelFamily; price: number; label: string }
 export interface Zone { low: number; high: number; mid: number; score: number; members: Level[] }
 export interface LevelsPayload { symbol: string; levels: Level[]; zones: Zone[]; tol: number; price: number | null }
