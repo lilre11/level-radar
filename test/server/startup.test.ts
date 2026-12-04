@@ -17,6 +17,7 @@ import type { Candle, GapRow, InstrumentInfo, LevelsPayload } from '../../src/sh
 import type { Signal } from '../../src/shared/signals.ts'
 import type { SystemStatus } from '../../src/server/system/health.ts'
 import { fakeOkxFetch } from '../helpers/fakeOkx.ts'
+import { deepReadyKey } from '../../src/server/levels/deep.ts'
 import { seededCandles } from '../helpers/candles.ts'
 
 const BTC = 'BTC-USDT-SWAP'
@@ -131,7 +132,7 @@ function setup(opts: {
     sleep: ms => new Promise(r => realSetTimeout(r, ms)), // yalnızca REST hız sınırı beklemeleri
   })
   const count = (path: string) => requests.filter(u => u.pathname === path).length
-  return { clock, dbPath, start, count, store }
+  return { clock, dbPath, start, count, store, requests }
 }
 
 /** Saat ve zamanlayıcılar birlikte, uyanma eşiğinin altında adımlarla ilerler. */
@@ -231,6 +232,30 @@ describe('startApp', () => {
     await expect(app.stop()).resolves.toBeUndefined()
     expect(vi.getTimerCount()).toBe(0)
   })
+
+  it('ilk yakalamadan sonra 1H geçmişi iner, derin seviyeler hazır olur ve seviye yükünde görünür', async () => {
+    // Seyrek 1H geçmişi (sayfa sayısı ve gerçek zamanlı hız sınırı beklemesi küçük kalsın): OKX listelemesi
+    // DEEP_START + 21 sa, sonra haftada bir mum, son kapanmış saat; arası sentetik dolar. Fiyat 900.
+    // 2024: şubatta 700 (yıl dibi), haziranda 770 (ay dibi, sonra hiç inilmedi; 1m yürüyüşünün dibi ~785).
+    const at = (ts: number, l = 900): Candle =>
+      ({ ts, o: 900, h: 900, l, c: 900, volCoin: 1, volQuote: 900, takerBuyCoin: null, takerCoverage: null })
+    const last = tfStart(NOW0, '1h') - HOUR
+    const hourly: Candle[] = [at(Date.UTC(2024, 1, 10, 5), 700), at(Date.UTC(2024, 5, 10, 5), 770), at(last)]
+    for (let ts = Date.UTC(2020, 0, 1, 21); ts < last; ts += 7 * DAY) hourly.push(at(ts))
+    const JUN24 = `NML:${Date.UTC(2024, 5, 1)}`
+    const { start, requests, dbPath } = setup({ fakeOpts: { hourly: new Map([[BTC, hourly], [ETH, hourly]]) } })
+    const app = await start()
+    await app.ready
+    await vi.waitFor(() => expect(requests.some(u => u.searchParams.get('bar') === '1H')).toBe(true), { timeout: 10_000 })
+    await vi.waitFor(async () => {
+      const levels = await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)
+      expect(levels.body.levels.find(l => l.id === JUN24)).toMatchObject({ kind: 'NML', price: 770 })
+    }, { timeout: 30_000, interval: 50 })
+    expect(withDb(dbPath, db => kvGet(db, deepReadyKey(BTC)))).toBe(true)
+    await app.stop()
+    await vi.advanceTimersByTimeAsync(0)
+    expect(vi.getTimerCount()).toBe(0)
+  }, 60_000)
 
   it('her başarılı yakalamadan sonra SSE catchup olayı gider (neden ve yalnızca-mumlar bilgisiyle)', async () => {
     const { clock, start } = setup()

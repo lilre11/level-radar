@@ -5,6 +5,8 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { copyHourlyCandles, copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
+import { Bus } from '../../src/server/bus.ts'
+import type { BusEvents } from '../../src/server/bus.ts'
 import { getCandles, upsertCandles } from '../../src/server/db/candles.ts'
 import { fillHourlyGaps, getCandles1h, newestCandle1hTs, upsertCandles1h } from '../../src/server/db/candles1h.ts'
 import { listExtremes } from '../../src/server/db/deep.ts'
@@ -256,8 +258,18 @@ describe('replaySignals: derin seviyeler', () => {
     kvSet(db, deepReadyKey(SYM), true)
   }
 
-  it('replay başında derin seviye, kaynakta sonradan gelen dokunuşa rağmen yaşar', async () => {
+  it("kaynağın sonraki 1H dokunuşu sızmaz: derin seviye anlık görüntüde var, canlı yükte yalnızca replay'in 1m dokunuşuna kadar", async () => {
     const AUG = Date.UTC(2026, 7, 1)
+    // replay kendi Bus'ını kurar: levels:update yükleri (canlı: dokunulmuş her derin satır gizli) son kayıtlı 1m mumunun ts'siyle toplanır.
+    const live: Array<{ ts: number | null; ids: string[] }> = []
+    let lastTs: number | null = null
+    const emit = Bus.prototype.emit
+    vi.spyOn(Bus.prototype, 'emit').mockImplementation(function (this: Bus, k: keyof BusEvents, p: BusEvents[keyof BusEvents]) {
+      if (k === 'candle1m:stored') lastTs = (p as BusEvents['candle1m:stored']).candle.ts
+      const u = p as BusEvents['levels:update']
+      if (k === 'levels:update' && u.symbol === SYM) live.push({ ts: lastTs, ids: u.levels.map(l => l.id) })
+      emit.call(this, k, p)
+    })
     const src = makeSource(db => {
       winTail(db)
       // Ağustos ay dibi 94,95; tetik mumunun saatinde (fromTs sonrası) ve ondan sonra 1H mumlar ona dokunur.
@@ -271,6 +283,14 @@ describe('replaySignals: derin seviyeler', () => {
     const { signals } = await replaySignals({ sourceDb, ...base })
     sourceDb.close()
     expect(snapshotIds(signals)).toContain(NML_ID(AUG))
+    // Replay'deki ilk dokunuş tetik mumunun 20. dakikasındaki 94,9 fitili; ondan önceki her canlı yük seviyeyi içerir.
+    const touch = T1 + 20 * MIN
+    const before = live.filter(x => x.ts === null || x.ts < touch)
+    const after = live.filter(x => x.ts !== null && x.ts >= touch)
+    expect(before.length).toBeGreaterThan(1)
+    expect(after.length).toBeGreaterThan(0)
+    for (const x of before) expect(x.ids).toContain(NML_ID(AUG))
+    for (const x of after) expect(x.ids).not.toContain(NML_ID(AUG))
   })
 
   it("pencere içinde kapanan ay replay'de kurulur", async () => {

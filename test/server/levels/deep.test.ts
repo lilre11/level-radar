@@ -135,6 +135,23 @@ describe('DeepTracker', () => {
     expect(byId(ls, `NMH:${U(2024, 8, 1)}`)).toMatchObject({ kind: 'NMH', family: 'monthly', price: 54000, label: 'Ay Y 2024-09' })
   })
 
+  it("dönem sonu koruması: asOf'ta bitmemiş yılın ucu ve POC'u, sonra kurulmuş olsa da görünmez", () => {
+    const { db, t } = fresh()
+    upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
+      [U(2024, 2, 10)]: { h: 56000 },
+      [U(2024, 8, 10)]: { h: 54000 },
+    }))
+    ready(db)
+    t.ensure(U(2025, 5, 1), limits)
+    expect(ids(t.levelsAt(50000, U(2025, 5, 1), S))).toContain(`NYH:${U(2024, 0, 1)}`)
+    const y = listProfiles(db, SYM, 'Y', 0)
+    expect(y.map(p => p.sessionStart)).toEqual([U(2024, 0, 1)])
+    expect(y[0]!.touchedAt).toBeNull() // dokunulmamış: 15 Ara'da onu yalnızca dönem sonu koruması gizler
+    const dec = ids(t.levelsAt(50000, U(2024, 11, 15), S))
+    expect(dec).not.toContain(`NYH:${U(2024, 0, 1)}`)
+    expect(dec).not.toContain(`NPOC_Y:${U(2024, 0, 1)}`)
+  })
+
   it('ikili tepe tek seviye', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {

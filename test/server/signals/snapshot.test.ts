@@ -2,9 +2,11 @@ import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { addManualLevel } from '../../../src/server/db/levels.ts'
+import { listExtremes } from '../../../src/server/db/deep.ts'
+import { Bus } from '../../../src/server/bus.ts'
 import { NpocTracker } from '../../../src/server/levels/npoc.ts'
 import { DeepTracker } from '../../../src/server/levels/deep.ts'
-import { DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
+import { DEFAULT_LEVEL_SETTINGS, LevelEngine } from '../../../src/server/levels/engine.ts'
 import { snapshotAt } from '../../../src/server/signals/snapshot.ts'
 import { vwap } from '../../../src/server/market/vwap.ts'
 import { makeCandles } from '../../helpers/candles.ts'
@@ -146,11 +148,24 @@ describe('snapshotAt: derin seviyeler', () => {
   it('tetik mumunun içinde (stored yoluyla) dokunulan derin seviye açılışta vardır; önceden dokunulan görünmez', () => {
     const db = openDb(':memory:')
     const { asOf } = seedDeep(db, SYM)
-    const d = deps(db)
-    d.deep.ensure(asOf, DEFAULT_LEVEL_SETTINGS.npoc)
+    const bus = new Bus()
     const openTs = asOf + 15 * MIN
-    upsertCandles(db, SYM, makeCandles(asOf, 45, () => ({ o: 55000, h: 55000, l: 55000, c: 55000 })))
-    d.deep.onCandle(55000, 51400, openTs + 5 * MIN)
+    const touchTs = openTs + 5 * MIN
+    let now = asOf
+    const engine = new LevelEngine({ db, bus, instruments: [inst], now: () => now })
+    engine.init()
+    engine.start()
+    // Canlı yol: 1m mumları kaydedilir ve candle1m:stored yayınlanır; 51.400 fitili Ekim dibini (51.500) keser.
+    for (const c of makeCandles(asOf, 45, i => (asOf + i * MIN === touchTs
+      ? { o: 55000, h: 55000, l: 51400, c: 55000 } : { o: 55000, h: 55000, l: 55000, c: 55000 }))) {
+      upsertCandles(db, SYM, [c])
+      now = c.ts + MIN
+      bus.emit('candle1m:stored', { symbol: SYM, candle: c, live: true })
+    }
+    engine.stop()
+    const oct = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === Date.UTC(2026, 9, 1) && e.side === 'L')!
+    expect(oct.touchedAt).toBe(touchTs)
+    const d = deps(db)
     const nmlOct = `NML:${Date.UTC(2026, 9, 1)}`
     const nmlAug = `NML:${Date.UTC(2026, 7, 1)}`
     const s = snapshotAt(d, openTs, openTs + 15 * MIN)

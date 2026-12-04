@@ -1,13 +1,14 @@
 import { afterEach, describe, it, expect, vi } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
+import { upsertCandles1h } from '../../../src/server/db/candles1h.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
 import { addManualLevel, listProfiles, upsertProfile } from '../../../src/server/db/levels.ts'
 import { Bus } from '../../../src/server/bus.ts'
 import { LevelEngine, DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
 import { deepReadyKey } from '../../../src/server/levels/deep.ts'
 import { makeCandles } from '../../helpers/candles.ts'
-import { seedDeep } from '../../helpers/deep.ts'
+import { hourlyFlat, seedDeep } from '../../helpers/deep.ts'
 import { DAY, HOUR, MIN } from '../../../src/shared/time.ts'
 import type { Candle, LevelsPayload } from '../../../src/shared/types.ts'
 
@@ -288,6 +289,59 @@ describe('LevelEngine: derin seviyeler', () => {
     expect(n).toBe(1)
     expect(engine.get(SYM).price).toBe(55000)
     expect(err).toHaveBeenCalledWith(`[derin] ${SYM} derin seviyeler kurulamadı: disk dolu`)
+  })
+
+  it('ensure sonrası izleme listesi yenilenir: yeni kurulan yıllık POC tek kez dokunulur ve yükten düşer', () => {
+    const db = openDb(':memory:')
+    const bus = new Bus()
+    const Y25 = Date.UTC(2025, 0, 1)
+    const Y26 = Date.UTC(2026, 0, 1)
+    // 1H deposu 2025'in son saatinden önce biter: yıl dönemi henüz kurulamaz.
+    upsertCandles1h(db, SYM, hourlyFlat(Y25, Y26 - HOUR, 100))
+    kvSet(db, deepReadyKey(SYM), true)
+    upsertCandles(db, SYM, makeCandles(Y26, 7, () => ({ o: 110, h: 110, l: 110, c: 110 })))
+    let now = Y26 + 7 * MIN
+    const engine = new LevelEngine({ db, bus, instruments: [inst], now: () => now })
+    engine.init()
+    engine.start()
+    const id = `NPOC_Y:${Y25}`
+    const touches: string[] = []
+    bus.on('level:touch', t => touches.push(t.level.id))
+    // Yıl açıkken gelen oluşan mum izleme listesini yükler (Y satırı yok).
+    bus.emit('candle1m:forming', { symbol: SYM, candle: makeCandles(Y26 + 6 * MIN, 1, () => ({ o: 110, h: 110, l: 110, c: 110 }))[0]! })
+    expect(engine.get(SYM).levels.map(l => l.id)).not.toContain(id)
+    // Kapanış saati gelir, derin seviyeler tazelenir: 2025 yıllık POC'u kurulur.
+    upsertCandles1h(db, SYM, hourlyFlat(Y26 - HOUR, Y26, 100))
+    engine.refreshDeep(SYM)
+    expect(engine.get(SYM).levels.map(l => l.id)).toContain(id)
+    // İki ayrı dakikada POC'u kesen mumlar: dokunuş bir kez, sonra yükte yok.
+    const cross = (ts: number) => makeCandles(ts, 1, () => ({ o: 110, h: 111, l: 99, c: 105 }))[0]!
+    bus.emit('candle1m:forming', { symbol: SYM, candle: cross(Y26 + 7 * MIN) })
+    upsertCandles(db, SYM, [cross(Y26 + 7 * MIN)])
+    now = Y26 + 8 * MIN
+    bus.emit('candle1m:stored', { symbol: SYM, candle: cross(Y26 + 7 * MIN), live: true })
+    bus.emit('candle1m:forming', { symbol: SYM, candle: cross(Y26 + 8 * MIN) })
+    expect(touches.filter(x => x === id)).toHaveLength(1)
+    expect(listProfiles(db, SYM, 'Y', 0)[0]!.touchedAt).toBe(Y26 + 7 * MIN)
+    expect(engine.get(SYM).levels.map(l => l.id)).not.toContain(id)
+  })
+
+  it("yaş sınırını kapalıyken geçen H oturumunun kapalıyken gelen dokunuşu init'te işlenir", () => {
+    const { db, engine, asOf, setNow } = deepSetup()
+    const start = Date.UTC(2026, 5, 8) // pazartesi; asOf + 1 dk'da 182 günün hemen içinde
+    expect(start).toBeGreaterThanOrEqual(asOf + MIN - DEFAULT_LEVEL_SETTINGS.npoc.maxAgeDays.W * DAY)
+    upsertProfile(db, { symbol: SYM, session: 'W', sessionStart: start, rowSize: 10, poc: 48000, vah: 48100, val: 47900, touchedAt: null }, '1m')
+    engine.init()
+    const id = `NPOC_W:${start}`
+    // Kapalıyken: sınır geçilir ve POC'u kesen 1m mumu olaysız yazılır.
+    const ts = asOf + 2 * DAY
+    upsertCandles(db, SYM, makeCandles(ts, 1, () => ({ o: 55000, h: 55000, l: 47900, c: 55000 })))
+    const later = start + DEFAULT_LEVEL_SETTINGS.npoc.maxAgeDays.W * DAY + HOUR
+    expect(later).toBeGreaterThan(ts)
+    setNow(later)
+    engine.init()
+    expect(listProfiles(db, SYM, 'W', start).find(p => p.sessionStart === start)!.touchedAt).toBe(ts)
+    expect(ids(engine.get(SYM))).not.toContain(id)
   })
 
   it('deep içermeyen kayıtlı ayar varsayılanla birleşir', () => {

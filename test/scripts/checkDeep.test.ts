@@ -124,6 +124,32 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 
+  it("source = '1h' satırın POC'u 1H'den yeniden kurulur: bozulan POC fiyat farkı olarak yakalanır", () => {
+    const db = openDb(':memory:')
+    const from = U(2024, 0, 1)
+    const asOf = U(2026, 1, 10)
+    upsertCandles1h(db, SYM, makeHourlyCandles(from, (asOf - from) / HOUR, i => {
+      const ts = from + i * HOUR
+      const base = ts < U(2025, 0, 1) ? 45000 : ts < U(2026, 0, 1) ? 51000 : 55000
+      const mid = base + 800 * Math.sin(i / 300)
+      return { o: mid, c: mid, h: mid + 150 + (i % 37), l: mid - 150 - (i % 29), volCoin: 1 + (i % 11) }
+    }))
+    kvSet(db, deepReadyKey(SYM), true)
+    new DeepTracker(db, inst).ensure(asOf, S.npoc)
+    const price = 48000
+    const before = new DeepTracker(db, inst).levelsAt(price, asOf, S)
+    const w = before.find(l => l.id.startsWith('NPOC_W:'))!
+    const ys = before.filter(l => l.id.startsWith('NPOC_Y:')).map(l => l.id)
+    expect(ys.length).toBeGreaterThan(0)
+    db.prepare("UPDATE profiles SET poc = poc + 50 WHERE source = '1h' AND session = 'Y'").run()
+    db.prepare("UPDATE profiles SET poc = poc + 50 WHERE source = '1h' AND session = 'W' AND session_start = ?").run(Number(w.id.split(':')[1]))
+    const real = new DeepTracker(db, inst).levelsAt(price, asOf, S)
+    const diff = compareDeep(independentDeepLevels(db, inst, price, asOf, S), real)
+    expect(diff.priceDiff.map(d => d.split(':').slice(0, 2).join(':')).sort()).toEqual([w.id, ...ys].sort())
+    expect(diff.missing).toEqual([])
+    expect(diff.extra).toEqual([])
+  })
+
   it("source = '1m' satırın POC'u yeniden kurulmaz; yalnızca dokunulmamışlık denetlenir", () => {
     const db = openDb(':memory:')
     const from = U(2024, 10, 1)
