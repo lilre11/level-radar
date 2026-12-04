@@ -1,0 +1,51 @@
+import type { DatabaseSync } from 'node:sqlite'
+import type { Candle } from '../../../shared/types.ts'
+import { HOUR, tfStart } from '../../../shared/time.ts'
+import { fillHourlyGaps, newestCandle1hTs, oldestCandle1hTs, upsertCandles1h } from '../../db/candles1h.ts'
+import { kvGet, kvSet } from '../../db/kv.ts'
+import { DEEP_START, deepReadyKey } from '../../levels/deep.ts'
+import { pageHistoryCandles } from './backfill.ts'
+import type { OkxRest } from './rest.ts'
+
+/**
+ * Sembolün 1H deposunu eşitler: önce yeni kapanan saatler (ileri), hazır bayrağı yoksa DEEP_START'a geri doldurma,
+ * sonra boşluk doldurma. Bayrak yalnızca geri adım gerçekten DEEP_START'a (ya da OKX'in geçmişinin başına: boş sayfa)
+ * ulaştıysa ve boşluklar doldurulduktan sonra konur; kısmi veri bayrak koymaz. Hata fırlatırsa yazılanlar kalır.
+ */
+export async function syncHourly(
+  rest: OkxRest, db: DatabaseSync, instId: string, now: number, shouldStop?: () => boolean,
+): Promise<{ added: number; complete: boolean }> {
+  const readyKey = deepReadyKey(instId)
+  const hourStart = tfStart(now, '1h') // oluşan saat dışarıda: yalnızca kapanmış saatler
+  let added = 0
+
+  // 1. İleri: yeni kapanan saatler. Bellekte toplanır, yalnızca aralığa tam ulaşılınca yazılır (ara boşluk oluşmaz).
+  const newest = newestCandle1hTs(db, instId)
+  if (newest !== null && newest + HOUR < hourStart) {
+    const pages: Candle[] = []
+    const end = await pageHistoryCandles(rest, instId, '1H', 300, newest + HOUR, hourStart, c => { pages.push(...c) }, { shouldStop })
+    if (end === 'stopped') return { added, complete: kvGet<boolean>(db, readyKey) === true }
+    if (end === 'reachedFrom' && pages.length > 0) {
+      upsertCandles1h(db, instId, pages)
+      added += pages.length
+    }
+  }
+
+  // 2. Geri: hazır bayrağı yoksa en eski kayıttan DEEP_START'a, sayfa sayfa yazılır.
+  let reachedStart = kvGet<boolean>(db, readyKey) === true
+  if (!reachedStart) {
+    const oldest = oldestCandle1hTs(db, instId)
+    const end = await pageHistoryCandles(rest, instId, '1H', 300, DEEP_START, oldest ?? hourStart, c => {
+      if (c.length === 0) return
+      upsertCandles1h(db, instId, c)
+      added += c.length
+    }, { shouldStop })
+    if (end === 'stopped') return { added, complete: false }
+    reachedStart = end === 'reachedFrom' || end === 'emptyPage'
+  }
+
+  // 3. Boşluklar (deponun tamamı), 4. bayrak ancak bundan sonra.
+  fillHourlyGaps(db, instId)
+  if (reachedStart) kvSet(db, readyKey, true)
+  return { added, complete: reachedStart }
+}

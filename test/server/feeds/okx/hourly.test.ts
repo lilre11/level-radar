@@ -1,0 +1,121 @@
+import { describe, expect, it } from 'vitest'
+import { getCandles1h, newestCandle1hTs, oldestCandle1hTs, upsertCandles1h } from '../../../../src/server/db/candles1h.ts'
+import { openDb } from '../../../../src/server/db/db.ts'
+import { kvGet } from '../../../../src/server/db/kv.ts'
+import { syncHourly } from '../../../../src/server/feeds/okx/hourly.ts'
+import type { OkxRest } from '../../../../src/server/feeds/okx/rest.ts'
+import { DEEP_START, deepReadyKey } from '../../../../src/server/levels/deep.ts'
+import { HOUR } from '../../../../src/shared/time.ts'
+import type { Candle } from '../../../../src/shared/types.ts'
+
+const I = 'BTC-USDT-SWAP'
+const NOW = DEEP_START + 1000 * HOUR
+const HISTORY = '/api/v5/market/history-candles'
+
+const row = (ts: number, confirm = '1') =>
+  [String(ts), '100', '101', '99', '100.5', '1', '2', '3', confirm]
+const k = (ts: number): Candle =>
+  ({ ts, o: 100, h: 101, l: 99, c: 100.5, volCoin: 2, volQuote: 3, takerBuyCoin: null, takerCoverage: null })
+
+interface Fake { rest: OkxRest; calls: Array<Record<string, string | number>> }
+
+/** `after`'dan KESİN eski, yeniden eskiye, en çok 300 satır; `has` saatleri sahte geçmişi tanımlar. */
+function fakeRest(has: (ts: number) => boolean, o: { throwOnCall?: number; unconfirmedFrom?: number } = {}): Fake {
+  const calls: Array<Record<string, string | number>> = []
+  const rest = {
+    async get(path: string, params: Record<string, string | number>) {
+      expect(path).toBe(HISTORY)
+      calls.push(params)
+      if (calls.length === o.throwOnCall) throw new Error('OKX yok')
+      const after = Number(params.after)
+      const rows: string[][] = []
+      for (let ts = after - HOUR; rows.length < Number(params.limit) && ts >= DEEP_START - 5 * HOUR; ts -= HOUR) {
+        if (has(ts)) rows.push(row(ts, o.unconfirmedFrom !== undefined && ts >= o.unconfirmedFrom ? '0' : '1'))
+      }
+      return rows
+    },
+  } as unknown as OkxRest
+  return { rest, calls }
+}
+
+const ready = (db: ReturnType<typeof openDb>) => kvGet<boolean>(db, deepReadyKey(I))
+const inHistory = (ts: number) => ts >= DEEP_START && ts < NOW
+
+describe('syncHourly', () => {
+  it('boş depodan DEEP_START\'a geri doldurur ve hazır işaretler', async () => {
+    const db = openDb(':memory:')
+    const { rest, calls } = fakeRest(inHistory)
+    const r = await syncHourly(rest, db, I, NOW)
+    expect(r).toEqual({ added: 1000, complete: true })
+    expect(getCandles1h(db, I, 0, NOW + HOUR)).toHaveLength(1000)
+    expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
+    expect(newestCandle1hTs(db, I)).toBe(NOW - HOUR)
+    expect(ready(db)).toBe(true)
+    expect(calls.length).toBeGreaterThanOrEqual(4)
+    for (const c of calls) expect(c).toMatchObject({ instId: I, bar: '1H', limit: 300 })
+    expect(calls[0]!.after).toBe(NOW)
+  })
+
+  it('yarıda kesilince bayrak yok, ikinci çağrı kaldığı yerden sürer', async () => {
+    const db = openDb(':memory:')
+    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow('OKX yok')
+    expect(ready(db)).toBeUndefined()
+    const oldest = oldestCandle1hTs(db, I)!
+    expect(oldest).toBe(NOW - 300 * HOUR)
+
+    const second = fakeRest(inHistory)
+    const r = await syncHourly(second.rest, db, I, NOW)
+    expect(second.calls[0]!.after).toBe(oldest)
+    expect(r.complete).toBe(true)
+    expect(ready(db)).toBe(true)
+    expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
+  })
+
+  it('sınırdaki eksik saat sentetik olur', async () => {
+    const db = openDb(':memory:')
+    const missing = NOW - 301 * HOUR // ilk çağrının en eskisinin hemen altı
+    const has = (ts: number) => inHistory(ts) && ts !== missing
+    await expect(syncHourly(fakeRest(has, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow()
+    expect(oldestCandle1hTs(db, I)).toBe(NOW - 300 * HOUR)
+    await syncHourly(fakeRest(has).rest, db, I, NOW)
+    const synth = db.prepare('SELECT synthetic FROM candles_1h WHERE symbol = ? AND ts = ?').get(I, missing) as { synthetic: number }
+    expect(synth.synthetic).toBe(1)
+    expect(ready(db)).toBe(true)
+  })
+
+  it('shouldStop bayrak koymaz', async () => {
+    const db = openDb(':memory:')
+    const { rest, calls } = fakeRest(inHistory)
+    const r = await syncHourly(rest, db, I, NOW, () => calls.length >= 1)
+    expect(calls).toHaveLength(1)
+    expect(r.complete).toBe(false)
+    expect(ready(db)).toBeUndefined()
+  })
+
+  it('ileri adım yarıda kalırsa hiçbir şey yazmaz', async () => {
+    const db = openDb(':memory:')
+    const t0 = NOW - 700 * HOUR
+    upsertCandles1h(db, I, [k(t0)])
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
+    const before = getCandles1h(db, I, 0, NOW + HOUR)
+    // newest + 1h .. NOW arası 699 saat = 3 sayfa; 2. sayfada fırlatır.
+    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow('OKX yok')
+    expect(getCandles1h(db, I, 0, NOW + HOUR)).toEqual(before)
+
+    const r = await syncHourly(fakeRest(inHistory).rest, db, I, NOW)
+    expect(r.added).toBe(699)
+    expect(getCandles1h(db, I, 0, NOW + HOUR)).toHaveLength(700)
+    expect(newestCandle1hTs(db, I)).toBe(NOW - HOUR)
+  })
+
+  it('ileri eşitleme yalnızca kapanmış ve onaylı saatleri ekler', async () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
+    // NOW'daki oluşan saat (ts = NOW) ve onaysız son kapanmış saat yazılmaz.
+    const { rest } = fakeRest(ts => ts >= DEEP_START && ts <= NOW, { unconfirmedFrom: NOW - HOUR })
+    const r = await syncHourly(rest, db, I, NOW)
+    expect(r.added).toBe(8) // NOW-9h .. NOW-2h
+    expect(newestCandle1hTs(db, I)).toBe(NOW - 2 * HOUR)
+  })
+})

@@ -16,6 +16,8 @@ export interface FakeOkxOpts {
   instruments?: InstrumentInfo[]
   /** `bar=1s` istekleri için 1 sn mumlar (instId -> mumlar); yoksa boş yanıt. */
   seconds?: Map<string, Candle[]>
+  /** `bar=1H` istekleri için 1 saatlik mumlar (instId -> mumlar); yoksa boş yanıt. Sayfa sayacına ve failOnce'a girmez. */
+  hourly?: Map<string, Candle[]>
 }
 
 /**
@@ -34,9 +36,10 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     opts.requests?.push(url)
     const path = url.pathname
+    const is1H = url.searchParams.get('bar') === '1H' // saatlik eşitleme (HourlySync) 1m sayfalarının sırasını bozmaz
     const page = (counts.get(path) ?? 0) + 1
-    counts.set(path, page)
-    if (opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
+    if (!is1H) counts.set(path, page)
+    if (!is1H && opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
       failed = true
       return reply(opts.failOnce.code, [], 'fake error')
     }
@@ -80,7 +83,9 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
       return reply('51000', [], 'Parameter path error')
     }
     const q = url.searchParams
-    const src = q.get('bar') === '1s' ? opts.seconds ?? new Map<string, Candle[]>() : store
+    const bar = q.get('bar')
+    const src = bar === '1s' ? opts.seconds ?? new Map<string, Candle[]>()
+      : bar === '1H' ? opts.hourly ?? new Map<string, Candle[]>() : store
     let rows = [...(src.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.ts - a.ts)
     if (path.endsWith('/market/candles') && rows.length > 0) {
       const newest = rows[0].ts

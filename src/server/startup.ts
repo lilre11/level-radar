@@ -11,6 +11,7 @@ import { OkxFeed } from './feeds/okx/feed.ts'
 import { OkxRest, fetchInstrument } from './feeds/okx/rest.ts'
 import { ReconnectingSocket } from './feeds/socket.ts'
 import { LevelEngine } from './levels/engine.ts'
+import { HourlySync } from './levels/hourlySync.ts'
 import { ProfileRebuilder } from './levels/profileRebuild.ts'
 import { CandleIngest } from './market/ingest.ts'
 import { Recorder } from './market/recorder.ts'
@@ -154,6 +155,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   const engine = new LevelEngine({ db, bus, instruments, now })
   // Kapanmış günlerin profili 1 sn mumlardan, arka planda; aynı `rest`: history-candles kovası yakalama ile paylaşılır.
   const profiles = new ProfileRebuilder({ db, bus, rest, engine, instruments, now })
+  // 1H mumlar (2020'den) ve derin seviyeler: arka planda; aynı `rest` örneği.
+  const hourly = new HourlySync({ db, bus, rest, engine, instruments, now })
   const signals = new SignalEngine({ db, bus, instruments, levels: engine, now })
   const outcomes = new OutcomeTracker({ db, bus, rest, now })
   const telegram = new TelegramNotifier({
@@ -214,6 +217,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
         outcomes.start()
         // catchup:done ve gün kapanışı (canlı 00:05 mumu) tur başlatır; aşağıdaki ilk olay ilk turu açar. Hiçbir şeyi beklemez.
         profiles.start()
+        hourly.start() // catchup:done ve her saat başı +2 dk'da 1H eşitleme; aşağıdaki ilk olay ilk turu açar
         engineStarted = true
       }
       bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // REST ile dolan dakikalar: grafik mumları yeniden yükler
@@ -331,6 +335,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       feed.stop()
       engine.stop()
       profiles.stop() // süren alma bir sonraki sayfada kesilir; DB'ye dokunmaz
+      hourly.stop() // süren sayfalama bir sonraki sayfada kesilir; bayrak konmaz
       await stopTelegram()
       db.close()
     },
