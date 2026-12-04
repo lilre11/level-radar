@@ -225,6 +225,36 @@ describe('SignalEngine: lookahead', () => {
   })
 })
 
+describe('SignalEngine: kırılım', () => {
+  it('live: false mumlar kurulumu ilerletir; canlı geri test mumu kırılım adayı üretir', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'signalSettings', { timeframes: ['15m'], crtTimeframes: [] })
+    kvSet(db, 'levelSettings', {
+      ...DEFAULT_LEVEL_SETTINGS,
+      sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
+    })
+    const id = addManualLevel(db, SYM, 98, 'direnç') // tek statik bölge [98, 98]
+    const B = DEC7 + 6 * HOUR
+    fill(db, DEC7, B + 10 * MIN, 97)
+    // kırılım: 97'de açılır (98,098 eşiğinin altında), 98,5'te kapanır
+    put(db, B + 10 * MIN, { o: 97, h: 98.6, l: 96.75, c: 98.5 })
+    fill(db, B + 11 * MIN, B + 50 * MIN, 98.5) // kırılım mumunun kalanı + 2 kabul mumu (düşük 98,25)
+    // 3. mum geri test: 98,05'e iner (bölgeye değmez, tolTf içinde), 98,5'te kapanır
+    put(db, B + 50 * MIN, { o: 98.5, h: 98.6, l: 98.05, c: 98.5 })
+    fill(db, B + 51 * MIN, B + HOUR, 98.5)
+
+    closeAt(B + 15 * MIN, { live: false })
+    closeAt(B + 30 * MIN, { live: false })
+    closeAt(B + 45 * MIN, { live: false })
+    expect(all()).toHaveLength(0)
+    closeAt(B + HOUR)
+    const rows = all()
+    expect(rows).toHaveLength(1)
+    expect(rows[0]).toMatchObject({ ts: B + HOUR, tf: '15m', trigger: 'breakout', direction: 'long', entry: 98.5 })
+    expect(rows[0]!.zoneMembers).toEqual([`MANUAL:${id}`])
+  })
+})
+
 describe('SignalEngine: CRT', () => {
   it('(9) warmUp sonrası CRT süpürmesi doğru anneyle sinyal üretir', () => {
     const { db, engine, closeAt, all } = setup()
