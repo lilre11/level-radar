@@ -100,12 +100,18 @@ const UPDATE_TEXT: Record<SignalState, { head: string; tail?: string }> = {
   ambiguous: { head: '❓ Belirsiz', tail: ' — aynı dakikada hem SL hem TP1 görüldü, sıra bilinmiyor (kazanç sayılmaz)' },
 }
 
-/** Spec §12.3 sinyal takibi (sinyal mesajına yanıt, sessiz). BE ve belirsizde R yazılmaz: anlamı durumun metninde. */
+/**
+ * Spec §12.3 sinyal takibi (sinyal mesajına yanıt, sessiz). BE ve belirsizde R yazılmaz: anlamı durumun metninde.
+ * İki hedefli sinyalde izleyici ara TP1 güncellemesini rGross null ile yayar (outcome.ts); R plandan hesaplanır.
+ * "Stopu çek" kuyruğu yalnızca TP2 varken anlamlıdır: tek hedefte TP1 nihai sonuçtur.
+ */
 export function updateMessage(s: Signal, u: SignalUpdate): string {
-  const { head, tail = '' } = UPDATE_TEXT[u.state]
-  const showR = u.rGross !== null && u.state !== 'be' && u.state !== 'ambiguous'
+  const { head, tail: baseTail = '' } = UPDATE_TEXT[u.state]
+  const tail = u.state === 'tp1' && s.tp2 === null ? '' : baseTail
+  const r = u.state === 'tp1' && u.rGross === null ? rMultiple(s.direction, s.entry, s.sl, s.tp1) : u.rGross
+  const showR = r !== null && u.state !== 'be' && u.state !== 'ambiguous'
   const who = `${shortSymbol(s.symbol)} ${s.direction === 'long' ? 'LONG' : 'SHORT'} #${s.id}`
-  return `${head} · ${who}${showR ? ` · ${signedR(u.rGross!)}` : ''}${tail}`
+  return `${head} · ${who}${showR ? ` · ${signedR(r)}` : ''}${tail}`
 }
 
 /** P2-K1: /start yanıtı; kimlik veritabanına yazılmaz, kullanıcı .env'ye kendisi yazar. */

@@ -130,7 +130,7 @@ function addSignal(over: Partial<Signal> = {}): Signal {
 }
 
 const update = (s: Signal, state: SignalUpdate['state'] = 'tp1'): SignalUpdate =>
-  ({ signalId: s.id, ts: 1, state, price: s.tp1, rGross: 1.8, rNet: 1.7 })
+  ({ signalId: s.id, ts: 1, state, price: s.tp1, rGross: state === 'tp1' ? null : 1.8, rNet: state === 'tp1' ? null : 1.7 })
 
 const sends = (): Call[] => tg.of('sendMessage')
 

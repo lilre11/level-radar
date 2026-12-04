@@ -100,8 +100,11 @@ describe('updateMessage', () => {
   const u = (state: SignalUpdate['state'], rGross: number | null): SignalUpdate =>
     ({ signalId: 128, ts: 0, state, price: 95100, rGross, rNet: null })
 
-  it('TP1', () => {
-    expect(updateMessage(mk(), u('tp1', 1.8))).toBe('🎯 TP1 geldi · BTC LONG #128 · +1,8R — stopu girişe çekmeyi düşün')
+  it('TP1 (iki hedefli): izleyici ara güncellemede rGross vermez, R plandan hesaplanır ve kuyruk yazılır', () => {
+    expect(updateMessage(mk(), u('tp1', null))).toBe('🎯 TP1 geldi · BTC LONG #128 · +1,8R — stopu girişe çekmeyi düşün')
+  })
+  it('TP1 (tek hedefli, nihai): rGross kullanılır ve "stopu çek" kuyruğu yazılmaz', () => {
+    expect(updateMessage(mk({ tp2: null }), u('tp1', 1.8))).toBe('🎯 TP1 geldi · BTC LONG #128 · +1,8R')
   })
   it('TP2, SL, BE, zaman aşımı, belirsiz', () => {
     expect(updateMessage(mk(), u('tp2', 4.86))).toBe('🏁 TP2 geldi · BTC LONG #128 · +4,9R')
