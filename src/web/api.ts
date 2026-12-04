@@ -1,4 +1,5 @@
-import type { Candle, InstrumentInfo, LevelsPayload, GapRow, StreamStatus, Tf } from '../shared/types.ts'
+import type { Signal, SignalTf, Trigger } from '../shared/signals.ts'
+import type { Candle, InstrumentInfo, LevelsPayload, GapRow, LevelFamily, StreamStatus, Tf } from '../shared/types.ts'
 
 export interface SystemStatus {
   streams: StreamStatus[]
@@ -7,7 +8,39 @@ export interface SystemStatus {
   missingMinutes7d: Record<string, number>
   dbSizeBytes: number
   licenceNotice: string
+  /** 'disabled' | 'unbound' | 'running' | 'error' */
+  telegram: string
 }
+
+/** src/server/signals/stats.ts ile aynı şekil; yüzdeler 0-100. */
+export interface StatsTotals {
+  n: number
+  decided: number
+  tp1Pct: number | null
+  tp2Pct: number | null
+  slPct: number | null
+  avgRGross: number | null
+  avgRNet: number | null
+  ambiguous: number
+  timeout: number
+  open: number
+}
+export interface StatsBreakdownRow {
+  trigger: Trigger
+  tf: SignalTf
+  family: LevelFamily
+  n: number
+  decided: number
+  hitRate: number | null
+  avgRGross: number | null
+  avgRNet: number | null
+  lowSample: boolean
+  familyCountAvg: number
+}
+export interface SignalStats { totals: StatsTotals; breakdown: StatsBreakdownRow[] }
+
+/** src/server/signals/settings.ts PositionSettings: balance null = boş; riskPct ve feePct yüzde. */
+export interface PositionSettings { balance: number | null; riskPct: number; feePct: number }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const res = await fetch(path, init)
@@ -42,3 +75,19 @@ export const deleteManualLevel = (id: number) =>
   request<void>(`/api/levels/manual/${id}`, { method: 'DELETE', headers: JSON_HEADERS })
 
 export const getSystem = () => request<SystemStatus>('/api/system')
+
+export const getSignals = (query: URLSearchParams, limit: number, beforeId?: number) => {
+  const q = new URLSearchParams(query)
+  q.set('limit', String(limit))
+  if (beforeId !== undefined) q.set('beforeId', String(beforeId))
+  return request<Signal[]>(`/api/signals?${q}`)
+}
+
+export const getSignalStats = (query: URLSearchParams) => request<SignalStats>(`/api/signals/stats?${query}`)
+
+export const getSignalSettings = () => request<{ paramVersion: number }>('/api/settings/signal')
+
+export const getPositionSettings = () => request<PositionSettings>('/api/settings/position')
+
+export const putPositionSettings = (p: PositionSettings) =>
+  request<PositionSettings>('/api/settings/position', { method: 'PUT', headers: JSON_HEADERS, body: JSON.stringify(p) })

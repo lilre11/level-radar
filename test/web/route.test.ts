@@ -8,6 +8,10 @@ describe('parseRoute', () => {
   it('geçerli değerleri okur', () => {
     expect(parseRoute('?s=ETH&t=sistem')).toEqual({ sym: 'ETH', tab: 'sistem' })
   })
+  it('sinyaller sekmesi', () => {
+    expect(parseRoute('?t=sinyaller')).toEqual({ sym: 'BTC', tab: 'sinyaller' })
+    expect(parseRoute('?s=ETH&t=sinyaller')).toEqual({ sym: 'ETH', tab: 'sinyaller' })
+  })
   it('geçersiz s varsayılana düşer', () => {
     expect(parseRoute('?s=DOGE&t=sistem')).toEqual({ sym: 'BTC', tab: 'sistem' })
   })

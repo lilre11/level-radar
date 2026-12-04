@@ -35,3 +35,17 @@ export function topStatus(s: StatusInput, symbol: string, now: number): TopStatu
   }
   return { kind: 'live' }
 }
+
+export interface ConnView { cls: 'ok' | 'warn' | 'bad'; txt: string }
+
+/** Telegram noktası: sunucunun `telegram` durumu ('disabled' | 'unbound' | 'running' | 'error'). */
+export function telegramView(status: string | null, sseUp: boolean): ConnView {
+  if (!sseUp || status === null) return { cls: 'warn', txt: 'bilinmiyor' }
+  switch (status) {
+    case 'running': return { cls: 'ok', txt: 'bağlı' }
+    case 'error': return { cls: 'bad', txt: 'hata' }
+    case 'unbound': return { cls: 'warn', txt: 'sohbet bağlı değil' }
+    case 'disabled': return { cls: 'warn', txt: 'kapalı' }
+    default: return { cls: 'warn', txt: 'bilinmiyor' }
+  }
+}

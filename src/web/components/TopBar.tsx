@@ -1,7 +1,7 @@
 import { useEffect, useState, type KeyboardEvent, type MouseEvent } from 'react'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
 import { instId, SYMBOLS, type Sym, type TabId } from '../route.ts'
-import { topStatus } from '../topStatus.ts'
+import { telegramView, topStatus } from '../topStatus.ts'
 import type { StreamState } from '../useStream.ts'
 
 interface Props {
@@ -13,7 +13,7 @@ interface Props {
   onTab: (t: TabId) => void
 }
 
-const TABS: Array<{ id: TabId; label: string }> = [{ id: 'panel', label: 'Panel' }, { id: 'sistem', label: 'Sistem' }]
+const TABS: Array<{ id: TabId; label: string }> = [{ id: 'panel', label: 'Panel' }, { id: 'sinyaller', label: 'Sinyaller' }, { id: 'sistem', label: 'Sistem' }]
 const STREAMS = [{ key: 'okx:public', label: 'OKX · genel' }, { key: 'okx:business', label: 'OKX · mum' }]
 
 /** Ok tuşlarıyla grup içinde dolaş (tek tabindex'li radyo / sekme grubu). */
@@ -87,16 +87,16 @@ export function TopBar({ sym, tab, tickSz, stream, onSym, onTab }: Props) {
 
         <div className="topbar-right">
           <ul className="conns" aria-label="Bağlantılar">
-            {STREAMS.map(s => {
-              const v = connView(stream.streams[s.key]?.connected, stream.connected)
-              return (
-                <li key={s.key} className="conn">
-                  <span className={`dot ${v.cls}`} aria-hidden="true" />
-                  <span className="conn-name">{s.label}</span>
-                  <span className={`conn-state ${v.cls}`}>{v.txt}</span>
-                </li>
-              )
-            })}
+            {[
+              ...STREAMS.map(s => ({ key: s.key, label: s.label, v: connView(stream.streams[s.key]?.connected, stream.connected) })),
+              { key: 'telegram', label: 'Telegram', v: telegramView(stream.telegram, stream.connected) },
+            ].map(c => (
+              <li key={c.key} className="conn">
+                <span className={`dot ${c.v.cls}`} aria-hidden="true" />
+                <span className="conn-name">{c.label}</span>
+                <span className={`conn-state ${c.v.cls}`}>{c.v.txt}</span>
+              </li>
+            ))}
           </ul>
           <nav className="tabs" role="tablist" aria-label="Sayfalar" onKeyDown={arrowNav(TABS.map(x => x.id), tab, onTab)}>
             {TABS.map(x => (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { backfillPct, PRICE_STALE_MS, topStatus, type StatusInput } from '../../src/web/topStatus.ts'
+import { backfillPct, PRICE_STALE_MS, telegramView, topStatus, type StatusInput } from '../../src/web/topStatus.ts'
 import type { StreamStatus } from '../../src/shared/types.ts'
 
 const BTC = 'BTC-USDT-SWAP'
@@ -51,5 +51,19 @@ describe('backfillPct', () => {
   it('aşağı yuvarlar; toplam 0 ise %100', () => {
     expect(backfillPct({ doneMs: 999, totalMs: 1000 })).toBe(99)
     expect(backfillPct({ doneMs: 5, totalMs: 0 })).toBe(100)
+  })
+})
+
+describe('telegramView', () => {
+  it('sunucu durumuna göre nokta', () => {
+    expect(telegramView('running', true)).toEqual({ cls: 'ok', txt: 'bağlı' })
+    expect(telegramView('error', true)).toEqual({ cls: 'bad', txt: 'hata' })
+    expect(telegramView('unbound', true)).toEqual({ cls: 'warn', txt: 'sohbet bağlı değil' })
+    expect(telegramView('disabled', true)).toEqual({ cls: 'warn', txt: 'kapalı' })
+  })
+  it('SSE yok ya da durum okunmadı → bilinmiyor', () => {
+    expect(telegramView('running', false)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
+    expect(telegramView(null, true)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
+    expect(telegramView('yeni', true)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
   })
 })

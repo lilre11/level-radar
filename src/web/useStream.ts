@@ -1,6 +1,8 @@
 import { useSyncExternalStore } from 'react'
+import type { Signal, SignalUpdate } from '../shared/signals.ts'
 import type { Candle, LevelsPayload, StreamStatus, Ticker } from '../shared/types.ts'
 import { getSystem } from './api.ts'
+import type { SignalEvent } from './signalFormat.ts'
 import type { BackfillProgress } from './topStatus.ts'
 
 export interface StreamState {
@@ -11,17 +13,34 @@ export interface StreamState {
   levels: Record<string, LevelsPayload>
   streams: Record<string, StreamStatus>
   backfill: Record<string, BackfillProgress>
+  /** Telegram katmanı durumu (/api/system); henüz okunmadıysa null. */
+  telegram: string | null
   /** Sunucudaki her başarılı yakalamada artar; grafik mumları yeniden yükler. */
   catchupSeq: number
   connected: boolean
 }
 
 // Uygulama başına tek EventSource: modül düzeyinde, React StrictMode çift bağlanmasından bağımsız.
-let state: StreamState = { prices: {}, priceAt: {}, lastCandle: {}, levels: {}, streams: {}, backfill: {}, catchupSeq: 0, connected: true }
+let state: StreamState = { prices: {}, priceAt: {}, lastCandle: {}, levels: {}, streams: {}, backfill: {}, telegram: null, catchupSeq: 0, connected: true }
 const listeners = new Set<() => void>()
 let source: EventSource | null = null
 const RETRY_MS = 3000
 const SILENCE_MS = 35_000
+/** Telegram durumu için olay yok: /api/system bu aralıkla yeniden okunur. */
+const TELEGRAM_POLL_MS = 30_000
+
+// Sinyal olayları kayıpsız iletilmeli (durum olarak tutulsa art arda gelenlerin sonuncusu kalırdı): dinleyici kümesi.
+const signalListeners = new Set<(e: SignalEvent) => void>()
+
+/** `signal` ve `signalUpdate` SSE olaylarına abone ol; dönen işlev aboneliği bırakır. */
+export function onSignalEvent(fn: (e: SignalEvent) => void): () => void {
+  signalListeners.add(fn)
+  return () => { signalListeners.delete(fn) }
+}
+
+function emitSignal(e: SignalEvent): void {
+  for (const l of signalListeners) l(e)
+}
 
 function set(patch: Partial<StreamState>): void {
   state = { ...state, ...patch }
@@ -43,6 +62,7 @@ function seedFromSystem(): void {
       set({
         streams: overlay(Object.fromEntries(sys.streams.map(s => [s.name, s])), before.streams, state.streams),
         backfill: overlay(Object.fromEntries(sys.backfill.map(b => [b.symbol, b])), before.backfill, state.backfill),
+        telegram: sys.telegram,
       })
     })
     .catch(() => { /* sunucu yoksa banner zaten gösterilir */ })
@@ -99,11 +119,19 @@ function connect(): void {
     set({ backfill: { ...state.backfill, [b.symbol]: b } })
   })
   on('catchup', () => set({ catchupSeq: state.catchupSeq + 1 }))
+  on('signal', e => emitSignal({ kind: 'new', signal: parse<Signal>(e) }))
+  on('signalUpdate', e => {
+    const p = parse<{ signal: Signal; update: SignalUpdate }>(e)
+    emitSignal({ kind: 'update', signal: p.signal, update: p.update })
+  })
   seedFromSystem()
 }
 
 function subscribe(listener: () => void): () => void {
-  if (!source) connect()
+  if (!source) {
+    connect()
+    setInterval(() => { if (document.visibilityState === 'visible') seedFromSystem() }, TELEGRAM_POLL_MS)
+  }
   listeners.add(listener)
   return () => { listeners.delete(listener) }
 }
