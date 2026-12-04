@@ -54,3 +54,19 @@ Renk körlüğü: protan, deutan ve tritan benzetiminde (Machado 2009) en yakın
 - **Bölgeler:** iki kesikli çizginin arası hafif dolgulu bant olarak çizilir (taslaktaki "Bölge dolgusu" açık hali varsayılan).
 - **Mumlar:** soluk renkler, yükselen mum içi boş, düşen dolu (taslaktaki gibi).
 - **Yakındaki seviyeler listesi:** yalnızca fiyata ±%10 içindeki bölgeler listelenir (her yönde en çok 5). Daha uzak seviyeler grafikte çizilmeye devam eder.
+
+## Sinyaller sayfası (onaylandı 2026-12-04)
+
+Referans taslak: `docs/design/signals-draft.html` ve `docs/design/signals-draft.png`. Taslak çizildiği gibi onaylandı.
+
+- **Sekmeler:** Panel · Sinyaller · Sistem ve bir Telegram bağlantı noktası. Uyarılar sekmesi sonra eklenecek.
+- **Üst istatistikler:** ayrı kartlar yerine tek şerit; sonuç dağılımını gösteren bölünmüş çubuk içerir.
+- **Dağılım tablosu:** n = karara bağlanan sayısı. Vurma oranında %95 aralığı varsayılan olarak gösterilir. Karara bağlanan sayısı 100'ün altındaki satırlar soluk çizilir ("örnek az").
+- **Ayrıntı çekmecesi:** 1360 px ve üzeri ekranlarda listenin yanında sağ sütundur; daha dar ekranlarda sayfanın üzerine kayarak açılır.
+- **"Gönderilmeyen adayları göster" anahtarı:** yalnızca listeye aday satırları ekler. İstatistikler her zaman yalnızca gönderilen sinyalleri sayar.
+- **"Pozisyon ve ücret" formu:** şimdilik Sinyaller sayfasının altında durur; Uyarılar sayfası yapılınca oraya taşınacak.
+- **Yüzde ve oran kuralları:**
+  - API yüzde değerlerini 0–100 olarak verir.
+  - TP1 % paydası = karara bağlanan + zaman aşımı.
+  - Vurma oranı = karara bağlananlar içinde TP1.
+  - Belirsiz sonuçlar karara bağlananlara dahil edilmez, ortalamalarda −1R sayılır.
