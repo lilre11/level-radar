@@ -84,11 +84,28 @@ export class ProfileRebuilder {
     return { done: n['1s'] ?? 0, pending: n['1m'] ?? 0, running: this.current !== null, lastError: this.lastError }
   }
 
-  /** Aday günler: [en eski, en yeni] oturum başlangıcı; bugün (bitmemiş) hariç. */
+  /**
+   * Aday günler: [en eski, en yeni] oturum başlangıcı. Gün, kapanışından DAY_CLOSE_DELAY_MIN dakika sonra uygun olur:
+   * gece yarısından hemen sonraki bir catchup:done günü erken (son saniyeler onaylanmadan) denemez; denese kapsama
+   * tutmaz ve 1 saatlik bekleme 00:05 tetiğini de boşa çıkarırdı.
+   */
   private window(): { since: number; until: number } {
     const now = this.now()
     const maxAge = this.d.engine.settings().npoc.maxAgeDays.D
-    return { since: Math.max(now - maxAge * DAY, now - RETENTION_1S_DAYS * DAY), until: now - DAY }
+    return {
+      since: Math.max(now - maxAge * DAY, now - RETENTION_1S_DAYS * DAY),
+      until: now - DAY - DAY_CLOSE_DELAY_MIN * MIN,
+    }
+  }
+
+  /** Sıradaki sembol-gün: en yeni gün, aynı günde instruments sırası; 1 sa beklemedekiler atlanır. */
+  private next(): { symbol: string; sessionStart: number; rowSize: number; poc: number } | undefined {
+    const { since, until } = this.window()
+    const now = this.now()
+    const order = new Map(this.d.instruments.map((inst, i) => [inst.instId, i]))
+    return listDaily1mProfiles(this.d.db, since, until)
+      .filter(r => order.has(r.symbol) && now >= (this.retryAfter.get(`${r.symbol}:${r.sessionStart}`) ?? 0))
+      .sort((a, b) => b.sessionStart - a.sessionStart || order.get(a.symbol)! - order.get(b.symbol)!)[0]
   }
 
   private async loop(): Promise<void> {
@@ -107,16 +124,16 @@ export class ProfileRebuilder {
     }
   }
 
+  /**
+   * Her sembol-günden sonra liste yeniden okunur: uzun bir tur (ör. ilk 30 günlük kurulum) sürerken kapanan yeni gün
+   * sıranın başına geçer. Biten gün '1s' olur, kapsaması tutmayan 1 sa beklemeye girer → döngü sonlanır.
+   */
   private async round(): Promise<void> {
-    const { since, until } = this.window()
-    const order = new Map(this.d.instruments.map((inst, i) => [inst.instId, i]))
-    const days = listDaily1mProfiles(this.d.db, since, until)
-      .filter(r => order.has(r.symbol))
-      .sort((a, b) => b.sessionStart - a.sessionStart || order.get(a.symbol)! - order.get(b.symbol)!)
-    for (const row of days) {
+    for (;;) {
       if (this.stopped) return
+      const row = this.next()
+      if (row === undefined) return
       const key = `${row.symbol}:${row.sessionStart}`
-      if (this.now() < (this.retryAfter.get(key) ?? 0)) continue
       const start = row.sessionStart
       const end = start + DAY
       let seconds: Candle[]

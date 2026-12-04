@@ -229,6 +229,44 @@ describe('ProfileRebuilder', () => {
     expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1s')
   })
 
+  it('kapanışından 5 dk geçmemiş gün istenmez; +5 dk dolunca istenir', async () => {
+    const s = setup()
+    s.clock.now = D + DAY + 4 * MIN
+    await s.r.trigger()
+    expect(s.secReqs()).toHaveLength(0)
+    expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1m')
+    expect(s.r.status().pending).toBe(0)
+
+    s.clock.now = D + DAY + 5 * MIN
+    expect(s.r.status().pending).toBe(1)
+    await s.r.trigger()
+    expect(s.secReqs()).toHaveLength(1)
+    expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1s')
+  })
+
+  it('uzun tur sürerken kapanan yeni gün (kapanış + 5 dk) sıradaki gün olur', async () => {
+    const today = D + DAY
+    let first = true
+    const s = setup({
+      days: [D - DAY, D],
+      seconds: new Map([[BTC, [D - DAY, D, today].flatMap(d => daySeconds(d))]]),
+      wrap: f => (async (input: string | URL | Request) => {
+        if (first) {
+          // D alınırken saat bugünün kapanışı + 5 dk'yı geçer; motorun 00:00 dinleyicisi gibi bugünün 1m satırı kurulur.
+          first = false
+          upsertCandles(s.db, BTC, dayMinutes(today))
+          s.clock.now = today + DAY + 5 * MIN
+          s.engine.init()
+          expect(rowOf(s.db, BTC, 'D', today)!.source).toBe('1m')
+        }
+        return f(input)
+      }) as typeof fetch,
+    })
+    await s.r.trigger()
+    expect(s.secReqs().map(u => Number(u.searchParams.get('after')))).toEqual([D + DAY, today + DAY, D])
+    for (const d of [D - DAY, D, today]) expect(rowOf(s.db, BTC, 'D', d)!.source).toBe('1s')
+  })
+
   it('tek uçuş: arka arkaya iki trigger her günü bir kez alır', async () => {
     const s = setup({ days: [D - DAY, D] })
     const a = s.r.trigger()
