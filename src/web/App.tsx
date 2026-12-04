@@ -5,7 +5,7 @@ import { Panel } from './pages/Panel.tsx'
 import { Signals } from './pages/Signals.tsx'
 import { System } from './pages/System.tsx'
 import type { InstrumentInfo } from '../shared/types.ts'
-import { parseRoute, instId, type Route, type Sym, type TabId } from './route.ts'
+import { parseRoute, instId, type Route } from './route.ts'
 import { useStream } from './useStream.ts'
 
 export function App() {
@@ -23,12 +23,13 @@ export function App() {
     getInstruments().then(setInstruments).catch(() => { /* sunucu yoksa banner gösterilir */ })
   }, [stream.connected])
 
-  const navigate = useCallback((next: Partial<{ sym: Sym; tab: TabId }>) => {
+  const navigate = useCallback((next: Partial<Route>) => {
     const r: Route = { ...route, ...next }
-    if (r.sym === route.sym && r.tab === route.tab) return
+    if (r.sym === route.sym && r.tab === route.tab && r.sig === route.sig) return
     const q = new URLSearchParams()
     if (r.sym !== 'BTC') q.set('s', r.sym)
     if (r.tab !== 'panel') q.set('t', r.tab)
+    if (r.sig !== null) q.set('sig', String(r.sig))
     const qs = q.toString()
     window.history.pushState(null, '', qs ? `?${qs}` : window.location.pathname)
     setRoute(r)
@@ -48,8 +49,16 @@ export function App() {
         onTab={tab => navigate({ tab })}
       />
       <main id="main">
-        {route.tab === 'panel' && <Panel sym={route.sym} tickSz={inst?.tickSz ?? null} stream={stream} />}
-        {route.tab === 'sinyaller' && <Signals stream={stream} />}
+        {route.tab === 'panel' && (
+          <Panel sym={route.sym} tickSz={inst?.tickSz ?? null} stream={stream} sig={route.sig} onSig={sig => navigate({ sig })} />
+        )}
+        {route.tab === 'sinyaller' && (
+          <Signals
+            stream={stream} instruments={instruments} sig={route.sig}
+            onSig={(sig, symbol) => navigate({ sig, ...(symbol ? { sym: symbol } : {}) })}
+            onShowOnPanel={(sig, symbol) => navigate({ sig, sym: symbol, tab: 'panel' })}
+          />
+        )}
         {route.tab === 'sistem' && <System stream={stream} />}
       </main>
     </>

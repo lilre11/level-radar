@@ -1,4 +1,4 @@
-import type { Signal, SignalTf, Trigger } from '../shared/signals.ts'
+import type { Signal, SignalTf, SignalUpdate, Trigger } from '../shared/signals.ts'
 import type { Candle, InstrumentInfo, LevelsPayload, GapRow, LevelFamily, StreamStatus, Tf } from '../shared/types.ts'
 
 export interface SystemStatus {
@@ -82,6 +82,12 @@ export const getSignals = (query: URLSearchParams, limit: number, beforeId?: num
   if (beforeId !== undefined) q.set('beforeId', String(beforeId))
   return request<Signal[]>(`/api/signals?${q}`)
 }
+
+export const getSignal = (id: number) => request<{ signal: Signal; updates: SignalUpdate[] }>(`/api/signals/${id}`)
+
+/** Girdim / Geçtim işareti; null = işareti kaldır. Güncellenmiş sinyali döner. */
+export const setSignalAction = (id: number, action: 'taken' | 'skipped' | null) =>
+  request<Signal>(`/api/signals/${id}/action`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ action }) })
 
 export const getSignalStats = (query: URLSearchParams) => request<SignalStats>(`/api/signals/stats?${query}`)
 

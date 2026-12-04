@@ -1,15 +1,17 @@
 import { useEffect, useLayoutEffect, useRef, useState, type FormEvent, type KeyboardEvent, type ReactNode } from 'react'
 import {
-  CandlestickSeries, createChart, CrosshairMode, LineStyle, TickMarkType,
-  type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type Time, type UTCTimestamp,
+  CandlestickSeries, createChart, createSeriesMarkers, CrosshairMode, LineStyle, TickMarkType,
+  type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
+import type { Signal } from '../../shared/signals.ts'
 import type { Candle, Tf } from '../../shared/types.ts'
 import { formatPct, formatPrice } from '../../shared/format.ts'
 import { getCandles } from '../api.ts'
-import { readChartColors, type ChartColors } from '../chart/colors.ts'
+import { cssColor, readChartColors, type ChartColors } from '../chart/colors.ts'
 import type { Band, ChartLine } from '../chart/levelsToLines.ts'
-import { mergeLiveCandle, toBar, type Bar } from '../chart/liveMerge.ts'
+import { mergeLiveCandle, toBar, TR_OFFSET_S, type Bar } from '../chart/liveMerge.ts'
 import { parsePrice } from '../chart/parsePrice.ts'
+import { signalMarkers } from '../chart/signalOverlays.ts'
 import { ZoneBands } from '../chart/zoneBands.ts'
 
 const CANDLE_LIMIT = 500
@@ -26,13 +28,13 @@ const pad2 = (n: number) => String(n).padStart(2, '0')
 // Bar.time zaten TSİ'ye kaydırılmış saniye; grafiğe verirken yalnızca tür daraltılır.
 const lwc = (b: Bar) => b as CandlestickData<UTCTimestamp>
 
-function barTimeLabel(t: number, tf: Tf): string {
+export function barTimeLabel(t: number, tf: Tf): string {
   const d = new Date(t * 1000)
   const date = `${pad2(d.getUTCDate())}.${pad2(d.getUTCMonth() + 1)}.${String(d.getUTCFullYear()).slice(2)}`
   return tf === '1d' ? `${DAYS[d.getUTCDay()]} ${date}` : `${DAYS[d.getUTCDay()]} ${date} ${pad2(d.getUTCHours())}:${pad2(d.getUTCMinutes())}`
 }
 
-function tickLabel(t: number, type: TickMarkType): string {
+export function tickLabel(t: number, type: TickMarkType): string {
   const d = new Date(t * 1000)
   switch (type) {
     case TickMarkType.Year: return String(d.getUTCFullYear())
@@ -47,6 +49,10 @@ interface Props {
   tickSz: number
   lines: ChartLine[]
   bands: Band[]
+  /** Ok işaretçileri için gönderilmiş sinyaller (hepsi aynı sembolün). */
+  signals: Signal[]
+  /** Bir sinyal işaretçisine tıklanınca (yeni seviye penceresi açılmaz). */
+  onSignalClick: (id: number) => void
   live: { candle: Candle; closed: boolean } | undefined
   /** Her değişimde (sunucuda biten yakalama) mumlar yerinde yeniden yüklenir. */
   reloadKey: number
@@ -62,12 +68,15 @@ interface Pop { x: number; y: number }
 const POP_W = 296
 const POP_H = 200
 
-export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, children }: Props) {
+export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, live, reloadKey, onAdd, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
   const seriesRef = useRef<ISeriesApi<'Candlestick'> | null>(null)
   const bandsRef = useRef<ZoneBands | null>(null)
+  const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
+  const onSignalClickRef = useRef(onSignalClick)
+  onSignalClickRef.current = onSignalClick
   const colorsRef = useRef<ChartColors | null>(null)
   const priceLines = useRef(new Map<string, { line: IPriceLine; sig: string }>())
   const ghostRef = useRef<IPriceLine | null>(null)
@@ -118,6 +127,7 @@ export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, ch
     })
     const zb = new ZoneBands()
     series.attachPrimitive(zb)
+    markersRef.current = createSeriesMarkers(series, [])
     chartRef.current = chart
     seriesRef.current = series
     bandsRef.current = zb
@@ -129,6 +139,9 @@ export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, ch
     })
     chart.subscribeClick(p => {
       if (!p.point) return
+      // Sinyal işaretçisi: seçimi değiştirir, "yeni seviye" penceresi açılmaz.
+      const hit = p.hoveredInfo?.objectId ?? p.hoveredObjectId
+      if (typeof hit === 'string' && /^\d+$/.test(hit)) { onSignalClickRef.current(Number(hit)); return }
       const price = series.coordinateToPrice(p.point.y)
       if (price === null || price <= 0) return
       const t = tickRef.current
@@ -144,6 +157,7 @@ export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, ch
       chartRef.current = null
       seriesRef.current = null
       bandsRef.current = null
+      markersRef.current = null
       ghostRef.current = null
       lines.clear()
     }
@@ -218,6 +232,15 @@ export function Chart({ symbol, tickSz, lines, bands, live, reloadKey, onAdd, ch
   useEffect(() => {
     bandsRef.current?.set(bands, colorsRef.current!.band)
   }, [bands])
+
+  // Sinyal okları: renkler CSS ifadesi olarak gelir, grafiğe rgb olarak verilir.
+  useEffect(() => {
+    const rgb = new Map<string, string>()
+    markersRef.current?.setMarkers(signalMarkers(signals, tf, TR_OFFSET_S * 1000).map(m => {
+      if (!rgb.has(m.color)) rgb.set(m.color, cssColor(m.color))
+      return { ...m, color: rgb.get(m.color)! }
+    }))
+  }, [signals, tf])
 
   // Açılır penceredeki fiyata uyan "yeni" kılavuz çizgisi.
   const ghostPrice = pop ? parsePrice(popPrice) : NaN

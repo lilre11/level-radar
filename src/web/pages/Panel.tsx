@@ -1,22 +1,32 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { Signal } from '../../shared/signals.ts'
+import { formatTR } from '../../shared/format.ts'
 import type { LevelFamily, LevelsPayload } from '../../shared/types.ts'
-import { addManualLevel, deleteManualLevel, getLevels } from '../api.ts'
-import { FAMILIES, readChartColors } from '../chart/colors.ts'
-import { levelsToLines, zonesToBands, type EnabledFamilies, type LineColors } from '../chart/levelsToLines.ts'
+import { addManualLevel, deleteManualLevel, getLevels, getSignal, getSignals } from '../api.ts'
+import { cssColor, FAMILIES, readChartColors } from '../chart/colors.ts'
+import { levelsToLines, zonesToBands, type ChartLine, type EnabledFamilies, type LineColors } from '../chart/levelsToLines.ts'
+import { signalLines } from '../chart/signalOverlays.ts'
 import { Chart } from '../components/Chart.tsx'
 import { NearbyLevels } from '../components/NearbyLevels.tsx'
 import { instId, type Sym } from '../route.ts'
-import type { StreamState } from '../useStream.ts'
+import { applySignalEvent, DEFAULT_FILTER, triggerLabel } from '../signalFormat.ts'
+import { onSignalEvent, type StreamState } from '../useStream.ts'
 
 interface Props {
   sym: Sym
   tickSz: number | null
   stream: StreamState
+  /** Seçili sinyal kimliği (`?sig=`); null = seçim yok. */
+  sig: number | null
+  onSig: (sig: number | null) => void
 }
+
+/** Grafikte işaretlenecek en fazla sinyal (sunucu sayfa sınırı). */
+const MARKER_LIMIT = 200
 
 const ALL_ON: EnabledFamilies = { daily: true, weekly: true, monthly: true, npoc: true, vwap: true, va: true, manual: true }
 
-export function Panel({ sym, tickSz, stream }: Props) {
+export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
   const id = instId(sym)
   const streamed = stream.levels[id]
   const [levels, setLevels] = useState<LevelsPayload | null>(null)
@@ -41,10 +51,42 @@ export function Panel({ sym, tickSz, stream }: Props) {
     return () => { off = true }
   }, [id, stream.connected]) // eslint-disable-line react-hooks/exhaustive-deps -- akış seviyeleri ayrı etkiyle işlenir
 
+  // Gönderilmiş sinyaller (ok işaretçileri): sembol / yeniden bağlanma değişince yüklenir, canlı olaylarla güncellenir.
+  const [signals, setSignals] = useState<Signal[]>([])
+  const signalFilter = useMemo(() => ({ ...DEFAULT_FILTER, symbol: id }), [id])
+  useEffect(() => {
+    let off = false
+    setSignals([])
+    getSignals(new URLSearchParams({ sent: 'sent', symbol: id }), MARKER_LIMIT)
+      .then(rows => { if (!off) setSignals(rows) })
+      .catch(() => { /* işaretçiler yoksa grafik yine çalışır */ })
+    return () => { off = true }
+  }, [id, stream.catchupSeq])
+  useEffect(() => onSignalEvent(ev => setSignals(r => applySignalEvent(r, ev, signalFilter, false))), [signalFilter])
+
+  // Seçili sinyal (`?sig=`): giriş / SL / TP çizgileri için tek sinyal getirilir; başka sembolün sinyali çizilmez.
+  const [selected, setSelected] = useState<{ id: number; signal: Signal | null } | null>(null)
+  useEffect(() => {
+    if (sig === null) { setSelected(null); return }
+    let off = false
+    getSignal(sig)
+      .then(r => { if (!off) setSelected({ id: sig, signal: r.signal }) })
+      .catch(() => { if (!off) setSelected({ id: sig, signal: null }) })
+    return () => { off = true }
+  }, [sig])
+  const selectedSignal = sig !== null && selected?.id === sig ? selected.signal : null
+  const sigLines = useMemo<ChartLine[]>(() => {
+    if (!selectedSignal || selectedSignal.symbol !== id) return []
+    return signalLines(selectedSignal).map(l => ({
+      price: l.price, title: l.title, color: cssColor(l.color), style: l.style, key: `sig:${l.title}`, axisLabel: true,
+    }))
+  }, [selectedSignal, id])
+
   const payload = levels?.symbol === id ? levels : null
   const price = stream.prices[id]?.last ?? payload?.price ?? null
 
-  const lines = useMemo(() => payload ? levelsToLines(payload, enabled, colors) : [], [payload, enabled, colors])
+  const levelLines = useMemo(() => payload ? levelsToLines(payload, enabled, colors) : [], [payload, enabled, colors])
+  const lines = useMemo(() => [...levelLines, ...sigLines], [levelLines, sigLines])
   const bands = useMemo(() => payload ? zonesToBands(payload, enabled) : [], [payload, enabled])
   const counts = useMemo(() => {
     const c = Object.fromEntries(FAMILIES.map(f => [f.id, 0])) as Record<LevelFamily, number>
@@ -81,18 +123,39 @@ export function Panel({ sym, tickSz, stream }: Props) {
   return (
     <section className="panel" role="tabpanel" id="page-panel" aria-labelledby="tab-panel">
       <h1 className="sr-only">Panel</h1>
-      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} live={stream.lastCandle[id]} reloadKey={stream.catchupSeq} onAdd={add}>
-        <div className="families" role="group" aria-labelledby="fam-title">
-          <span className="families-title" id="fam-title">Seviye aileleri</span>
-          {FAMILIES.map(f => (
-            <button key={f.id} type="button" className="fam" aria-pressed={enabled[f.id]}
-              style={{ '--fc': `var(--fam-${f.id})` } as React.CSSProperties}
-              onClick={() => setEnabled(e => ({ ...e, [f.id]: !e[f.id] }))}>
-              <span className="sw" aria-hidden="true" />
-              <span className="lbl">{f.name}</span>
-              <span className="cnt num">{counts[f.id]}</span>
-            </button>
-          ))}
+      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} signals={signals} onSignalClick={onSig}
+        live={stream.lastCandle[id]} reloadKey={stream.catchupSeq} onAdd={add}>
+        <div className="chart-foot">
+          {sig !== null && (
+            <div className="sel-strip" role="status">
+              {selected?.id !== sig
+                ? <span>Seçili sinyal yükleniyor…</span>
+                : !selectedSignal
+                  ? <span>Seçili sinyal bulunamadı.</span>
+                  : selectedSignal.symbol !== id
+                    ? <span>Seçili sinyal başka sembolün; çizgileri o sembolün grafiğinde görünür.</span>
+                    : (
+                      <span>
+                        <span className={`dir ${selectedSignal.direction}`}>{selectedSignal.direction === 'long' ? '▲ Long' : '▼ Short'}</span>
+                        {' '}{selectedSignal.tf} · {triggerLabel(selectedSignal.trigger)} · <span className="num">{formatTR(selectedSignal.ts)}</span> TSİ
+                        <span className="sel-note"> · giriş, SL ve TP çizgileri grafikte</span>
+                      </span>
+                    )}
+              <button type="button" className="btn btn-ghost" onClick={() => onSig(null)}>Seçimi kaldır</button>
+            </div>
+          )}
+          <div className="families" role="group" aria-labelledby="fam-title">
+            <span className="families-title" id="fam-title">Seviye aileleri</span>
+            {FAMILIES.map(f => (
+              <button key={f.id} type="button" className="fam" aria-pressed={enabled[f.id]}
+                style={{ '--fc': `var(--fam-${f.id})` } as React.CSSProperties}
+                onClick={() => setEnabled(e => ({ ...e, [f.id]: !e[f.id] }))}>
+                <span className="sw" aria-hidden="true" />
+                <span className="lbl">{f.name}</span>
+                <span className="cnt num">{counts[f.id]}</span>
+              </button>
+            ))}
+          </div>
         </div>
       </Chart>
       <NearbyLevels payload={payload} error={levelsErr} enabled={enabled} price={price} tickSz={tickSz} onAdd={add} onDelete={del} />

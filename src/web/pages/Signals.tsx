@@ -1,11 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import type { Signal } from '../../shared/signals.ts'
+import type { InstrumentInfo } from '../../shared/types.ts'
 import { getSignals, getSignalSettings, getSignalStats, type SignalStats } from '../api.ts'
 import { PositionForm } from '../components/PositionForm.tsx'
+import { SignalDrawer } from '../components/SignalDrawer.tsx'
 import { BreakdownTable, SignalStatsStrip } from '../components/SignalStats.tsx'
 import { SignalTable } from '../components/SignalTable.tsx'
+import { SYMBOLS, type Sym } from '../route.ts'
 import {
-  applySignalEvent, DEFAULT_FILTER, matchesClientFilter, signalQuery, type SignalEvent, type SignalFilter,
+  applySignalEvent, DEFAULT_FILTER, matchesClientFilter, signalQuery, symbolShort, type SignalEvent, type SignalFilter,
 } from '../signalFormat.ts'
 import { onSignalEvent, type StreamState } from '../useStream.ts'
 
@@ -15,7 +18,19 @@ const STATS_DEBOUNCE_MS = 1500
 
 const SCOPES: Array<{ id: SignalFilter['scope']; label: string }> = [{ id: 'all', label: 'Hepsi' }, { id: 'mine', label: 'Girdiklerim' }]
 
-export function Signals({ stream }: { stream: StreamState }) {
+interface Props {
+  stream: StreamState
+  instruments: InstrumentInfo[]
+  /** Seçili sinyal (`?sig=`); null = çekmece kapalı. */
+  sig: number | null
+  /** Seçimi değiştirir; sembol verilirse üst çubuk sembolü de ona geçer (Panel çizgileri doğru grafikte görünsün). */
+  onSig: (sig: number | null, sym?: Sym) => void
+  onShowOnPanel: (sig: number, sym: Sym) => void
+}
+
+const toSym = (instId: string): Sym | undefined => SYMBOLS.find(s => s === symbolShort(instId))
+
+export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Props) {
   const [filter, setFilter] = useState<SignalFilter>(DEFAULT_FILTER)
   /** Sunucudaki güncel parametre sürümü; okunana (ya da okunamayana) kadar liste ve istatistik yüklenmez. */
   const [currentVersion, setCurrentVersion] = useState<number | null>(null)
@@ -28,8 +43,6 @@ export function Signals({ stream }: { stream: StreamState }) {
   const [stats, setStats] = useState<SignalStats | null>(null)
   const [statsFailed, setStatsFailed] = useState(false)
   const [statsTick, setStatsTick] = useState(0)
-  // Task 15 (ayrıntı çekmecesi) bu kimliği tüketecek.
-  const [selectedId, setSelectedId] = useState<number | null>(null)
 
   const listQuery = signalQuery(filter).toString()
   const statsQuery = signalQuery(filter, true).toString()
@@ -119,6 +132,15 @@ export function Signals({ stream }: { stream: StreamState }) {
   const visible = useMemo(() => rows.filter(s => matchesClientFilter(s, filter)), [rows, filter])
   const nSent = visible.filter(s => s.sent).length
 
+  const select = useCallback((id: number) => onSig(id, toSym(rowsRef.current.find(r => r.id === id)?.symbol ?? '')), [onSig])
+  const at = visible.findIndex(s => s.id === sig)
+  const step = (d: -1 | 1) => { const n = visible[at + d]; if (n) select(n.id) }
+  // Girdim/Geçtim değişince satır yerinde güncellenir (Girdiklerim kapsamında düşebilir) ve istatistik yenilenir.
+  const marked = useCallback((s: Signal) => {
+    setRows(r => applySignalEvent(r, { kind: 'new', signal: s }, filterRef.current, hasMoreRef.current))
+    setStatsTick(t => t + 1)
+  }, [])
+
   const scopeKeys = (e: KeyboardEvent) => {
     if (e.key !== 'ArrowRight' && e.key !== 'ArrowLeft') return
     e.preventDefault()
@@ -128,7 +150,7 @@ export function Signals({ stream }: { stream: StreamState }) {
   }
 
   return (
-    <section className="page sg" role="tabpanel" id="page-sinyaller" aria-labelledby="tab-sinyaller">
+    <section className={`page sg${sig !== null ? ' has-drawer' : ''}`} role="tabpanel" id="page-sinyaller" aria-labelledby="tab-sinyaller">
       <div className="sg-main">
         <div className="sg-head">
           <div className="sg-title">
@@ -159,12 +181,22 @@ export function Signals({ stream }: { stream: StreamState }) {
         <SignalStatsStrip totals={stats?.totals ?? null} failed={statsFailed} />
         <BreakdownTable stats={stats} />
         <SignalTable
-          rows={visible} selectedId={selectedId} onSelect={setSelectedId}
+          rows={visible} selectedId={sig} onSelect={select}
           filter={filter} onFilter={patch} nSent={nSent} nCandidates={visible.length - nSent}
           hasMore={hasMore} loading={loading} failed={listFailed} onMore={more}
         />
         <PositionForm />
       </div>
+      {sig !== null && (
+        <SignalDrawer
+          id={sig} tickSzOf={symbol => instruments.find(i => i.instId === symbol)?.tickSz ?? null}
+          onClose={() => onSig(null)}
+          onPrev={at > 0 ? () => step(-1) : undefined}
+          onNext={at >= 0 && at < visible.length - 1 ? () => step(1) : undefined}
+          onShowOnPanel={s => { const sym = toSym(s.symbol); if (sym) onShowOnPanel(s.id, sym) }}
+          onChange={marked}
+        />
+      )}
     </section>
   )
 }

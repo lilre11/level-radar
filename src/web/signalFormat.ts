@@ -18,6 +18,45 @@ export const REASON_LABEL: Record<Reason, string> = {
   sl_too_wide: 'SL > %3', no_target: 'hedef yok', data_gap: 'veri boşluğu',
 }
 
+/** Gönderilmeme gerekçeleri (çekmecede uzun biçim). */
+export const REASON_LONG: Record<Reason, string> = {
+  filtered: 'TP1 brüt R değeri 1,5’in altında',
+  low_score: 'Güven puanı eşiğin (50) altında',
+  conflict: 'Aynı kapanışta zıt yönde aday vardı; ikisi de gönderilmedi',
+  dedup: 'Son 4 saatte ortak seviyeli, aynı yönde gönderilmiş sinyal vardı',
+  sl_too_wide: 'Stop mesafesi %3’ten büyük',
+  no_target: 'Sinyal yönünde hedef bölge yok',
+  data_gap: 'Tetik anında veri boşluğu vardı',
+}
+
+/** Fiyatın giriş/SL'ye göre R çarpanı (SL = −1, giriş = 0). */
+export function priceToR(s: Pick<Signal, 'direction' | 'entry' | 'sl'>, price: number): number {
+  return s.direction === 'long' ? (price - s.entry) / (s.entry - s.sl) : (s.entry - price) / (s.sl - s.entry)
+}
+
+const SCORE_LABEL: Record<string, string> = {
+  families: 'Bölgedeki ek aile',
+  htf: 'Haftalık veya aylık/yıllık aile',
+  tf4h: 'Tetik zaman dilimi 4h',
+  liq: 'Süpürülen tarafta likidasyon ≥ 1 M$ (60 dk)',
+  funding: 'Funding kalabalık aleyhine aşırı',
+  volume: 'Tetik mumunda hacim ≥ 2 × ort.',
+  taker: 'Alıcı payı yönle uyumlu (≥ %55)',
+  macro: '±30 dk makro olay',
+}
+
+/** Puan bileşeni etiketi (spec §10.5); bilinmeyen anahtar olduğu gibi döner. */
+export function scorePartLabel(key: string, trigger: Trigger): string {
+  if (key === 'trigger') return `Tetik: ${TRIGGER_LABEL[trigger]}`
+  if (key === 'oi') return trigger === 'breakout' ? 'OI artışı ≥ %0,5 (30 dk)' : 'OI düşüşü ≥ %0,5 (30 dk)'
+  return SCORE_LABEL[key] ?? key
+}
+
+/** '+25' / '0' / '−15' */
+export function formatPoints(n: number): string {
+  return n > 0 ? `+${n}` : n < 0 ? `${MINUS}${-n}` : '0'
+}
+
 export const stateLabel = (s: SignalState): string => STATE_LABEL[s]
 export const triggerLabel = (t: Trigger): string => TRIGGER_LABEL[t]
 export const reasonLabel = (r: Reason): string => REASON_LABEL[r]
