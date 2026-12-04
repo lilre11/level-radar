@@ -1,8 +1,10 @@
 import type { DatabaseSync } from 'node:sqlite'
 
+export type ProfileSession = 'D' | 'W' | 'M' | 'Y'
+
 export interface ProfileRow {
   symbol: string
-  session: 'D' | 'W' | 'M'
+  session: ProfileSession
   sessionStart: number
   rowSize: number
   poc: number
@@ -12,22 +14,22 @@ export interface ProfileRow {
 }
 
 interface ProfileDbRow {
-  symbol: string; session: 'D' | 'W' | 'M'; session_start: number; row_size: number
+  symbol: string; session: ProfileSession; session_start: number; row_size: number
   poc: number; vah: number; val: number; touched_at: number | null
 }
 
-export function upsertProfile(db: DatabaseSync, r: ProfileRow): void {
+export function upsertProfile(db: DatabaseSync, r: ProfileRow, source: '1m' | '1h' = '1m'): void {
   db.prepare(`
-    INSERT INTO profiles (symbol, session, session_start, row_size, poc, vah, val, touched_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+    INSERT INTO profiles (symbol, session, session_start, row_size, poc, vah, val, touched_at, source)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
     ON CONFLICT (symbol, session, session_start) DO UPDATE SET
       row_size = excluded.row_size, poc = excluded.poc, vah = excluded.vah, val = excluded.val,
-      touched_at = excluded.touched_at`)
-    .run(r.symbol, r.session, r.sessionStart, r.rowSize, r.poc, r.vah, r.val, r.touchedAt)
+      touched_at = excluded.touched_at, source = excluded.source`)
+    .run(r.symbol, r.session, r.sessionStart, r.rowSize, r.poc, r.vah, r.val, r.touchedAt, source)
 }
 
 /** sessionStart ≥ sinceTs olan profiller, oturum başlangıcına göre artan. */
-export function listProfiles(db: DatabaseSync, symbol: string, session: 'D' | 'W' | 'M', sinceTs: number): ProfileRow[] {
+export function listProfiles(db: DatabaseSync, symbol: string, session: ProfileSession, sinceTs: number): ProfileRow[] {
   const rows = db.prepare(
     `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
      FROM profiles WHERE symbol = ? AND session = ? AND session_start >= ? ORDER BY session_start`,
@@ -38,7 +40,7 @@ export function listProfiles(db: DatabaseSync, symbol: string, session: 'D' | 'W
   }))
 }
 
-export function markTouched(db: DatabaseSync, symbol: string, session: 'D' | 'W' | 'M', sessionStart: number, ts: number): void {
+export function markTouched(db: DatabaseSync, symbol: string, session: ProfileSession, sessionStart: number, ts: number): void {
   db.prepare('UPDATE profiles SET touched_at = MIN(COALESCE(touched_at, ?), ?) WHERE symbol = ? AND session = ? AND session_start = ?')
     .run(ts, ts, symbol, session, sessionStart)
 }

@@ -12,6 +12,8 @@ export interface NpocLimits {
 }
 
 type Session = 'D' | 'W' | 'M'
+/** Yalnızca D/W/M profil satırı (Y derin seviyedir, nPOC izleyicisine girmez). */
+export type NpocProfileRow = ProfileRow & { session: Session }
 const SESSIONS: Session[] = ['D', 'W', 'M']
 const TF: Record<Session, Tf> = { D: '1d', W: '1w', M: '1M' }
 const KIND: Record<Session, LevelKind> = { D: 'NPOC_D', W: 'NPOC_W', M: 'NPOC_M' }
@@ -76,14 +78,14 @@ export class NpocTracker {
   }
 
   /** Biten oturumların dokunulmamış POC'larından [l, h] içinde kalanları işaretler ve döndürür. */
-  onForming(h: number, l: number, ts: number): ProfileRow[] {
-    const touched: ProfileRow[] = []
+  onForming(h: number, l: number, ts: number): NpocProfileRow[] {
+    const touched: NpocProfileRow[] = []
     for (const session of SESSIONS) {
       for (const p of listProfiles(this.db, this.inst.instId, session, 0)) {
         if ((p.touchedAt !== null && p.touchedAt <= ts) || tfEnd(p.sessionStart, TF[session]) > ts) continue
         if (l <= p.poc && p.poc <= h) {
           markTouched(this.db, p.symbol, session, p.sessionStart, ts)
-          touched.push({ ...p, touchedAt: ts })
+          touched.push({ ...p, session, touchedAt: ts })
         }
       }
     }
@@ -91,7 +93,7 @@ export class NpocTracker {
   }
 
   /** Kayıtlı 1m mumun H/L'siyle de dokunuşu işaretler (onForming ile aynı; tekrar çağrıya dayanıklı). */
-  onStored(h: number, l: number, ts: number): ProfileRow[] {
+  onStored(h: number, l: number, ts: number): NpocProfileRow[] {
     return this.onForming(h, l, ts)
   }
 

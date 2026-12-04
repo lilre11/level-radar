@@ -17,7 +17,7 @@ describe('openDb', () => {
       a.close()
       const b = openDb(path)
       const rows = b.prepare('SELECT version FROM schema_version').all()
-      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }])
+      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
       b.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -39,7 +39,7 @@ describe('openDb', () => {
       old.close()
       const db = openDb(path)
       expect(db.prepare('SELECT source FROM profiles').all()).toEqual([{ source: '1m' }])
-      expect(db.prepare('SELECT MAX(version) AS v FROM schema_version').get()).toEqual({ v: 3 })
+      expect(db.prepare('SELECT MAX(version) AS v FROM schema_version').get()).toEqual({ v: 4 })
       db.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })

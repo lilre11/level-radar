@@ -1,5 +1,5 @@
 import type { Candle } from '../../src/shared/types.ts'
-import { MIN } from '../../src/shared/time.ts'
+import { HOUR, MIN } from '../../src/shared/time.ts'
 
 /** 1m aralıklı mumlar; varsayılan o=h=l=c=100, volCoin=1, volQuote=1. */
 export function makeCandles(startTs: number, n: number, f?: (i: number) => Partial<Candle>): Candle[] {
@@ -36,4 +36,15 @@ export function seededCandles(startTs: number, n: number, seed: number): Candle[
       takerBuyCoin: null, takerCoverage: null,
     }
   })
+}
+
+/** 1H aralıklı mumlar; varsayılan o=h=l=c=100, volCoin=1, volQuote=1. */
+export function makeHourlyCandles(startTs: number, n: number, f?: (i: number) => Partial<Candle>): Candle[] {
+  return Array.from({ length: n }, (_, i) => ({
+    ts: startTs + i * HOUR,
+    o: 100, h: 100, l: 100, c: 100,
+    volCoin: 1, volQuote: 1,
+    takerBuyCoin: null, takerCoverage: null,
+    ...f?.(i),
+  }))
 }
