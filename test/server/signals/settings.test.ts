@@ -82,4 +82,15 @@ describe('sinyal ayarları', () => {
     expect(JSON.parse(getParamVersion(old, oldVersion)!).profile).toBeUndefined()
     expect(currentParamVersion(old, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(oldVersion + 1)
   })
+
+  it('currentParamVersion: derin kaynak işareti ve levels.deep sürüme girer', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)
+    const json = getParamVersion(db, v1)!
+    expect(json).toContain('"deep":"1h-v1"')
+    expect(JSON.parse(json).levels.deep).toEqual({ maxDistancePct: 15 })
+    const far = { ...DEFAULT_LEVEL_SETTINGS, deep: { maxDistancePct: 20 } }
+    expect(currentParamVersion(db, far, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1 + 1)
+  })
 })

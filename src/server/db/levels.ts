@@ -40,6 +40,18 @@ export function listProfiles(db: DatabaseSync, symbol: string, session: ProfileS
   }))
 }
 
+/** Oturumun ts'ye kadar dokunulmamış profilleri (touched_at yok ya da ts'den sonra), oturum başlangıcına göre artan. */
+export function listUntouchedProfiles(db: DatabaseSync, symbol: string, session: ProfileSession, ts: number): ProfileRow[] {
+  const rows = db.prepare(
+    `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
+     FROM profiles WHERE symbol = ? AND session = ? AND (touched_at IS NULL OR touched_at > ?) ORDER BY session_start`,
+  ).all(symbol, session, ts) as unknown as ProfileDbRow[]
+  return rows.map(r => ({
+    symbol: r.symbol, session: r.session, sessionStart: r.session_start, rowSize: r.row_size,
+    poc: r.poc, vah: r.vah, val: r.val, touchedAt: r.touched_at,
+  }))
+}
+
 export function markTouched(db: DatabaseSync, symbol: string, session: ProfileSession, sessionStart: number, ts: number): void {
   db.prepare('UPDATE profiles SET touched_at = MIN(COALESCE(touched_at, ?), ?) WHERE symbol = ? AND session = ? AND session_start = ?')
     .run(ts, ts, symbol, session, sessionStart)

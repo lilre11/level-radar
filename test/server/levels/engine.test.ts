@@ -2,10 +2,12 @@ import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
-import { addManualLevel, listProfiles } from '../../../src/server/db/levels.ts'
+import { addManualLevel, listProfiles, upsertProfile } from '../../../src/server/db/levels.ts'
 import { Bus } from '../../../src/server/bus.ts'
 import { LevelEngine, DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
+import { deepReadyKey } from '../../../src/server/levels/deep.ts'
 import { makeCandles } from '../../helpers/candles.ts'
+import { seedDeep } from '../../helpers/deep.ts'
 import { DAY, HOUR, MIN } from '../../../src/shared/time.ts'
 import type { Candle, LevelsPayload } from '../../../src/shared/types.ts'
 
@@ -203,5 +205,105 @@ describe('LevelEngine', () => {
     bus.on('levels:update', () => { n++ })
     bus.emit('candle1m:stored', { symbol: SYM, candle: makeCandles(NOW, 1)[0]!, live: true })
     expect(n).toBe(0)
+  })
+})
+
+describe('LevelEngine: derin seviyeler', () => {
+  const NML_OCT = `NML:${Date.UTC(2026, 9, 1)}`
+  const NML_AUG = `NML:${Date.UTC(2026, 7, 1)}`
+  /** seedDeep + asOf'ta 55.000'de tek 1m mum (fiyat; derin düşükleri kesmez). */
+  function deepSetup() {
+    const db = openDb(':memory:')
+    const bus = new Bus()
+    const { asOf } = seedDeep(db, SYM)
+    upsertCandles(db, SYM, makeCandles(asOf, 1, () => ({ o: 55000, h: 55000, l: 55000, c: 55000 })))
+    let now = asOf + MIN
+    const engine = new LevelEngine({ db, bus, instruments: [inst], now: () => now })
+    engine.start()
+    return { db, bus, engine, asOf, setNow: (t: number) => { now = t } }
+  }
+  const ids = (p: LevelsPayload) => p.levels.map(l => l.id)
+
+  it('derin seviye yükte ve bölgede', () => {
+    const { engine } = deepSetup()
+    engine.init()
+    const p = engine.get(SYM)
+    expect(p.price).toBe(55000)
+    expect(p.levels.find(l => l.id === NML_OCT)).toMatchObject({ kind: 'NML', family: 'monthly', price: 51500 })
+    expect(ids(p)).toContain(NML_AUG)
+    expect(p.zones.some(z => z.members.some(m => m.id === NML_OCT))).toBe(true)
+  })
+
+  it('derin seviyeye dokunuş bir kez level:touch yayar', () => {
+    const { bus, engine, asOf } = deepSetup()
+    engine.init()
+    const touches: Array<{ id: string; label: string }> = []
+    bus.on('level:touch', t => touches.push({ id: t.level.id, label: t.level.label }))
+    const c = { ...makeCandles(asOf + MIN, 1)[0]!, o: 55000, h: 55000, l: 51400, c: 51600 }
+    bus.emit('candle1m:forming', { symbol: SYM, candle: c })
+    bus.emit('candle1m:forming', { symbol: SYM, candle: { ...c, c: 51450 } })
+    expect(touches.filter(t => t.id === NML_OCT)).toEqual([{ id: NML_OCT, label: 'Ay D 2026-10' }])
+    engine.recompute(SYM) // now aynı
+    expect(ids(engine.get(SYM))).not.toContain(NML_OCT)
+    expect(ids(engine.get(SYM))).toContain(NML_AUG)
+  })
+
+  it('yaşlanmış 1m H oturumu canlıda dokunulunca emekli olur', () => {
+    const { db, bus, engine, asOf } = deepSetup()
+    const start = Date.UTC(2026, 2, 2) // pazartesi; 182 günden eski
+    upsertProfile(db, { symbol: SYM, session: 'W', sessionStart: start, rowSize: 10, poc: 48000, vah: 48100, val: 47900, touchedAt: null }, '1m')
+    engine.init()
+    const id = `NPOC_W:${start}`
+    expect(engine.get(SYM).levels.find(l => l.id === id)).toMatchObject({ kind: 'NPOC_W', family: 'npoc', price: 48000 })
+    const touched: string[] = []
+    bus.on('level:touch', t => touched.push(t.level.id))
+    const c = { ...makeCandles(asOf + MIN, 1)[0]!, o: 55000, h: 55000, l: 47900, c: 48500 }
+    bus.emit('candle1m:forming', { symbol: SYM, candle: c })
+    bus.emit('candle1m:forming', { symbol: SYM, candle: { ...c, c: 48200 } })
+    expect(touched.filter(x => x === id)).toHaveLength(1)
+    expect(listProfiles(db, SYM, 'W', start).find(p => p.sessionStart === start)!.touchedAt).toBe(asOf + MIN)
+    engine.recompute(SYM)
+    expect(ids(engine.get(SYM))).not.toContain(id)
+  })
+
+  it("kapalıyken gelen dokunuş init'te işlenir", () => {
+    const { db, engine, asOf, setNow } = deepSetup()
+    engine.init()
+    expect(ids(engine.get(SYM))).toContain(NML_OCT)
+    upsertCandles(db, SYM, makeCandles(asOf + 5 * MIN, 1, () => ({ o: 55000, h: 55000, l: 51400, c: 55000 })))
+    setNow(asOf + 10 * MIN)
+    engine.init()
+    expect(ids(engine.get(SYM))).not.toContain(NML_OCT)
+    expect(ids(engine.get(SYM))).toContain(NML_AUG)
+  })
+
+  it('deep içermeyen kayıtlı ayar varsayılanla birleşir', () => {
+    const { db, engine } = deepSetup()
+    kvSet(db, 'levelSettings', { ...DEFAULT_LEVEL_SETTINGS, deep: undefined })
+    expect(engine.settings().deep.maxDistancePct).toBe(15)
+    engine.init()
+    expect(ids(engine.get(SYM))).toContain(NML_OCT)
+  })
+
+  it('sources.monthly kapalıyken NML yok', () => {
+    const { db, engine } = deepSetup()
+    kvSet(db, 'levelSettings', { ...DEFAULT_LEVEL_SETTINGS, sources: { ...DEFAULT_LEVEL_SETTINGS.sources, monthly: false } })
+    engine.init()
+    expect(engine.get(SYM).levels.some(l => l.kind === 'NML')).toBe(false)
+  })
+
+  it('refreshDeep: hazır olunca kurar ve yeniden hesaplar; deepFor bilinmeyen sembolde hata', () => {
+    const { db, bus, engine } = deepSetup()
+    kvSet(db, deepReadyKey(SYM), false)
+    engine.init()
+    expect(ids(engine.get(SYM))).not.toContain(NML_OCT)
+    kvSet(db, deepReadyKey(SYM), true)
+    let n = 0
+    bus.on('levels:update', () => { n++ })
+    engine.refreshDeep(SYM)
+    expect(n).toBe(1)
+    expect(ids(engine.get(SYM))).toContain(NML_OCT)
+    expect(engine.deepFor(SYM)).toBeDefined()
+    expect(() => engine.deepFor('XYZ')).toThrow(/XYZ/)
   })
 })

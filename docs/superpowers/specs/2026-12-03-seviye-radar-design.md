@@ -211,6 +211,9 @@ Her seviye bir **aileye** aittir.
 | VWAP | Günlük ve haftalık çapalı VWAP (hareketli) |
 | Değer alanı | Önceki günün VAH/VAL'i |
 | Manuel | Kullanıcının elle eklediği seviyeler |
+| Derin (Aylık/Yıllık, nPOC, Değer alanı ailelerinde) | 2020'den 1H mumlarla: dokunulmamış eski ay/yıl yüksek/düşükleri (NMH/NML, NYH/NYL), yaş sınırının gerisindeki haftalık/aylık nPOC'lar, yıllık nPOC (NPOC_Y), geçen yılın VAH/VAL'i |
+
+Derin seviyeler kendi ailelerinin anahtarıyla açılıp kapanır, fiyatın ±%15'i içinde (`deep.maxDistancePct`) ve yalnızca sembolün 1H geri doldurması 2020'ye ulaştıktan sonra listelenir; canlı 1m mum dokununca emekli olur, sinyal anlık görüntüsü mum açılışındaki durumu kullanır. Ayrıntılar: [Derin seviyeler tasarımı](2026-12-04-derin-seviyeler-design.md).
 
 - Her kaynak arayüzden açılıp kapatılabilir.
 - nPOC'lar varsayılan olarak fiyatın ±%8'i içinde ve şu yaşa kadar dikkate alınır: günlük 30 gün, haftalık 26 hafta, aylık 12 ay (öneri; ayarlanabilir).

@@ -137,7 +137,9 @@ export class SignalEngine {
 
     const atr = atrWilder(bars, 14)
     const tolTf = zoneTolerance(bar.c, atr, ls.confluencePct, ls.atrMult)
-    const snap = snapshotAt({ db: this.db, symbol, inst, tracker: this.levels.trackerFor(symbol), settings: ls }, openTs, end)
+    const snap = snapshotAt({
+      db: this.db, symbol, inst, tracker: this.levels.trackerFor(symbol), deep: this.levels.deepFor(symbol), settings: ls,
+    }, openTs, end)
     const reactionTf = ss.timeframes.includes(tf)
 
     const hits: TriggerHit[] = []

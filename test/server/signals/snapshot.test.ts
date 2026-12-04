@@ -3,10 +3,12 @@ import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { addManualLevel } from '../../../src/server/db/levels.ts'
 import { NpocTracker } from '../../../src/server/levels/npoc.ts'
+import { DeepTracker } from '../../../src/server/levels/deep.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
 import { snapshotAt } from '../../../src/server/signals/snapshot.ts'
 import { vwap } from '../../../src/server/market/vwap.ts'
 import { makeCandles } from '../../helpers/candles.ts'
+import { seedDeep } from '../../helpers/deep.ts'
 import { DAY, MIN } from '../../../src/shared/time.ts'
 import type { Candle } from '../../../src/shared/types.ts'
 
@@ -14,7 +16,7 @@ const SYM = 'BTC-USDT-SWAP'
 const inst = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
 
 function deps(db: ReturnType<typeof openDb>, settings = DEFAULT_LEVEL_SETTINGS) {
-  return { db, symbol: SYM, inst, tracker: new NpocTracker(db, inst), settings }
+  return { db, symbol: SYM, inst, tracker: new NpocTracker(db, inst), deep: new DeepTracker(db, inst), settings }
 }
 /** Seyrek tek mumlar: ts → kısmi alanlar. */
 function put(db: ReturnType<typeof openDb>, rows: Array<[number, Partial<Candle>]>): void {
@@ -137,5 +139,25 @@ describe('snapshotAt: VWAP, bölgeler, ayarlar', () => {
     const db = openDb(':memory:')
     const s = snapshotAt(deps(db), openTs, closeTs)
     expect(s).toEqual({ levels: [], zones: [], staticZones: [], tol1h: 0 })
+  })
+})
+
+describe('snapshotAt: derin seviyeler', () => {
+  it('tetik mumunun içinde (stored yoluyla) dokunulan derin seviye açılışta vardır; önceden dokunulan görünmez', () => {
+    const db = openDb(':memory:')
+    const { asOf } = seedDeep(db, SYM)
+    const d = deps(db)
+    d.deep.ensure(asOf, DEFAULT_LEVEL_SETTINGS.npoc)
+    const openTs = asOf + 15 * MIN
+    upsertCandles(db, SYM, makeCandles(asOf, 45, () => ({ o: 55000, h: 55000, l: 55000, c: 55000 })))
+    d.deep.onCandle(55000, 51400, openTs + 5 * MIN)
+    const nmlOct = `NML:${Date.UTC(2026, 9, 1)}`
+    const nmlAug = `NML:${Date.UTC(2026, 7, 1)}`
+    const s = snapshotAt(d, openTs, openTs + 15 * MIN)
+    expect(price(s.levels, nmlOct)).toBe(51500)
+    expect(price(s.levels, nmlAug)).toBe(49000)
+    const later = snapshotAt(d, openTs + 15 * MIN, openTs + 30 * MIN)
+    expect(later.levels.some(l => l.id === nmlOct)).toBe(false)
+    expect(price(later.levels, nmlAug)).toBe(49000)
   })
 })

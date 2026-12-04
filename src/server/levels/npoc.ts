@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { InstrumentInfo, Level, LevelKind, Tf } from '../../shared/types.ts'
 import { DAY, tfEnd, tfStart } from '../../shared/time.ts'
 import { getCandles } from '../db/candles.ts'
-import { listProfiles, markTouched, setSecondsProfile, upsertProfile } from '../db/levels.ts'
+import { listProfiles, listUntouchedProfiles, markTouched, setSecondsProfile, upsertProfile } from '../db/levels.ts'
 import type { ProfileRow } from '../db/levels.ts'
 import { buildProfile, rowSizeFor } from '../market/profile.ts'
 
@@ -81,8 +81,9 @@ export class NpocTracker {
   onForming(h: number, l: number, ts: number): NpocProfileRow[] {
     const touched: NpocProfileRow[] = []
     for (const session of SESSIONS) {
-      for (const p of listProfiles(this.db, this.inst.instId, session, 0)) {
-        if ((p.touchedAt !== null && p.touchedAt <= ts) || tfEnd(p.sessionStart, TF[session]) > ts) continue
+      // Yalnızca ts'ye kadar dokunulmamış satırlar okunur: eski dokunulmuş H/A satırları her güncellemede taranmaz.
+      for (const p of listUntouchedProfiles(this.db, this.inst.instId, session, ts)) {
+        if (tfEnd(p.sessionStart, TF[session]) > ts) continue
         if (l <= p.poc && p.poc <= h) {
           markTouched(this.db, p.symbol, session, p.sessionStart, ts)
           touched.push({ ...p, session, touchedAt: ts })
