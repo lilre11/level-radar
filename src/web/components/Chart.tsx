@@ -11,7 +11,7 @@ import { cssColor, readChartColors, type ChartColors } from '../chart/colors.ts'
 import type { Band, ChartLine } from '../chart/levelsToLines.ts'
 import { mergeLiveCandle, toBar, TR_OFFSET_S, type Bar } from '../chart/liveMerge.ts'
 import { parsePrice } from '../chart/parsePrice.ts'
-import { signalMarkers } from '../chart/signalOverlays.ts'
+import { planRange, signalBarTime, signalInRange, signalMarkers, type TimeRange } from '../chart/signalOverlays.ts'
 import { ZoneBands } from '../chart/zoneBands.ts'
 
 const CANDLE_LIMIT = 500
@@ -27,6 +27,13 @@ const pad2 = (n: number) => String(n).padStart(2, '0')
 
 // Bar.time zaten TSİ'ye kaydırılmış saniye; grafiğe verirken yalnızca tür daraltılır.
 const lwc = (b: Bar) => b as CandlestickData<UTCTimestamp>
+
+/** Yüklü çubukların ilk / son zamanı; çubuk yoksa null. */
+function loadedRange(bars: readonly Bar[]): TimeRange | null {
+  const first = bars[0]
+  const last = bars[bars.length - 1]
+  return first && last ? { from: first.time, to: last.time } : null
+}
 
 export function barTimeLabel(t: number, tf: Tf): string {
   const d = new Date(t * 1000)
@@ -53,6 +60,10 @@ interface Props {
   signals: Signal[]
   /** Bir sinyal işaretçisine tıklanınca (yeni seviye penceresi açılmaz). */
   onSignalClick: (id: number) => void
+  /** Seçili sinyal (Panel'de `?sig=`); giriş / SL / TP fiyatları fiyat ölçeğine katılır, tetik mumu yüklüyse görünüme alınır. */
+  selected: Signal | null
+  /** Seçili sinyalin tetik mumunun yüklü mumların içinde olup olmadığı (seçim yok / yükleniyorsa true). */
+  onSelectedInRange: (inRange: boolean) => void
   live: { candle: Candle; closed: boolean } | undefined
   /** Her değişimde (sunucuda biten yakalama) mumlar yerinde yeniden yüklenir. */
   reloadKey: number
@@ -68,7 +79,7 @@ interface Pop { x: number; y: number }
 const POP_W = 296
 const POP_H = 200
 
-export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, live, reloadKey, onAdd, children }: Props) {
+export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, selected, onSelectedInRange, live, reloadKey, onAdd, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -77,6 +88,8 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, li
   const markersRef = useRef<ISeriesMarkersPluginApi<Time> | null>(null)
   const onSignalClickRef = useRef(onSignalClick)
   onSignalClickRef.current = onSignalClick
+  const selectedRef = useRef(selected)
+  selectedRef.current = selected
   const colorsRef = useRef<ChartColors | null>(null)
   const priceLines = useRef(new Map<string, { line: IPriceLine; sig: string }>())
   const ghostRef = useRef<IPriceLine | null>(null)
@@ -87,6 +100,8 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, li
 
   const [tf, setTf] = useState<Tf>('1h')
   const [status, setStatus] = useState<Status>('loading')
+  // Her mum yüklemesinde artar: işaretçiler yüklü aralığa göre yeniden süzülür.
+  const [loadSeq, setLoadSeq] = useState(0)
   const [shown, setShown] = useState<Bar | null>(null)
   const [pop, setPop] = useState<Pop | null>(null)
   const [popPrice, setPopPrice] = useState('')
@@ -124,6 +139,14 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, li
       borderVisible: true, borderUpColor: c.candleUp, borderDownColor: c.candleDown,
       wickUpColor: c.candleUp, wickDownColor: c.candleDown,
       priceLineColor: c.text3, priceLineStyle: LineStyle.Dotted,
+      // Seçili sinyalin giriş / SL / TP'si mumların dışında kalsa bile ölçeğe girer; seçim yokken ölçek yalnızca mumlara bakar.
+      autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
+        const r = original()
+        const sel = selectedRef.current
+        if (!r || !sel) return r
+        const { lo, hi } = planRange(sel)
+        return { ...r, priceRange: { minValue: Math.min(r.priceRange.minValue, lo), maxValue: Math.max(r.priceRange.maxValue, hi) } }
+      },
     })
     const zb = new ZoneBands()
     series.attachPrimitive(zb)
@@ -194,6 +217,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, li
       else if (atEdge) ts.scrollToRealTime()
       if (fresh || !hoveringRef.current) setShown(bars[n - 1] ?? null)
       setStatus(n ? 'ready' : 'empty')
+      setLoadSeq(k => k + 1)
     }).catch(() => { if (!off && barsRef.current.length === 0) setStatus('error') })
     return () => { off = true }
   }, [symbol, tf, reloadKey])
@@ -234,13 +258,39 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, li
   }, [bands])
 
   // Sinyal okları: renkler CSS ifadesi olarak gelir, grafiğe rgb olarak verilir.
+  // Yüklü mumların dışındaki sinyaller çizilmez (kitaplık onları ilk çubuğa yığar); her mum yüklemesinden sonra yeniden süzülür.
   useEffect(() => {
     const rgb = new Map<string, string>()
-    markersRef.current?.setMarkers(signalMarkers(signals, tf, TR_OFFSET_S * 1000).map(m => {
+    markersRef.current?.setMarkers(signalMarkers(signals, tf, TR_OFFSET_S * 1000, loadedRange(barsRef.current)).map(m => {
       if (!rgb.has(m.color)) rgb.set(m.color, cssColor(m.color))
       return { ...m, color: rgb.get(m.color)! }
     }))
-  }, [signals, tf])
+  }, [signals, tf, loadSeq])
+
+  // Seçim değişince fiyat ölçeği yeniden hesaplanır (plan fiyatları katılır / çıkar); tetik mumu yüklüyse ve görünür değilse ortalanır.
+  const selId = selected?.id ?? null
+  useEffect(() => {
+    const chart = chartRef.current!
+    chart.priceScale('right').applyOptions({ autoScale: true })
+    const sel = selectedRef.current
+    if (!sel || status !== 'ready') return
+    const bars = barsRef.current
+    const time = signalBarTime(sel, tf, TR_OFFSET_S * 1000)
+    const idx = bars.findIndex(b => b.time === time)
+    if (idx < 0) return
+    const ts = chart.timeScale()
+    const vis = ts.getVisibleLogicalRange()
+    if (vis && idx >= vis.from && idx <= vis.to) return
+    const width = VISIBLE_BARS[tf] ?? 150
+    const to = Math.min(idx + width / 2, bars.length + 8)
+    ts.setVisibleLogicalRange({ from: to - width, to })
+  }, [selId, status, tf]) // eslint-disable-line react-hooks/exhaustive-deps -- seçim kimliği değişince; sinyal nesnesi ref'ten okunur
+
+  // Panel'e seçili sinyalin yüklü aralıkta olup olmadığı bildirilir (şerit metni için).
+  useEffect(() => {
+    const sel = selectedRef.current
+    onSelectedInRange(!sel || status !== 'ready' || signalInRange(sel, tf, TR_OFFSET_S * 1000, loadedRange(barsRef.current)))
+  }, [selId, status, tf, loadSeq]) // eslint-disable-line react-hooks/exhaustive-deps -- onSelectedInRange kararlı değil; yalnızca bu girdiler değişince
 
   // Açılır penceredeki fiyata uyan "yeni" kılavuz çizgisi.
   const ghostPrice = pop ? parsePrice(popPrice) : NaN

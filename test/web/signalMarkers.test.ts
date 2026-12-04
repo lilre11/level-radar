@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
 import type { Signal } from '../../src/shared/signals.ts'
 import { formatPoints, priceToR, scorePartLabel } from '../../src/web/signalFormat.ts'
-import { signalCandleWindow, signalLines, signalMarkers } from '../../src/web/chart/signalOverlays.ts'
+import { planRange, signalCandleWindow, signalInRange, signalLines, signalMarkers } from '../../src/web/chart/signalOverlays.ts'
 
 const HOUR = 3_600_000
 const SHIFT = 3 * HOUR
@@ -42,6 +42,48 @@ describe('signalMarkers', () => {
     const a = sig({ id: 1, ts: T0 + 3 * 15 * 60_000 })
     const b = sig({ id: 2, ts: T0 + 15 * 60_000 })
     expect(signalMarkers([a, b], '15m', SHIFT).map(m => m.id)).toEqual(['2', '1'])
+  })
+})
+
+describe('signalMarkers: yüklü mum aralığı (F2)', () => {
+  const M15 = 15 * 60_000
+  const t0 = (T0 + SHIFT) / 1000 // sig() işaretçisinin çubuk zamanı
+  const range = { from: t0 - 10 * M15 / 1000, to: t0 + 10 * M15 / 1000 }
+  it('ilk çubuktan önceki ve son çubuktan sonraki sinyaller düşer; aralıktakiler (uçlar dahil) kalır', () => {
+    const before = sig({ id: 1, ts: T0 - 11 * M15 + M15 })
+    const first = sig({ id: 2, ts: T0 - 10 * M15 + M15 })
+    const inside = sig({ id: 3 })
+    const last = sig({ id: 4, ts: T0 + 10 * M15 + M15 })
+    const after = sig({ id: 5, ts: T0 + 11 * M15 + M15 })
+    expect(signalMarkers([before, first, inside, last, after], '15m', SHIFT, range).map(m => m.id)).toEqual(['2', '3', '4'])
+  })
+  it('aralık verilmezse süzülmez (sinyal anı grafiği)', () => {
+    expect(signalMarkers([sig({ ts: T0 - 9999 * M15 })], '15m', SHIFT)).toHaveLength(1)
+  })
+  it('boş aralık (mum yok): işaretçi yok', () => {
+    expect(signalMarkers([sig()], '15m', SHIFT, null)).toEqual([])
+  })
+  it('4h sinyal daha ince zaman diliminde: çubuk zamanı 4h açılışıdır, aralığa göre süzülür', () => {
+    const open = Date.UTC(2026, 11, 1, 16, 0)
+    const s4 = sig({ tf: '4h', ts: open + 4 * HOUR })
+    const at = (open + SHIFT) / 1000
+    expect(signalMarkers([s4], '15m', SHIFT, { from: at - 3600, to: at + 3600 }).map(m => m.id)).toEqual(['7'])
+    expect(signalMarkers([s4], '15m', SHIFT, { from: at + 900, to: at + 7200 })).toEqual([])
+  })
+})
+
+describe('signalInRange / planRange (F3)', () => {
+  const at = (T0 + SHIFT) / 1000
+  it('tetik çubuğu aralıktaysa true, değilse false, aralık yoksa false', () => {
+    expect(signalInRange(sig(), '15m', SHIFT, { from: at, to: at + 900 })).toBe(true)
+    expect(signalInRange(sig(), '15m', SHIFT, { from: at + 900, to: at + 1800 })).toBe(false)
+    expect(signalInRange(sig(), '15m', SHIFT, { from: at - 1800, to: at - 900 })).toBe(false)
+    expect(signalInRange(sig(), '15m', SHIFT, null)).toBe(false)
+  })
+  it('plan aralığı: giriş, SL, TP1 ve varsa TP2 arasındaki en düşük / en yüksek fiyat', () => {
+    expect(planRange(sig())).toEqual({ lo: 99, hi: 104 })
+    expect(planRange(sig({ tp2: null }))).toEqual({ lo: 99, hi: 102 })
+    expect(planRange(sig({ direction: 'short', entry: 100, sl: 101, tp1: 98, tp2: 95 }))).toEqual({ lo: 95, hi: 101 })
   })
 })
 

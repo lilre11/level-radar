@@ -82,6 +82,10 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     }))
   }, [selectedSignal, id])
 
+  // Grafiğe yalnızca bu sembolün seçili sinyali verilir; tetik mumu yüklü aralığın dışındaysa şerit bunu söyler.
+  const chartSelected = selectedSignal && selectedSignal.symbol === id ? selectedSignal : null
+  const [selInRange, setSelInRange] = useState(true)
+
   const payload = levels?.symbol === id ? levels : null
   const price = stream.prices[id]?.last ?? payload?.price ?? null
 
@@ -124,6 +128,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     <section className="panel" role="tabpanel" id="page-panel" aria-labelledby="tab-panel">
       <h1 className="sr-only">Panel</h1>
       <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} signals={signals} onSignalClick={onSig}
+        selected={chartSelected} onSelectedInRange={setSelInRange}
         live={stream.lastCandle[id]} reloadKey={stream.catchupSeq} onAdd={add}>
         <div className="chart-foot">
           {sig !== null && (
@@ -138,7 +143,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
                       <span>
                         <span className={`dir ${selectedSignal.direction}`}>{selectedSignal.direction === 'long' ? '▲ Long' : '▼ Short'}</span>
                         {' '}{selectedSignal.tf} · {triggerLabel(selectedSignal.trigger)} · <span className="num">{formatTR(selectedSignal.ts)}</span> TSİ
-                        <span className="sel-note"> · giriş, SL ve TP çizgileri grafikte</span>
+                        <span className="sel-note">{selInRange ? ' · giriş, SL ve TP çizgileri grafikte' : ' · sinyal grafiğin yüklü aralığının dışında; giriş, SL ve TP çizgileri grafikte'}</span>
                       </span>
                     )}
               <button type="button" className="btn btn-ghost" onClick={() => onSig(null)}>Seçimi kaldır</button>

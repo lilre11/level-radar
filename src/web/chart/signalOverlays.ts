@@ -11,19 +11,41 @@ export interface SignalLine {
   style: 'solid' | 'dotted' | 'dashed'
 }
 
+/** Grafikteki yüklü çubukların ilk / son zamanı (TSİ kaydırmalı saniye, uçlar dahil). */
+export interface TimeRange { from: number; to: number }
+
+/** Sinyalin tetik mumunu içeren grafik çubuğunun zamanı (TSİ kaydırmalı saniye). */
+export function signalBarTime(s: Signal, tf: Tf, shiftMs: number): UTCTimestamp {
+  const triggerOpen = tfStart(s.ts - 1, s.tf)
+  return ((tfStart(triggerOpen, tf) + shiftMs) / 1000) as UTCTimestamp
+}
+
+/** Tetik çubuğu yüklü aralıktaysa true; aralık yoksa (mum yok) false. */
+export function signalInRange(s: Signal, tf: Tf, shiftMs: number, range: TimeRange | null): boolean {
+  if (range === null) return false
+  const time = signalBarTime(s, tf, shiftMs)
+  return time >= range.from && time <= range.to
+}
+
+/** Giriş / SL / TP1 / TP2 fiyatlarının en düşüğü ve en yükseği (grafik ölçeği bunları kapsamalı). */
+export function planRange(s: Signal): { lo: number; hi: number } {
+  const planned = [s.entry, s.sl, s.tp1, ...(s.tp2 === null ? [] : [s.tp2])]
+  return { lo: Math.min(...planned), hi: Math.max(...planned) }
+}
+
 /**
  * Gönderilmiş sinyallerin ok işaretçileri: long altta ↑, short üstte ↓.
  * Zaman = tetik mumunun açılışı (sinyal `ts`'i kapanıştır) grafiğin zaman diliminin çubuğuna oturtulmuş + `shiftMs` (TSİ kaydırması).
+ * `range` verilirse yüklü mumların dışında kalan sinyaller düşer (kitaplık onları ilk çubuğa yığar); `null` = mum yok, işaretçi yok.
  * Çıktı zamana göre artan sıralıdır; `id` sinyal kimliğidir (tıklamayı sinyale bağlar).
  */
-export function signalMarkers(signals: Signal[], tf: Tf, shiftMs: number): SeriesMarker<UTCTimestamp>[] {
+export function signalMarkers(signals: Signal[], tf: Tf, shiftMs: number, range?: TimeRange | null): SeriesMarker<UTCTimestamp>[] {
   return signals
-    .filter(s => s.sent)
+    .filter(s => s.sent && (range === undefined || signalInRange(s, tf, shiftMs, range)))
     .map(s => {
-      const triggerOpen = tfStart(s.ts - 1, s.tf)
       const long = s.direction === 'long'
       return {
-        time: ((tfStart(triggerOpen, tf) + shiftMs) / 1000) as UTCTimestamp,
+        time: signalBarTime(s, tf, shiftMs),
         position: long ? 'belowBar' : 'aboveBar',
         shape: long ? 'arrowUp' : 'arrowDown',
         color: long ? 'var(--pos)' : 'var(--neg)',
