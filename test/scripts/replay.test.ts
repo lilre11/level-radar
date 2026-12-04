@@ -4,17 +4,20 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
+import { copyHourlyCandles, copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
 import { getCandles, upsertCandles } from '../../src/server/db/candles.ts'
+import { getCandles1h, upsertCandles1h } from '../../src/server/db/candles1h.ts'
 import { openDb } from '../../src/server/db/db.ts'
 import { kvSet } from '../../src/server/db/kv.ts'
 import { addManualLevel, listProfiles, upsertProfile } from '../../src/server/db/levels.ts'
 import { OkxRest } from '../../src/server/feeds/okx/rest.ts'
+import { deepReadyKey } from '../../src/server/levels/deep.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../src/server/levels/engine.ts'
 import { NpocTracker } from '../../src/server/levels/npoc.ts'
 import { DAY, HOUR, MIN } from '../../src/shared/time.ts'
 import type { Candle } from '../../src/shared/types.ts'
 import { makeCandles } from '../helpers/candles.ts'
+import { hourlyFlat } from '../helpers/deep.ts'
 import { fakeOkxFetch } from '../helpers/fakeOkx.ts'
 
 const SYM = 'BTC-USDT-SWAP'
@@ -185,5 +188,81 @@ describe('replaySignals', () => {
     sourceDb.close()
     expect(profiles1s).toBe(0)
     expect(signals).toHaveLength(1)
+  })
+})
+
+describe('copyHourlyCandles', () => {
+  it("yalnızca beforeTs'den önce kapanmış saatleri kopyalar", () => {
+    const src = openDb(':memory:')
+    const dst = openDb(':memory:')
+    const before = Date.UTC(2026, 11, 7, 12)
+    upsertCandles1h(src, SYM, hourlyFlat(before - 3 * HOUR, before + 2 * HOUR, 100))
+    // ts = before − HOUR kapanışı tam before'da: kopyalanır; ts = before henüz açık: kopyalanmaz. fromTs alt sınırı dahil.
+    expect(copyHourlyCandles(src, dst, before - 2 * HOUR, before)).toBe(2)
+    expect(getCandles1h(dst, SYM, 0, Infinity).map(c => c.ts)).toEqual([before - 2 * HOUR, before - HOUR])
+    src.close()
+    dst.close()
+  })
+
+  it('kaynakta tablo yoksa 0', () => {
+    const src = new DatabaseSync(':memory:')
+    const dst = openDb(':memory:')
+    expect(copyHourlyCandles(src, dst, 0, Date.UTC(2026, 11, 7))).toBe(0)
+    src.close()
+    dst.close()
+  })
+})
+
+describe('replaySignals: derin seviyeler', () => {
+  const NML_PRICE = 94.95 // 1m geçmişteki 95 dokunuşlarının (PWL) altında: replay öncesinde dokunulmaz
+  const NML_ID = (monthStart: number) => `NML:${monthStart}`
+  const snapshotIds = (signals: Array<{ ts: number; levelsSnapshot: Array<{ id: string }> }>) =>
+    signals.find(s => s.ts === END1)?.levelsSnapshot.map(l => l.id) ?? []
+  /** Aylık aile açık (NML 'monthly' ailesindendir); 1H geçmişi hazır, to'ya kadar 100'de düz, markların saatleri üzerine yazılır. */
+  const deepTail = (to: number, marks: Record<number, Partial<Candle>>) => (db: Db) => {
+    kvSet(db, 'levelSettings', {
+      ...DEFAULT_LEVEL_SETTINGS,
+      sources: { daily: true, weekly: true, monthly: true, npoc: false, vwap: false, va: false, manual: true },
+    })
+    upsertCandles1h(db, SYM, hourlyFlat(Date.UTC(2026, 0, 1), to, 100, marks))
+    kvSet(db, deepReadyKey(SYM), true)
+  }
+
+  it('replay başında derin seviye, kaynakta sonradan gelen dokunuşa rağmen yaşar', async () => {
+    const AUG = Date.UTC(2026, 7, 1)
+    const src = makeSource(db => {
+      winTail(db)
+      // Ağustos ay dibi 94,95; tetik mumunun saatinde (fromTs sonrası) ve ondan sonra 1H mumlar ona dokunur.
+      deepTail(T1 + 5 * HOUR, {
+        [Date.UTC(2026, 7, 12, 5)]: { l: NML_PRICE },
+        [T1]: { l: 94 },
+        [T1 + 2 * HOUR]: { l: 90 },
+      })(db)
+    })
+    const sourceDb = src.open()
+    const { signals } = await replaySignals({ sourceDb, ...base })
+    sourceDb.close()
+    expect(snapshotIds(signals)).toContain(NML_ID(AUG))
+  })
+
+  it("pencere içinde kapanan ay replay'de kurulur", async () => {
+    const OCT = Date.UTC(2026, 9, 1)
+    const NOV1 = Date.UTC(2026, 10, 1)
+    const from = NOV1 - 2 * HOUR // Ekim kapanışından 2 saat önce başlar
+    const src = makeSource(db => {
+      winTail(db)
+      // Replay maliyeti mum başınadır: Ekim/Kasım arası boş bırakılır (kanca boşluğu da yakalamalı) ve 1 Kas–7 Ara 08:00
+      // arasında yalnızca saat başı mumları kalır (PDH/PWL ve ATR için yeter).
+      db.prepare('DELETE FROM candles_1m WHERE ts >= ? AND ts < ? AND ts % ? != 0').run(NOV1, DEC7 + 8 * HOUR, HOUR)
+      // Pencere başı: 31 Eki 22:00 ve 23:00 ile 1 Kas 00:00 saat başı mumları (saat sınırı kancasını tetikler).
+      upsertCandles(db, SYM, [from, from + HOUR, NOV1].map(ts => makeCandles(ts, 1, () => flat(100))[0]!))
+      // Ekim ay dibi 94,95; 1H mumlar tetik sonrasına kadar var. Ekim'in son 2 saati fromTs'den sonra kapanır.
+      deepTail(T1 + 5 * HOUR, { [Date.UTC(2026, 9, 15, 5)]: { l: NML_PRICE } })(db)
+    })
+    const sourceDb = src.open()
+    const { signals } = await replaySignals({ sourceDb, ...base, fromTs: from })
+    sourceDb.close()
+    // 7 Ara: önceki ay Kasım; Ekim artık "eski ay" ve kapanışı pencerede olduğu için yalnızca kancayla kurulur.
+    expect(snapshotIds(signals)).toContain(NML_ID(OCT))
   })
 })

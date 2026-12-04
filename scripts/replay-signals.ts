@@ -10,6 +10,7 @@ import { openDb } from '../src/server/db/db.ts'
 import { kvGet } from '../src/server/db/kv.ts'
 import { listSignals } from '../src/server/db/signals.ts'
 import { OkxRest, fetchInstrument } from '../src/server/feeds/okx/rest.ts'
+import { deepCheckedKey } from '../src/server/levels/deep.ts'
 import { LevelEngine } from '../src/server/levels/engine.ts'
 import { SignalEngine } from '../src/server/signals/engine.ts'
 import { OutcomeTracker } from '../src/server/signals/outcome.ts'
@@ -41,10 +42,10 @@ const SERIES: Array<[table: string, where: string]> = [
   ['gaps', 'to_ts > ? AND from_ts < ?'],
 ]
 
-function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: string, args: SQLInputValue[]): void {
+function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: string, args: SQLInputValue[]): number {
   const rows = src.prepare(`SELECT * FROM ${table}${where ? ` WHERE ${where}` : ''}`).all(...args)
   const first = rows[0]
-  if (!first) return
+  if (!first) return 0
   const cols = Object.keys(first)
   const stmt = dst.prepare(`INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
   dst.exec('BEGIN')
@@ -55,6 +56,7 @@ function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: st
     dst.exec('ROLLBACK')
     throw e
   }
+  return rows.length
 }
 
 /**
@@ -70,12 +72,25 @@ export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): numbe
 }
 
 /**
+ * Kaynaktaki 1H mumlardan ts >= fromTs ve kapanışı (ts + HOUR) beforeTs'yi geçmeyenleri kopyalar; yalnızca kapanmış
+ * saatler, ileri bakış yok. Kaynakta candles_1h tablosu yoksa (eski DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
+ */
+export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: number, beforeTs: number): number {
+  if (!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'candles_1h'").get()) return 0
+  return copyRows(src, dst, 'candles_1h', 'ts >= ? AND ts + ? <= ?', [fromTs, HOUR, beforeTs])
+}
+
+/**
  * Kaynaktan ham veriyi kopyalar: ısınma mumları, oi/funding/likidasyon/boşluk satırları, ayarlar ve manuel seviyeler.
  * Profillerden yalnızca kayıtlı 1 sn günlük profiller kopyalanır (canlıyla aynı değerler; touched_at silinir, bkz.
  * copySecondsProfiles); kalanını canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan 1m ile kurar.
  * İleri bakış yok: sinyal yolu yalnızca ts'den önce bitmiş oturumları (npocLevelsAt) ve biten günün VA'sını okur;
  * gelecekteki günlerin satırları yalnızca levels:update yüküne (npocLevels) girebilir, o yük sinyal üretmez.
  * Bilinen fark: canlıda gün kapanışından ~6 dk sonrasına kadar 1m profil kullanılır; replay 1 sn'yi kapanıştan itibaren kullanır.
+ * Derin seviyeler (1H): profil ve uçlar kopyalanmaz, geçici DB'deki 1H mumlardan LevelEngine kurar. Başta yalnızca fromTs'den
+ * önce kapanmış saatler kopyalanır; replay saati her yeni saate geçtiğinde (canlı HourlySync gibi) o ana dek kapanmış saatler
+ * eklenip derin seviyeler yeniden kurulur: pencere içinde kapanan ay/yıllar kurulur, gelecek hiç görünmez. Kaynağın
+ * "denetlendi" işareti (deepCheckedKey) gelecekten haber taşıdığı için silinir; dokunuşlar geçici DB'deki 1H+1m mumlardan gelir.
  * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
  */
 export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number }> {
@@ -88,9 +103,12 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
       }
     }
     copyRows(o.sourceDb, db, 'settings', '', [])
+    for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
     copyRows(o.sourceDb, db, 'levels_manual', '', [])
     for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
     const profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
+    let hourlyCopied = o.fromTs - (o.fromTs % HOUR) // 1H mumlar bu saat başına kadar kopyalı (fromTs saat ortasındaysa içinde bulunulan saat hariç)
+    copyHourlyCandles(o.sourceDb, db, 0, o.fromTs)
 
     let now = o.fromTs
     const bus = new Bus()
@@ -111,6 +129,12 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     for (let i = 0; i < feed.length;) {
       const ts = feed[i]!.candle.ts
       now = ts + MIN // motor "kapanıştan 60 sn içinde işlendi" kontrolünü geçsin
+      const hourStart = ts - (ts % HOUR)
+      if (hourStart > hourlyCopied) { // yeni saat: kapanan saatler gelir (mum boşluğu olsa da atlanmaz), derin seviyeler yeniden kurulur
+        copyHourlyCandles(o.sourceDb, db, hourlyCopied, hourStart)
+        hourlyCopied = hourStart
+        for (const { instId } of o.symbols) levels.refreshDeep(instId)
+      }
       for (; i < feed.length && feed[i]!.candle.ts === ts; i++) {
         const { symbol, candle } = feed[i]!
         upsertCandles(db, symbol, [candle])
