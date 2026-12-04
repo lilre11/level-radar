@@ -63,11 +63,12 @@ describe('computeStats', () => {
     expect(s.totals.avgRNet).toBe(-1)
   })
 
-  it('zaman aşımı: karar/isabet dışında, ortalama R\'ye girer (TP1 sonrası olsa da)', () => {
+  it('zaman aşımı: karar sayısı ve hitRate dışında, ortalama R\'ye girer; TP1 % (§10.7) TP1 sonrası zaman aşımını sayar', () => {
     const s = computeStats([sl(), timeout(), timeout({ tp1Hit: true, rGross: 1.5, rNet: 1.4 })])
     expect(s.totals.timeout).toBe(2)
     expect(s.totals.decided).toBe(1)
-    expect(s.totals.tp1Pct).toBe(0)
+    expect(s.totals.tp1Pct).toBeCloseTo(100 / 3) // sl + 2 zaman aşımı içinde 1'i TP1'e ulaştı
+    expect(s.breakdown[0]!.hitRate).toBe(0) // hitRate yalnız karar verilmişler içinde
     expect(s.totals.slPct).toBe(100)
     expect(s.totals.avgRGross).toBeCloseTo((-1 + 0.5 + 1.5) / 3)
   })
@@ -88,10 +89,16 @@ describe('computeStats', () => {
     expect(s.totals.avgRNet).toBe(1.9)
   })
 
-  it('karar verilmiş yokken oranlar null; ortalama yalnız R\'si olanlardan', () => {
+  it('TP1 % paydası: belirsiz, atlanmış ve açık satırlar hariç', () => {
+    const s = computeStats([tp1(), ambiguous(), skipped(), open(), open({ state: 'tp1', tp1Hit: true })])
+    expect(s.totals.tp1Pct).toBe(100)
+    expect(computeStats([ambiguous(), skipped(), open()]).totals.tp1Pct).toBeNull()
+  })
+
+  it('karar verilmiş yokken tp2/sl oranları null; ortalama yalnız R\'si olanlardan', () => {
     const s = computeStats([open(), timeout()])
     expect(s.totals.decided).toBe(0)
-    expect(s.totals.tp1Pct).toBeNull()
+    expect(s.totals.tp1Pct).toBe(0) // payda: zaman aşımı
     expect(s.totals.tp2Pct).toBeNull()
     expect(s.totals.slPct).toBeNull()
     expect(s.totals.avgRGross).toBe(0.5)

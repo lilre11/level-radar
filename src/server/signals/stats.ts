@@ -4,7 +4,7 @@ import type { LevelFamily } from '../../shared/types.ts'
 export interface StatsTotals {
   n: number
   decided: number
-  /** Yüzde (0-100), karar verilmişlere göre; karar yoksa null. */
+  /** Yüzde (0-100). tp1Pct: (karar verilmiş + zaman aşımı) içinde TP1'e ulaşanlar; tp2Pct/slPct: karar verilmişlere göre. Payda 0 ise null. */
   tp1Pct: number | null
   tp2Pct: number | null
   slPct: number | null
@@ -60,10 +60,12 @@ function summarize(rows: Signal[]) {
 
 export function computeStats(rows: Signal[]): SignalStats {
   const { decided, avgRGross, avgRNet } = summarize(rows)
+  // Spec §10.7: TP1 % = TP1'e ulaşan tüm sinyaller (son durum ne olursa olsun) → karar verilmiş + zaman aşımı.
+  const outcomeKnown = rows.filter(s => isDecided(s) || s.state === 'timeout')
   const totals: StatsTotals = {
     n: rows.length,
     decided: decided.length,
-    tp1Pct: pct(decided.filter(s => s.tp1Hit).length, decided.length),
+    tp1Pct: pct(outcomeKnown.filter(s => s.tp1Hit).length, outcomeKnown.length),
     tp2Pct: pct(decided.filter(s => s.state === 'tp2').length, decided.length),
     slPct: pct(decided.filter(s => s.state === 'sl').length, decided.length),
     avgRGross,
