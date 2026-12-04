@@ -12,3 +12,10 @@ export function listGaps(db: DatabaseSync, limit: number): GapRow[] {
     .all(limit) as unknown as Array<{ stream: string; from_ts: number; to_ts: number; reason: string }>
   return rows.map(r => ({ stream: r.stream, fromTs: r.from_ts, toTs: r.to_ts, reason: r.reason }))
 }
+
+/** (fromTs, toTs) aralığını kesen bir boşluk kaydı var mı. */
+export function hasGap(db: DatabaseSync, stream: string, fromTs: number, toTs: number): boolean {
+  const row = db.prepare('SELECT 1 AS hit FROM gaps WHERE stream = ? AND from_ts < ? AND to_ts > ? LIMIT 1')
+    .get(stream, toTs, fromTs)
+  return row !== undefined
+}

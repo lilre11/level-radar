@@ -39,3 +39,14 @@ export function insertLiquidation(db: DatabaseSync, l: Liquidation): boolean {
     .run(l.venue, l.symbol, l.ts, l.receivedAt, l.liqSide, l.qtyCoin, l.price, l.notionalUsd, l.late ? 1 : 0)
   return Number(res.changes) > 0
 }
+
+/** [fromTs, toTs) aralığında zamanında gelmiş (late = 0) likidasyonların toplam notional'ı (USD). */
+export function sumLiquidationNotional(
+  db: DatabaseSync, venue: Liquidation['venue'], symbol: string, liqSide: Liquidation['liqSide'], fromTs: number, toTs: number,
+): number {
+  const row = db.prepare(
+    `SELECT COALESCE(SUM(notional_usd), 0) AS total FROM liquidations
+     WHERE venue = ? AND symbol = ? AND liq_side = ? AND late = 0 AND ts >= ? AND ts < ?`,
+  ).get(venue, symbol, liqSide, fromTs, toTs) as { total: number }
+  return row.total
+}
