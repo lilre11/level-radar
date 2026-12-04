@@ -1,0 +1,188 @@
+// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--all]
+// DB_PATH kaynağını SALT OKUNUR açar; geçmiş 1m mumları sırayla gerçek seviye/sinyal/sonuç motorlarından
+// geçirir (ayrı bellek DB'sinde, Telegram yok) ve üretilecek sinyalleri ve sonuçlarını listeler.
+import { DatabaseSync } from 'node:sqlite'
+import type { SQLInputValue } from 'node:sqlite'
+import { pathToFileURL } from 'node:url'
+import { Bus } from '../src/server/bus.ts'
+import { firstCandleTs, getCandles, lastCandleTs, upsertCandles } from '../src/server/db/candles.ts'
+import { openDb } from '../src/server/db/db.ts'
+import { kvGet } from '../src/server/db/kv.ts'
+import { listSignals } from '../src/server/db/signals.ts'
+import { OkxRest, fetchInstrument } from '../src/server/feeds/okx/rest.ts'
+import { LevelEngine } from '../src/server/levels/engine.ts'
+import { SignalEngine } from '../src/server/signals/engine.ts'
+import { OutcomeTracker } from '../src/server/signals/outcome.ts'
+import { DAY, HOUR, MIN } from '../src/shared/time.ts'
+import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
+import type { Signal } from '../src/shared/signals.ts'
+
+export interface ReplayOptions {
+  /** Salt okunur kullanılır; asla yazılmaz. */
+  sourceDb: DatabaseSync
+  symbols: InstrumentInfo[]
+  /** Yeniden oynatılacak [fromTs, toTs) aralığı (dakikaya hizalı). */
+  fromTs: number
+  toTs: number
+  /** fromTs'den önceki bu kadar günün geçmişi ısınma için kopyalanır. */
+  warmDays: number
+  /** Yalnızca TP1 ile SL'nin aynı 1m mumda olduğu dakikalarda 1 sn mumları için; yoksa o dakikalar 'ambiguous'. */
+  rest?: OkxRest
+}
+
+const WARM_CHUNK_MS = 30 * DAY
+const noRest = { get: async () => { throw new Error('REST istemcisi verilmedi') } } as unknown as OkxRest
+
+/** Zaman serisi tablolarında zaman sütunu; satırlar [from, to) için kopyalanır (sorgular kapanışa kadar baktığı için ileri bakış yok). */
+const SERIES: Array<[table: string, where: string]> = [
+  ['oi', 'ts >= ? AND ts < ?'],
+  ['funding', 'ts >= ? AND ts < ?'],
+  ['liquidations', 'ts >= ? AND ts < ?'],
+  ['gaps', 'to_ts > ? AND from_ts < ?'],
+]
+
+function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: string, args: SQLInputValue[]): void {
+  const rows = src.prepare(`SELECT * FROM ${table}${where ? ` WHERE ${where}` : ''}`).all(...args)
+  const first = rows[0]
+  if (!first) return
+  const cols = Object.keys(first)
+  const stmt = dst.prepare(`INSERT OR IGNORE INTO ${table} (${cols.join(', ')}) VALUES (${cols.map(() => '?').join(', ')})`)
+  dst.exec('BEGIN')
+  try {
+    for (const r of rows) stmt.run(...cols.map(c => r[c] as SQLInputValue))
+    dst.exec('COMMIT')
+  } catch (e) {
+    dst.exec('ROLLBACK')
+    throw e
+  }
+}
+
+/**
+ * Kaynaktan yalnızca ham veriyi kopyalar: ısınma mumları, oi/funding/likidasyon/boşluk satırları, ayarlar ve manuel
+ * seviyeler. Profiller (nPOC) KOPYALANMAZ: canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan kurar;
+ * kaynaktaki profillerin touched_at değeri replay zamanından sonrasını bilir (ileri bakış).
+ * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
+ */
+export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[] }> {
+  const db = openDb(':memory:')
+  try {
+    const warmFrom = o.fromTs - o.warmDays * DAY
+    for (const { instId } of o.symbols) {
+      for (let t = warmFrom; t < o.fromTs; t += WARM_CHUNK_MS) {
+        upsertCandles(db, instId, getCandles(o.sourceDb, instId, t, Math.min(t + WARM_CHUNK_MS, o.fromTs)))
+      }
+    }
+    copyRows(o.sourceDb, db, 'settings', '', [])
+    copyRows(o.sourceDb, db, 'levels_manual', '', [])
+    for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
+
+    let now = o.fromTs
+    const bus = new Bus()
+    const levels = new LevelEngine({ db, bus, instruments: o.symbols, now: () => now })
+    const engine = new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now })
+    const outcome = new OutcomeTracker({ db, bus, rest: o.rest ?? noRest })
+    levels.init() // canlı açılışla aynı: profiller + ilk seviye hesabı
+    levels.start() // seviye motoru sinyal motorundan önce dinler
+    engine.warmUp()
+    engine.start()
+
+    const feed: Array<{ symbol: string; candle: Candle }> = []
+    for (const { instId } of o.symbols) {
+      for (const candle of getCandles(o.sourceDb, instId, o.fromTs, o.toTs)) feed.push({ symbol: instId, candle })
+    }
+    feed.sort((a, b) => a.candle.ts - b.candle.ts) // kararlı: aynı dakikada sembol sırası korunur
+
+    // Sonuç takibi olaylarla değil dakika sonunda açıkça çalıştırılır (sıra ve bekleme belirgin); son dakikadan sonraki
+    // çağrı da bekleniyor, böylece dönüşte sonuçlar çözülmüştür.
+    for (let i = 0; i < feed.length;) {
+      const ts = feed[i]!.candle.ts
+      now = ts + MIN // motor "kapanıştan 60 sn içinde işlendi" kontrolünü geçsin
+      for (; i < feed.length && feed[i]!.candle.ts === ts; i++) {
+        const { symbol, candle } = feed[i]!
+        upsertCandles(db, symbol, [candle])
+        bus.emit('candle1m:stored', { symbol, candle, live: true })
+      }
+      await outcome.resolveAll()
+    }
+    engine.stop()
+    levels.stop()
+    return { signals: listSignals(db, { limit: 1_000_000 }).reverse() }
+  } finally {
+    db.close()
+  }
+}
+
+// ---- Komut satırı ----
+
+const TR_OFFSET = 3 * HOUR
+const tr = (ts: number) => new Date(ts + TR_OFFSET).toISOString().slice(0, 16).replace('T', ' ')
+const counts = (xs: string[]) => {
+  const m = new Map<string, number>()
+  for (const x of xs) m.set(x, (m.get(x) ?? 0) + 1)
+  return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${n}`).join('  ') || '-'
+}
+const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(3) : '-')
+
+function numArg(args: string[], name: string, fallback: number): number {
+  const i = args.indexOf(name)
+  if (i < 0) return fallback
+  const v = Number(args[i + 1])
+  if (!Number.isFinite(v) || v <= 0) throw new Error(`${name} pozitif bir sayı olmalı`)
+  return v
+}
+
+export function printReport(signals: Signal[], all: boolean, days: number): void {
+  const sent = signals.filter(s => s.sent)
+  const unsent = signals.filter(s => !s.sent)
+  console.log('\nzaman (TSİ)       sembol          tf   tetik     yön    giriş      SL         TP1        TP2        puan  gönderildi  durum      netR')
+  for (const s of all ? signals : sent) {
+    console.log([
+      tr(s.ts), s.symbol.padEnd(15), s.tf.padEnd(4), s.trigger.padEnd(9), s.direction.padEnd(6),
+      s.entry.toFixed(2).padEnd(10), s.sl.toFixed(2).padEnd(10), s.tp1.toFixed(2).padEnd(10), (s.tp2?.toFixed(2) ?? '-').padEnd(10),
+      String(Math.round(s.score)).padEnd(5), (s.sent ? 'evet' : (s.primaryState ?? s.reasons[0] ?? '-')).padEnd(11),
+      s.state.padEnd(10), s.rNet === null ? '-' : s.rNet.toFixed(2),
+    ].join(' '))
+  }
+  const resolved = sent.filter(s => s.rNet !== null)
+  console.log(`\nadaylar: ${signals.length}  gönderilen: ${sent.length}  gönderilmeyen: ${unsent.length}  (gönderilen/gün: ${(sent.length / days).toFixed(2)})`)
+  console.log(`gönderilmeyen nedenleri: ${counts(unsent.map(s => s.primaryState ?? s.reasons[0] ?? 'bilinmiyor'))}`)
+  console.log(`gönderilen durum dağılımı: ${counts(sent.map(s => s.state))}`)
+  console.log(`gönderilen tetik dağılımı: ${counts(sent.map(s => `${s.tf}/${s.trigger}`))}`)
+  console.log(`ortalama R (gönderilen, çözülmüş ${resolved.length}): brüt ${avg(resolved.map(s => s.rGross!))}  net ${avg(resolved.map(s => s.rNet!))}`)
+}
+
+async function main(): Promise<void> {
+  const args = process.argv.slice(2)
+  const days = numArg(args, '--days', 14)
+  const warmDays = numArg(args, '--warm-days', 400) // nPOC en çok 365 gün geriye bakar
+  const dbPath = process.env.DB_PATH ?? 'data/radar.db'
+  const sourceDb = new DatabaseSync(dbPath, { readOnly: true })
+  try {
+    const rest = new OkxRest()
+    const cached = kvGet<InstrumentInfo[]>(sourceDb, 'instruments') ?? []
+    const symbols: InstrumentInfo[] = []
+    for (const id of ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']) {
+      symbols.push(cached.find(i => i.instId === id) ?? await fetchInstrument(rest, id))
+    }
+    const lasts = symbols.map(s => lastCandleTs(sourceDb, s.instId))
+    const firsts = symbols.map(s => firstCandleTs(sourceDb, s.instId))
+    if (lasts.includes(null) || firsts.includes(null)) throw new Error('kaynakta 1m mum yok')
+    const toTs = Math.min(...(lasts as number[])) + MIN
+    const firstTs = Math.max(...(firsts as number[]))
+    const fromTs = Math.max(toTs - days * DAY, firstTs)
+    const coveredDays = (toTs - fromTs) / DAY
+    if (coveredDays < days) console.log(`uyarı: ${days} gün istendi, kaynakta ${coveredDays.toFixed(1)} gün var`)
+    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün`)
+
+    const t0 = Date.now()
+    const { signals } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
+    console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
+    printReport(signals, args.includes('--all'), coveredDays)
+  } finally {
+    sourceDb.close()
+  }
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
+  await main()
+}
