@@ -13,6 +13,10 @@ import { ReconnectingSocket } from './feeds/socket.ts'
 import { LevelEngine } from './levels/engine.ts'
 import { CandleIngest } from './market/ingest.ts'
 import { Recorder } from './market/recorder.ts'
+import { TelegramNotifier } from './notify/telegram.ts'
+import type { BotLike } from './notify/telegram.ts'
+import { SignalEngine } from './signals/engine.ts'
+import { OutcomeTracker } from './signals/outcome.ts'
 import { catchUp, startHeartbeat } from './system/catchup.ts'
 import { Health } from './system/health.ts'
 import { WakeDetector } from './system/wake.ts'
@@ -26,6 +30,8 @@ const RETRY_START_MS = 5_000
 const RETRY_MAX_MS = 60_000
 /** Bu süre içinde başlamış (ya da süren/sıradaki) bir yakalama varken WS yeniden bağlanması yakalama başlatmaz. */
 const BLIP_QUIET_MS = 60_000
+/** grammy'nin bot.stop()'u son getUpdates'i zaman aşımsız bekler (çevrimdışıyken takılabilir): kapanış en çok bu kadar bekler. */
+const TELEGRAM_STOP_MS = 5_000
 
 const nextRetryMs = (ms: number) => Math.min(ms * 2, RETRY_MAX_MS)
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
@@ -38,6 +44,8 @@ export interface StartDeps {
   setIntervalFn?: typeof setInterval
   /** Yalnızca REST hız sınırı / yeniden deneme beklemeleri. */
   sleep?: (ms: number) => Promise<void>
+  /** Testlerde sahte Telegram botu (ağ yok). */
+  botFactory?: (token: string) => BotLike
 }
 
 export interface RunningApp {
@@ -143,10 +151,17 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     socketFactory: o => new ReconnectingSocket({ ...o, WebSocketImpl: deps.WebSocketImpl }),
   })
   const engine = new LevelEngine({ db, bus, instruments, now })
+  const signals = new SignalEngine({ db, bus, instruments, levels: engine, now })
+  const outcomes = new OutcomeTracker({ db, bus, rest, now })
+  const telegram = new TelegramNotifier({
+    db, bus, instruments, token: cfg.telegramToken, chatId: cfg.telegramChatId, botFactory: deps.botFactory, now,
+  })
   const health = new Health({
     bus, db, dbPath: cfg.dbPath, feedStatuses: () => feed.statuses(), symbols: cfg.symbols,
-    licenceNotice: readLicenceNotice(), now,
+    licenceNotice: readLicenceNotice(), telegramStatus: () => telegram.status, now,
   })
+  // Token yoksa sessizce kapalı; bot hatası (ör. 401) uygulamayı durdurmaz, Sistem sayfasında "Hata" görünür.
+  telegram.start().catch(err => console.error(`[telegram] başlatılamadı: ${err instanceof Error ? err.name : 'bilinmeyen hata'}`))
 
   let engineStarted = false
   let retryTimer: ReturnType<typeof setTimeout> | null = null
@@ -188,6 +203,12 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       engine.init() // profiller (gün sınırı geçtiyse yenileri) + her sembol için yeniden hesap
       if (!engineStarted) {
         engine.start()
+        // Sinyaller ilk başarılı yakalama ve seviye hesabından sonra: CRT anneleri kayıtlı mumlardan kurulur.
+        signals.warmUp()
+        signals.start()
+        // Takipçi catchup:done'a kendisi abone (resolveAll); aşağıdaki ilk olaydan önce başlar ki önceki
+        // çalışmadan kalan açık sinyaller açılışta sonuçlansın.
+        outcomes.start()
         engineStarted = true
       }
       bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // REST ile dolan dakikalar: grafik mumları yeniden yükler
@@ -271,6 +292,20 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     staticDir: existsSync(WEB_DIR) ? WEB_DIR : undefined,
   })
 
+  /** Bot durdurulur; takılırsa TELEGRAM_STOP_MS sonra vazgeçilir (main.ts ardından süreçten açıkça çıkar). */
+  const stopTelegram = async (): Promise<void> => {
+    let timer: ReturnType<typeof setTimeout> | null = null
+    const timeout = new Promise<void>(r => { timer = setTimeout(r, TELEGRAM_STOP_MS) })
+    const done = telegram.stop().catch(err => {
+      console.error(`[telegram] durdurulamadı: ${err instanceof Error ? err.name : 'bilinmeyen hata'}`)
+    })
+    try {
+      await Promise.race([done, timeout])
+    } finally {
+      if (timer !== null) clearTimeout(timer)
+    }
+  }
+
   return {
     api,
     ready,
@@ -286,8 +321,11 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       if (blipTimer !== null) clearTimeout(blipTimer)
       blipTimer = null
       offStatus()
+      signals.stop()
+      outcomes.stop()
       feed.stop()
       engine.stop()
+      await stopTelegram()
       db.close()
     },
   }

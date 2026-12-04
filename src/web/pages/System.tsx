@@ -1,7 +1,9 @@
 import { useEffect, useRef, useState } from 'react'
 import type { StreamStatus } from '../../shared/types.ts'
 import { getSystem, type SystemStatus } from '../api.ts'
-import { agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel } from '../systemFormat.ts'
+import {
+  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel, telegramStatusLabel,
+} from '../systemFormat.ts'
 import type { StreamState } from '../useStream.ts'
 
 const REFRESH_MS = 10_000
@@ -66,6 +68,7 @@ export function System({ stream }: { stream: StreamState }) {
   const streams = snap ? mergeStreams(snap, stream.streams) : []
   const backfill = new Map((data?.backfill ?? []).map(b => [b.symbol, b]))
   const symbols = data ? [...new Set([...Object.keys(data.missingMinutes7d), ...backfill.keys()])] : []
+  const tg = data ? telegramStatusLabel(data.telegram) : null
 
   return (
     <section className="page sys" role="tabpanel" id="page-sistem" aria-labelledby="tab-sistem">
@@ -168,6 +171,24 @@ export function System({ stream }: { stream: StreamState }) {
                   ))}
                 </dl>
               </section>
+
+              {tg && (
+              <section className="sec" aria-labelledby="h-telegram">
+                <h2 id="h-telegram">Telegram</h2>
+                <dl className="kv">
+                  <div className="kv-row">
+                    <dt>Bildirimler</dt>
+                    <span />
+                    <dd>
+                      <span className="state">
+                        <span className={`dot ${tg.cls}`} aria-hidden="true" />
+                        <span className={`conn-state ${tg.cls}`}>{tg.text}</span>
+                      </span>
+                    </dd>
+                  </div>
+                </dl>
+              </section>
+              )}
 
               <section className="sec" aria-labelledby="h-db">
                 <h2 id="h-db">Veritabanı</h2>

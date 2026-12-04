@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel,
+  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel, telegramStatusLabel,
 } from '../../src/web/systemFormat.ts'
 
 const SEC = 1000
@@ -73,4 +73,14 @@ describe('formatGapRange', () => {
     const a = Date.UTC(2026, 10, 30, 20, 50)
     expect(formatGapRange(a, a + 20 * MIN)).toBe('30.11 23:50 – 01.12 00:10')
   })
+})
+
+describe('telegramStatusLabel', () => {
+  it('dört durum Sistem sayfası etiketleriyle', () => {
+    expect(telegramStatusLabel('disabled')).toEqual({ text: 'Kapalı — token yok', cls: 'warn' })
+    expect(telegramStatusLabel('unbound')).toEqual({ text: 'Sohbet bağlı değil', cls: 'warn' })
+    expect(telegramStatusLabel('running')).toEqual({ text: 'Çalışıyor', cls: 'ok' })
+    expect(telegramStatusLabel('error')).toEqual({ text: 'Hata', cls: 'bad' })
+  })
+  it('bilinmeyen durum olduğu gibi', () => { expect(telegramStatusLabel('x')).toEqual({ text: 'x', cls: 'warn' }) })
 })

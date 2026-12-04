@@ -17,6 +17,17 @@ const REASON_LABELS: Record<string, string> = {
 export const streamLabel = (name: string): string => STREAM_LABELS[name] ?? name
 export const gapReasonLabel = (reason: string): string => REASON_LABELS[reason] ?? reason
 
+interface TelegramLabel { text: string; cls: 'ok' | 'warn' | 'bad' }
+const TELEGRAM_LABELS: Record<string, TelegramLabel> = {
+  disabled: { text: 'Kapalı — token yok', cls: 'warn' },
+  unbound: { text: 'Sohbet bağlı değil', cls: 'warn' },
+  running: { text: 'Çalışıyor', cls: 'ok' },
+  error: { text: 'Hata', cls: 'bad' },
+}
+
+/** Sunucunun Telegram durumu ('disabled' | 'unbound' | 'running' | 'error') için Sistem sayfası etiketi. */
+export const telegramStatusLabel = (status: string): TelegramLabel => TELEGRAM_LABELS[status] ?? { text: status, cls: 'warn' }
+
 /** '18 sn' · '1 dk 25 sn' · '42 dk' · '1 sa 5 dk' · '2 sa'. */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))

@@ -1,6 +1,6 @@
 # Seviye Radar
 
-OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
+OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. 15m/1h/4h kapanışlarında seviyelere tepki, CRT ve kırılım sinyalleri üretir, sonuçlarını takip eder ve isteğe bağlı olarak Telegram'a gönderir. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
 
 ## Gereksinimler
 
@@ -50,6 +50,8 @@ Denetimler: `npm run typecheck`, `npm test`, `npm run build`.
 | `HOST` | `127.0.0.1` | Ek dinleme adresi (ör. Tailscale); sunucu her durumda `127.0.0.1`'de de dinler |
 | `DB_PATH` | `data/radar.db` | Veritabanı dosyası |
 | `ALLOWED_HOSTS` | — | Ek izinli `Host` başlıkları, virgülle ayrılmış `ad:port` (ör. Tailscale adı `laptop:8787`) |
+| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token'ı; yoksa Telegram kapalıdır (bkz. aşağıda) |
+| `TELEGRAM_CHAT_ID` | — | Bildirimlerin gideceği sohbetin kimliği |
 
 Arayüzün giriş ekranı yoktur. Bu yüzden sunucu **asla `0.0.0.0`'a bağlanmaz**; `HOST=0.0.0.0` (ya da `::`) verilirse başlamaz.
 
@@ -58,6 +60,32 @@ Arayüzün giriş ekranı yoktur. Bu yüzden sunucu **asla `0.0.0.0`'a bağlanma
 Tailscale'in ücretsiz kişisel planıyla telefon ve dizüstü aynı özel ağa alınır. `.env` içinde `HOST` dizüstünün Tailscale adresine (ör. `100.x.y.z`) ayarlanır ve telefonda kullanılacak ad `ALLOWED_HOSTS`'a eklenir (ör. `ALLOWED_HOSTS=laptop:8787`; büyük/küçük harf fark etmez). Telefondan `http://laptop:8787` açılır.
 
 Sunucu iki adreste dinler: her zaman `127.0.0.1:8787` (dizüstünde bu adres kullanılmaya devam eder) ve `HOST:8787` (`HOST` `localhost` ya da `::1` ise ikinci dinleyici açılmaz). Tailscale kapalıysa (adres bilgisayarda yoksa) uygulama yine açılır ve `127.0.0.1`'de çalışır; konsola Türkçe bir uyarı yazılır ve Tailscale adresi 5 sn → 60 sn aralıklarla yeniden denenir. Adres dinlenmeye başlayınca konsola yazılır.
+
+## Telegram bildirimleri (isteğe bağlı)
+
+Token yoksa bildirimler kapalıdır ve uygulama normal çalışır. Token ve sohbet kimliği yalnızca `.env`'de durur; veritabanına ve günlüğe yazılmaz. Kurulum adımlarını **kendiniz** yapın:
+
+1. Telegram'da [@BotFather](https://t.me/BotFather)'a `/newbot` yazıp bir bot oluşturun; size bir token verir.
+2. Token'ı `.env` dosyasına `TELEGRAM_BOT_TOKEN=...` olarak yazın.
+3. Uygulamayı yeniden başlatın (Sistem sayfası "Sohbet bağlı değil" gösterir).
+4. Telegram'da botunuza `/start` yazın; bot bu sohbetin kimliğini yanıtlar.
+5. Gelen kimliği `.env` dosyasına `TELEGRAM_CHAT_ID=...` olarak yazın.
+6. Uygulamayı yeniden başlatın. Sistem sayfasındaki Telegram durumu "Çalışıyor" olur.
+
+Kurulumu denemek için bota `/test` yazın: son kaydedilen sinyalin (yoksa sabit bir örneğin) mesajı "TEST" etiketiyle gelir. Uygulama yalnızca `TELEGRAM_CHAT_ID`'deki sohbete yazar ve yalnızca oradan gelen komut ve düğmeleri işler.
+
+Gönderilen her sinyal mesajında "✅ Girdim" ve "❌ Geçtim" düğmeleri vardır; seçim Sinyaller sayfasına yansır. Sinyalin durumu değiştiğinde (TP1, TP2, BE, SL, zaman aşımı) mesaja sessiz bir takip yanıtı gelir.
+
+Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağlı değil", "Çalışıyor", "Hata" (ör. geçersiz token ya da Telegram'a ulaşılamıyor; uygulama çalışmaya devam eder ve bağlantıyı yeniden dener).
+
+## Sinyaller sayfası
+
+Sinyaller yalnızca uygulama uyanıkken, canlı mum kapanışında üretilir. Uyku ya da kapalı kalınan sürede REST ile tamamlanan mumlar yeni sinyal üretmez, ama açık sinyalleri sonuçlandırır.
+
+- Liste: sembol, tetik, zaman dilimi, aile, durum ve tarih süzgeçleri; "Gönderilmeyen adayları göster" ile eşik altında kalan ya da filtrelenen adaylar da (soluk, nedenleriyle) görünür. "Girdiklerim" kapsamı yalnızca "Girdim" ile işaretlenenleri gösterir.
+- Özet şeridi: yalnızca gönderilen sinyallerin sonuç dağılımı ve R değerleri; parametre sürümüne göre süzülebilir.
+- Bir satır seçilince sinyal anının grafiği, seviyeleri, puan bileşenleri ve sonuç geçmişi açılır; "Girdim / Geçtim" buradan da değiştirilebilir. Panel grafiğinde sinyaller işaretçi olarak görünür.
+- "Pozisyon ve ücret" formu: bakiye, risk yüzdesi ve taraf başına ücret; pozisyon büyüklüğü ve net R bunlarla hesaplanır.
 
 ## Güç ve uyku
 
@@ -79,6 +107,22 @@ npm run verify:levels
 ```
 
 Yerel 1 dakikalık mumlardan oluşturulan günlük, haftalık, aylık ve 4 saatlik barları OKX'in UTC barlarıyla karşılaştırır. Uyuşmazlık yoksa çıkış kodu 0'dır.
+
+## Sinyal tekrar oynatma
+
+```sh
+npm run replay:signals -- --days 30
+```
+
+Kayıtlı geçmiş 1 dakikalık mumları sırayla seviye, sinyal ve sonuç motorlarından geçirir ve son `--days` günde üretilecek sinyalleri, sonuçlarını ve sinyal sıklığını listeler. Veritabanını salt okunur açar (ayrı bir bellek veritabanında çalışır) ve Telegram'a bir şey göndermez. `--warm-days` (varsayılan 400) ısınma için kopyalanan geçmişi belirler; `--all` gönderilmeyen adayları da listeler.
+
+## Hacim profili kontrolü
+
+```sh
+npm run check:profile -- --days 3
+```
+
+Son `--days` günün hacim profilini (POC/VAH/VAL) yerel 1 dakikalık mumlardan ve OKX'in 1 saniyelik mumlarından kurup farkı satır cinsinden gösterir. Herhangi bir günde POC farkı 2 satırı aşarsa çıkış kodu 1'dir. Veritabanını salt okunur açar.
 
 ## Veri
 

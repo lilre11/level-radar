@@ -4,11 +4,17 @@ import { mkdtempSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { loadConfig } from '../../src/server/config.ts'
+import type { Config } from '../../src/server/config.ts'
 import { openDb } from '../../src/server/db/db.ts'
 import { kvGet, kvSet } from '../../src/server/db/kv.ts'
+import { addManualLevel } from '../../src/server/db/levels.ts'
+import { getCandles } from '../../src/server/db/candles.ts'
+import { insertSignal } from '../../src/server/db/signals.ts'
+import type { BotLike } from '../../src/server/notify/telegram.ts'
 import { startApp } from '../../src/server/startup.ts'
 import { DAY, HOUR, MIN, tfStart } from '../../src/shared/time.ts'
 import type { Candle, GapRow, InstrumentInfo, LevelsPayload } from '../../src/shared/types.ts'
+import type { Signal } from '../../src/shared/signals.ts'
 import type { SystemStatus } from '../../src/server/system/health.ts'
 import { fakeOkxFetch } from '../helpers/fakeOkx.ts'
 import { seededCandles } from '../helpers/candles.ts'
@@ -90,11 +96,16 @@ const CANDLES_ONLY = 'bağlantı, yalnızca mumlar'
 
 function setup(opts: {
   fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; initialDays?: number; wrap?: (f: typeof fetch) => typeof fetch
+  /** Borsa verisini başlamadan önce değiştirir. */
+  mutate?: (store: Map<string, Candle[]>) => void
+  cfg?: Partial<Config>
+  botFactory?: (token: string) => BotLike
 } = {}) {
   const clock = { t: NOW0 }
   const from = tfStart(NOW0 - 2 * DAY, '1d')
   const minutes = (NOW0 - from) / MIN + 30 // uyanmadan sonraki dakikalar da borsada var
   const store = new Map<string, Candle[]>([[BTC, seededCandles(from, minutes, 1)], [ETH, seededCandles(from, minutes, 2)]])
+  opts.mutate?.(store)
   // Her yakalama aynı OI/funding geçmişini yeniden yazar (pencere dışındaki satır sayfalamayı tek istekte bitirir).
   const oi = (oiCoin: number) => [
     { ts: tfStart(NOW0, '1h') - HOUR, period: '1H' as const, oiCoin }, { ts: NOW0 - 61 * DAY, period: '1H' as const, oiCoin },
@@ -110,16 +121,17 @@ function setup(opts: {
   })
   const fetchFn = opts.wrap ? opts.wrap(base) : base
   const dbPath = join(dir, 'radar.db')
-  const cfg = { ...loadConfig({}), dbPath }
+  const cfg = { ...loadConfig({}), dbPath, ...opts.cfg }
   const start = () => startApp(cfg, {
     fetchFn,
+    botFactory: opts.botFactory,
     WebSocketImpl: FakeWs as unknown as typeof WebSocket,
     now: () => clock.t,
     initialDays: opts.initialDays ?? 2,
     sleep: ms => new Promise(r => realSetTimeout(r, ms)), // yalnızca REST hız sınırı beklemeleri
   })
   const count = (path: string) => requests.filter(u => u.pathname === path).length
-  return { clock, dbPath, start, count }
+  return { clock, dbPath, start, count, store }
 }
 
 /** Saat ve zamanlayıcılar birlikte, uyanma eşiğinin altında adımlarla ilerler. */
@@ -399,5 +411,156 @@ describe('startApp', () => {
     await app.stop()
     expect(vi.getTimerCount()).toBe(0)
     expect(withDb(dbPath, db => kvGet(db, 'instruments'))).toEqual(INSTRUMENTS)
+  })
+})
+
+// --- Aşama 2: sinyal motoru, sonuç takibi ve Telegram bağlantısı ---
+
+const BAR_OPEN = tfStart(NOW0, '15m') // 00:30; 15m tetik mumu 00:30–00:45
+const BAR_END = BAR_OPEN + 15 * MIN
+const WICK_TS = BAR_END - MIN // 00:44
+
+/**
+ * BTC 00:44 mumu, tüm geçmişin altındaki manuel seviyeye fitil atıp üstünde kapanır: 00:30–00:45 15m mumu
+ * seviyede LONG tepki adayı olur. Seviye en düşük fiyatın altında: başka bölgeyle birleşmez, başka bölge tetiklenmez.
+ */
+function wickToLevel(store: Map<string, Candle[]>): number {
+  const btc = store.get(BTC)!
+  const level = Math.min(...btc.map(c => c.l)) - 5
+  const i = btc.findIndex(c => c.ts === WICK_TS)
+  btc[i] = { ...btc[i]!, l: level - 0.1 }
+  return level
+}
+
+const candleMsg = (instId: string, c: Candle) => JSON.stringify({
+  arg: { channel: 'candle1m', instId },
+  data: [[String(c.ts), String(c.o), String(c.h), String(c.l), String(c.c), String(c.volCoin / 0.01), String(c.volCoin), String(c.volQuote), '1']],
+})
+
+/** Sahte Telegram botu (ağ yok): start/stop davranışı testten verilir. */
+function fakeBot(o: { start: () => Promise<void>; stop: () => Promise<void> }): BotLike {
+  return {
+    api: { config: { use: () => {} } }, command: () => {}, on: () => {}, catch: () => {}, start: o.start, stop: o.stop,
+  } as unknown as BotLike
+}
+
+describe('startApp: sinyaller ve Telegram', () => {
+  it('canlı 15m kapanışında sinyal adayı kaydedilir ve SSE signal olayı gider', async () => {
+    let level = 0
+    const { clock, dbPath, start, store } = setup({ mutate: s => { level = wickToLevel(s) } })
+    const manualId = withDb(dbPath, db => addManualLevel(db, BTC, level, 'test'))
+    const app = await start()
+    await app.ready
+    const s = await sse(app)
+
+    // 00:40–00:44 mumları business akışından, her biri kapanıştan 5 sn sonra (canlı).
+    for (const c of store.get(BTC)!.filter(k => k.ts >= tfStart(NOW0, '1m') && k.ts <= WICK_TS)) {
+      await advanceAwake(clock, c.ts + MIN + 5_000 - clock.t)
+      FakeWs.latest(BUSINESS_URL).serverMessage(candleMsg(BTC, c))
+    }
+    await vi.waitFor(() => expect(s.events.some(e => e.event === 'signal')).toBe(true))
+
+    const rows = (await get<Signal[]>(app, '/api/signals?sent=all')).body
+    expect(rows.length).toBeGreaterThan(0)
+    expect(rows.every(r => r.symbol === BTC && r.tf === '15m' && r.ts === BAR_END)).toBe(true)
+    const hit = rows.find(r => r.trigger === 'reaction')!
+    expect(hit).toMatchObject({ direction: 'long', state: 'open' })
+    expect(hit.zoneMembers).toContain(`MANUAL:${manualId}`)
+    const pushed = s.events.filter(e => e.event === 'signal').map(e => (e.data as Signal).id).sort()
+    expect(pushed).toEqual(rows.map(r => r.id).sort())
+
+    await s.close()
+    await app.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('uyanmada REST ile dolan tetik mumu sinyal üretmez; açık sinyal o mumlarla sonuçlanır', async () => {
+    let level = 0
+    const { clock, dbPath, start, store } = setup({ mutate: s => { level = wickToLevel(s) } })
+    const first = store.get(BTC)!.find(c => c.ts === tfStart(NOW0, '1m'))! // 00:40: henüz kayıtlı değil
+    const openId = withDb(dbPath, db => {
+      addManualLevel(db, BTC, level, 'test')
+      return insertSignal(db, {
+        ts: BAR_OPEN, symbol: BTC, tf: '15m', trigger: 'reaction', direction: 'long',
+        entry: first.h - 20, sl: first.h - 500, tp1: first.h, tp2: null, score: 60,
+        scoreParts: [], zoneMembers: [], families: [], levelsSnapshot: [], notes: [],
+        paramVersion: 1, sent: true, reasons: [], primaryState: null,
+        state: 'open', tp1Hit: false, rGross: null, rNet: null, mfeR: 0, maeR: 0, resolvedAt: null,
+        lastCheckedTs: tfStart(NOW0, '1m') - MIN, userAction: null, telegramMsgId: null,
+      })
+    })
+    const app = await start()
+    await app.ready
+    const s = await sse(app)
+    expect((await get<{ signal: Signal }>(app, `/api/signals/${openId}`)).body.signal.state).toBe('open')
+
+    clock.t += 6 * MIN // 00:44 fitili ve 00:45 kapanışı uykuda kalır
+    await vi.advanceTimersByTimeAsync(5_000)
+    await vi.waitFor(() => expect(reasons()).toEqual(['açılış', 'uyanma', CANDLES_ONLY]))
+    await vi.waitFor(async () => {
+      const sig = (await get<{ signal: Signal }>(app, `/api/signals/${openId}`)).body.signal
+      expect(sig).toMatchObject({ state: 'tp1', tp1Hit: true, resolvedAt: first.ts })
+    })
+    expect(s.events.some(e => e.event === 'signalUpdate')).toBe(true)
+    expect(s.events.some(e => e.event === 'signal')).toBe(false)
+    const rows = (await get<Signal[]>(app, '/api/signals?sent=all')).body
+    expect(rows.map(r => r.id)).toEqual([openId])
+    // Tetikleyen 00:44 fitili kayıtlı: aday yalnızca REST ile geldiği için yok.
+    await s.close()
+    await app.stop()
+    expect(withDb(dbPath, db => getCandles(db, BTC, WICK_TS, WICK_TS + MIN))[0]?.l).toBe(level - 0.1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('token yokken Telegram kapalıdır, bot kurulmaz ve uygulama normal çalışır', async () => {
+    const botFactory = vi.fn(() => fakeBot({ start: () => new Promise(() => {}), stop: async () => {} }))
+    const { start } = setup({ initialDays: 1, botFactory })
+    const app = await start()
+    await app.ready
+    expect((await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)).body.levels.length).toBeGreaterThan(0)
+    expect((await get<SystemStatus>(app, '/api/system')).body.telegram).toBe('disabled')
+    expect(botFactory).not.toHaveBeenCalled()
+
+    await app.stop()
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('token ve sohbet varken Telegram çalışır; stop botu durdurur ve zamanlayıcı bırakmaz', async () => {
+    let release!: () => void
+    const stop = vi.fn(async () => { release() })
+    const { start } = setup({
+      initialDays: 1,
+      cfg: { telegramToken: 'fake-token', telegramChatId: 42 },
+      botFactory: () => fakeBot({ start: () => new Promise<void>(r => { release = r }), stop }),
+    })
+    const app = await start()
+    await app.ready
+    expect((await get<SystemStatus>(app, '/api/system')).body.telegram).toBe('running')
+
+    await app.stop()
+    expect(stop).toHaveBeenCalledTimes(1)
+    expect(vi.getTimerCount()).toBe(0)
+  })
+
+  it('Telegram hatası uygulamayı durdurmaz; takılan bot.stop() kapanışı en çok birkaç sn geciktirir', async () => {
+    const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const { start } = setup({
+      initialDays: 1,
+      cfg: { telegramToken: 'fake-token', telegramChatId: 42 },
+      botFactory: () => fakeBot({ start: () => Promise.reject(new Error('401')), stop: () => new Promise(() => {}) }),
+    })
+    const app = await start()
+    await app.ready
+    expect((await get<LevelsPayload>(app, `/api/levels?symbol=${BTC}`)).body.levels.length).toBeGreaterThan(0)
+    expect((await get<SystemStatus>(app, '/api/system')).body.telegram).toBe('error')
+    expect(errors.mock.calls.some(c => String(c[0]).includes('[telegram] bot durdu'))).toBe(true)
+
+    let stopped = false
+    const stopping = app.stop().then(() => { stopped = true })
+    await vi.advanceTimersByTimeAsync(1_000)
+    expect(stopped).toBe(false)
+    await vi.advanceTimersByTimeAsync(5_000)
+    await stopping
+    expect(vi.getTimerCount()).toBe(0)
   })
 })
