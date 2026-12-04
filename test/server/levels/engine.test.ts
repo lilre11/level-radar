@@ -371,6 +371,7 @@ describe('LevelEngine: derin seviyeler', () => {
     expect(n).toBe(1)
     expect(ids(engine.get(SYM))).toContain(NML_OCT)
     expect(engine.deepFor(SYM)).toBeDefined()
+    expect(engine.deepFor(SYM)).toBe(engine.deepFor(SYM)) // tek örnek: izleme listesi çağrılar arasında korunur
     expect(() => engine.deepFor('XYZ')).toThrow(/XYZ/)
   })
 })

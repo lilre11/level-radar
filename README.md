@@ -19,7 +19,9 @@ Ardından tarayıcıda http://127.0.0.1:8787 adresini açın.
 
 İlk açılışta veritabanı boş olduğu için 400 günlük 1 dakikalık mum geçmişi indirilir. Bu **yaklaşık 20 dakika** sürer; arayüz hemen açılır ve ilerleme Sistem sayfasındaki "Geri doldurma" bölümünde görünür. Sonraki açılışlarda yalnızca kapalı kalınan süre tamamlanır.
 
-Ayrıca arka planda 2020'den bu yana 1 saatlik mumlar indirilir (OKX ücretsiz geçmişi; her sembol için yaklaşık 50 bin mum). İlk açılışta bu geri doldurma birkaç dakika sürer; derin seviyeler (eski ay/yıl uçları, yıllık nPOC vb.) ancak ondan sonra görünür. Sonraki açılışlarda ve her saat başından 2 dakika sonra yalnızca yeni kapanan saatler eklenir.
+Ayrıca arka planda 2020'den bu yana 1 saatlik mumlar indirilir (OKX ücretsiz geçmişi; her sembol için yaklaşık 61 bin mum). Bu indirme 1 dakikalık geçmiş bittikten sonra başlar (yeni kurulumda yaklaşık 20 dakika sonra) ve birkaç dakika daha sürer; derin seviyeler (eski ay/yıl uçları, yıllık nPOC vb.) ancak ondan sonra görünür. Hazır olup olmadığını `npm run check:deep` gösterir (bkz. Derin seviye kontrolü). Sonraki açılışlarda ve her saat başından 2 dakika sonra yalnızca yeni kapanan saatler eklenir.
+
+Derin seviyelerle birlikte parametre sürümü değişir ve yeni sürüm açılışta hemen geçerli olur: 1 saatlik geçmiş tamamlanmadan gönderilen sinyaller yeni sürümde ama derin seviyeler olmadan kaydedilir.
 
 İnternet yokken açılırsa uygulama son kayıtlı enstrüman bilgileriyle başlar ve kayıtlı veriyi gösterir; OKX'e ulaşılınca eksikleri kendisi tamamlar. İlk açılışta (kayıt yokken) OKX'e ulaşılana kadar 5 sn → 60 sn aralıklarla yeniden dener; bu sırada adres "başlatılıyor" yanıtı verir.
 

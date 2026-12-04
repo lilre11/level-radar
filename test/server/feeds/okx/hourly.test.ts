@@ -1,4 +1,5 @@
-import { describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import type { MockInstance } from 'vitest'
 import { getCandles1h, newestCandle1hTs, oldestCandle1hTs, upsertCandles1h } from '../../../../src/server/db/candles1h.ts'
 import { openDb } from '../../../../src/server/db/db.ts'
 import { kvGet } from '../../../../src/server/db/kv.ts'
@@ -40,6 +41,17 @@ function fakeRest(has: (ts: number) => boolean, o: { throwOnCall?: number; uncon
 
 const ready = (db: ReturnType<typeof openDb>) => kvGet<boolean>(db, deepReadyKey(I))
 const inHistory = (ts: number) => ts >= DEEP_START && ts < NOW
+
+let log: MockInstance<typeof console.log>
+let warn: MockInstance<typeof console.warn>
+beforeEach(() => {
+  log = vi.spyOn(console, 'log').mockImplementation(() => {})
+  warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+})
+afterEach(() => { vi.restoreAllMocks() })
+const derin = (spy: MockInstance<typeof console.log>) => spy.mock.calls.map(c => String(c[0])).filter(m => m.startsWith('[derin]'))
+/** Her istekte `after`'ın kendisini döner: imleç ilerlemez (takılma). */
+const stalledRest = { async get(_p: string, params: Record<string, string | number>) { return [row(Number(params.after))] } } as unknown as OkxRest
 
 describe('syncHourly', () => {
   it('boş depodan DEEP_START\'a geri doldurur ve hazır işaretler', async () => {
@@ -103,15 +115,56 @@ describe('syncHourly', () => {
     expect(calls).toHaveLength(0)
   })
 
+  it('ileri adım hata verirse loglanır ve geri adım aynı turda sürer', async () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
+    const r = await syncHourly(fakeRest(inHistory, { throwOnCall: 1 }).rest, db, I, NOW)
+    expect(r.complete).toBe(true)
+    expect(ready(db)).toBe(true)
+    expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
+    expect(newestCandle1hTs(db, I)).toBe(NOW - 10 * HOUR) // ileri adım sonraki turda
+    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*OKX yok/)])
+  })
+
+  it('geri adımın başı ve hazır oluş bir kez loglanır; hazır depoda rutin tur sessizdir', async () => {
+    const db = openDb(':memory:')
+    await syncHourly(fakeRest(inHistory).rest, db, I, NOW)
+    expect(derin(log)).toEqual([
+      expect.stringMatching(/1H geçmişi indiriliyor.*2020-01-01/),
+      expect.stringMatching(/1H geçmişi tamamlandı.*hazır/),
+    ])
+    log.mockClear()
+    await syncHourly(fakeRest(inHistory).rest, db, I, NOW + 3 * HOUR)
+    expect(derin(log)).toEqual([])
+    expect(derin(warn)).toEqual([])
+  })
+
+  it('ileri boş sayfa ve takılma, geri takılma uyarılır', async () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
+    await syncHourly(fakeRest(() => false).rest, db, I, NOW)
+    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*emptyPage/)])
+    warn.mockClear()
+    await syncHourly(stalledRest, db, I, NOW)
+    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*stalled/)])
+    warn.mockClear()
+    const fresh = openDb(':memory:')
+    const r = await syncHourly(stalledRest, fresh, I, NOW)
+    expect(r.complete).toBe(false)
+    expect(derin(warn)).toEqual([expect.stringMatching(/geri doldurma takıldı/)])
+  })
+
   it('ileri adım yarıda kalırsa hiçbir şey yazmaz', async () => {
     const db = openDb(':memory:')
     const t0 = NOW - 700 * HOUR
     upsertCandles1h(db, I, [k(t0)])
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
     const before = getCandles1h(db, I, 0, NOW + HOUR)
-    // newest + 1h .. NOW arası 699 saat = 3 sayfa; 2. sayfada fırlatır.
-    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow('OKX yok')
+    // newest + 1h .. NOW arası 699 saat = 3 sayfa; 2. sayfada fırlatır: hata loglanır, tur sürer.
+    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).resolves.toEqual({ added: 0, complete: true })
     expect(getCandles1h(db, I, 0, NOW + HOUR)).toEqual(before)
+    expect(derin(warn)).toEqual([expect.stringContaining('OKX yok')])
 
     const r = await syncHourly(fakeRest(inHistory).rest, db, I, NOW)
     expect(r.added).toBe(699)
@@ -132,14 +185,12 @@ describe('syncHourly', () => {
 
   it('boş sayfa DEEP_START’tan uzak en eski mumda bayrak koymaz; sonraki çağrı kalanı alınca koyar', async () => {
     const db = openDb(':memory:')
-    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const cut = DEEP_START + 500 * HOUR
     const r1 = await syncHourly(fakeRest(ts => inHistory(ts) && ts >= cut).rest, db, I, NOW)
     expect(r1.complete).toBe(false)
     expect(ready(db)).toBeUndefined()
     expect(oldestCandle1hTs(db, I)).toBe(cut)
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('[derin]'))
-    warn.mockRestore()
 
     const second = fakeRest(inHistory)
     const r2 = await syncHourly(second.rest, db, I, NOW)

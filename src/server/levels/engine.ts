@@ -148,8 +148,8 @@ export class LevelEngine {
     const price = this.tickerPrice.get(symbol) ?? this.lastClose(symbol)
 
     // Derin seviyeler nPOC listesiyle birlikte verilir; aile süzgeci composeLevels'ta onları da kapsar.
-    const npoc = price !== null ? [...tracker.npocLevels(price, now, s.npoc), ...deep.levelsAt(price, now, s, true)] : []
-    const levels = composeLevels({ db: this.db, symbol, tracker, settings: s }, now, npoc, now + MIN)
+    const extra = price !== null ? [...tracker.npocLevels(price, now, s.npoc), ...deep.levelsAt(price, now, s, true)] : []
+    const levels = composeLevels({ db: this.db, symbol, tracker, settings: s }, now, extra, now + MIN)
 
     const refPrice = price ?? 0
     const atr = lastTs !== null ? atr1hAt(this.db, symbol, lastTs) : null

@@ -18,6 +18,11 @@ interface ProfileDbRow {
   poc: number; vah: number; val: number; touched_at: number | null
 }
 
+const toProfileRow = (r: ProfileDbRow): ProfileRow => ({
+  symbol: r.symbol, session: r.session, sessionStart: r.session_start, rowSize: r.row_size,
+  poc: r.poc, vah: r.vah, val: r.val, touchedAt: r.touched_at,
+})
+
 export function upsertProfile(db: DatabaseSync, r: ProfileRow, source: '1m' | '1h' = '1m'): void {
   db.prepare(`
     INSERT INTO profiles (symbol, session, session_start, row_size, poc, vah, val, touched_at, source)
@@ -34,10 +39,7 @@ export function listProfiles(db: DatabaseSync, symbol: string, session: ProfileS
     `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
      FROM profiles WHERE symbol = ? AND session = ? AND session_start >= ? ORDER BY session_start`,
   ).all(symbol, session, sinceTs) as unknown as ProfileDbRow[]
-  return rows.map(r => ({
-    symbol: r.symbol, session: r.session, sessionStart: r.session_start, rowSize: r.row_size,
-    poc: r.poc, vah: r.vah, val: r.val, touchedAt: r.touched_at,
-  }))
+  return rows.map(toProfileRow)
 }
 
 /** Oturumun ts'ye kadar dokunulmamış profilleri (touched_at yok ya da ts'den sonra), oturum başlangıcına göre artan. */
@@ -46,10 +48,7 @@ export function listUntouchedProfiles(db: DatabaseSync, symbol: string, session:
     `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
      FROM profiles WHERE symbol = ? AND session = ? AND (touched_at IS NULL OR touched_at > ?) ORDER BY session_start`,
   ).all(symbol, session, ts) as unknown as ProfileDbRow[]
-  return rows.map(r => ({
-    symbol: r.symbol, session: r.session, sessionStart: r.session_start, rowSize: r.row_size,
-    poc: r.poc, vah: r.vah, val: r.val, touchedAt: r.touched_at,
-  }))
+  return rows.map(toProfileRow)
 }
 
 export function markTouched(db: DatabaseSync, symbol: string, session: ProfileSession, sessionStart: number, ts: number): void {
