@@ -1,6 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { Bot, GrammyError, InlineKeyboard } from 'grammy'
-import type { Context } from 'grammy'
+import type { Context, Transformer } from 'grammy'
 import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalUpdate } from '../../shared/signals.ts'
 import type { Bus } from '../bus.ts'
@@ -94,6 +94,7 @@ export class TelegramNotifier {
 
   private launch(token: string): void {
     const bot = (this.d.botFactory ?? (t => new Bot(t)))(token)
+    bot.api.config.use(this.watch(bot))
     this.bot = bot
     this.register(bot)
     this.current = this.d.chatId === null ? 'unbound' : 'running'
@@ -106,6 +107,35 @@ export class TelegramNotifier {
         if (!this.stopped) this.launch(token)
       }, RESTART_MS)
     })
+  }
+
+  /**
+   * grammy ağ/5xx hatalarını kendi içinde yeniden dener (start() yalnızca 401/409'da reddeder), bu yüzden erişilememe
+   * buradan izlenir: getMe/getUpdates ağ ya da 5xx hatası → `error`, sonraki başarılı çağrı → `running`/`unbound`.
+   * Hata ayrıntısı (istek adresi token taşıyabilir) yazılmaz.
+   */
+  private watch(bot: BotLike): Transformer {
+    return async (prev, method, payload, signal) => {
+      if (method !== 'getMe' && method !== 'getUpdates') return prev(method, payload, signal)
+      try {
+        const res = await prev(method, payload, signal)
+        this.reachable(bot, res.ok || res.error_code < 500)
+        return res
+      } catch (err) {
+        this.reachable(bot, false)
+        throw err
+      }
+    }
+  }
+
+  private reachable(bot: BotLike, ok: boolean): void {
+    if (this.stopped || this.bot !== bot || this.restartTimer !== null) return // eski bot / durdurulmuş / 60 sn yeniden başlatma bekliyor
+    if (!ok && this.current !== 'error') {
+      this.current = 'error'
+      this.log('[telegram] Telegram erişilemiyor; bağlantı yeniden deneniyor')
+    } else if (ok && this.current === 'error') {
+      this.current = this.d.chatId === null ? 'unbound' : 'running'
+    }
   }
 
   private register(bot: BotLike): void {

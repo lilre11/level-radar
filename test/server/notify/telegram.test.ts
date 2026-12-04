@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Bot } from 'grammy'
+import { Bot, HttpError } from 'grammy'
 import type { Transformer } from 'grammy'
 import { Bus } from '../../../src/server/bus.ts'
 import { openDb } from '../../../src/server/db/db.ts'
@@ -36,6 +36,8 @@ interface Call { method: string; payload: Record<string, any> }
 class FakeTelegram {
   calls: Call[] = []
   unauthorized = false
+  offline = false // getMe/getUpdates ağ hatası (HttpError) verir
+  serverError: number | null = null // getUpdates ok:false + bu kod
   private updates: unknown[] = []
   private wake: (() => void) | null = null
   private failures = new Map<string, { error_code: number; description: string; parameters?: { retry_after: number } }[]>()
@@ -50,6 +52,7 @@ class FakeTelegram {
     this.updates.push({ update_id: this.nextUpdateId++, ...update })
     this.wake?.()
   }
+  nudge(): void { this.wake?.() } // bekleyen getUpdates'i boş yanıtla bitirir
   text(chatId: number, text: string): void {
     const cmd = text.startsWith('/') ? [{ type: 'bot_command', offset: 0, length: text.split(' ')[0]!.length }] : undefined
     this.inject({ message: {
@@ -70,11 +73,14 @@ class FakeTelegram {
     if (fail) return { ok: false, ...fail } as never
     switch (method) {
       case 'getMe':
+        if (this.offline) throw new HttpError("Network request for 'getMe' failed!", new Error('fetch failed'))
         if (this.unauthorized) return { ok: false, error_code: 401, description: 'Unauthorized' } as never
         return { ok: true, result: { id: 1, is_bot: true, first_name: 'radar', username: 'radar_test_bot', can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false } } as never
       case 'deleteWebhook': return { ok: true, result: true } as never
       case 'getUpdates': {
         if ((payload as { timeout?: number }).timeout === undefined) return { ok: true, result: [] } as never // bot.stop() son onayı
+        if (this.offline) throw new HttpError("Network request for 'getUpdates' failed!", new Error('fetch failed'))
+        if (this.serverError !== null) return { ok: false, error_code: this.serverError, description: 'Bad Gateway' } as never
         if (this.updates.length === 0) {
           await new Promise<void>(resolve => {
             this.wake = resolve
@@ -362,6 +368,66 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     await vi.advanceTimersByTimeAsync(1_500)
     expect(factoryCalls).toBe(2)
     expect(n.status).toBe('running')
+  })
+
+  it('getUpdates ağ hatası → error; sonraki başarılı çağrıda running (grammy kendi yeniden dener)', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const n = make()
+    await n.start()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('running')
+    tg.offline = true
+    tg.nudge()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('error')
+    expect(factoryCalls).toBe(1) // yeniden deneme grammy'de; yeni Bot kurulmaz
+    tg.offline = false
+    await vi.advanceTimersByTimeAsync(3_100) // grammy 3 sn sonra getUpdates'i yeniden dener
+    tg.nudge() // uzun yoklama yanıtı gelince (gerçekte en geç 30 sn) başarı görülür
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('running')
+    expect(JSON.stringify(errorLog.mock.calls)).not.toContain('fetch failed')
+  })
+
+  it('getUpdates 5xx → error; düzelince running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    const n = make()
+    await n.start()
+    await vi.advanceTimersByTimeAsync(1)
+    tg.serverError = 502
+    tg.nudge()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('error')
+    tg.serverError = null
+    await vi.advanceTimersByTimeAsync(3_100)
+    tg.nudge()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('running')
+  })
+
+  it('çevrimdışı açılış (getMe ağ hatası) → error; ağ gelince running', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    tg.offline = true
+    const n = make()
+    await n.start()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('error')
+    expect(factoryCalls).toBe(1)
+    tg.offline = false
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(n.status).toBe('running')
+  })
+
+  it('unbound: ağ kesilince error, dönünce unbound', async () => {
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
+    tg.offline = true
+    const n = make({ chatId: null })
+    await n.start()
+    await vi.advanceTimersByTimeAsync(1)
+    expect(n.status).toBe('error')
+    tg.offline = false
+    await vi.advanceTimersByTimeAsync(10_000)
+    expect(n.status).toBe('unbound')
   })
 
   it('stop(): sonraki sinyaller gönderilmez, bekleyen yeniden başlatma iptal olur', async () => {
