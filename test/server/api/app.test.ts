@@ -6,6 +6,10 @@ import { join } from 'node:path'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { Bus } from '../../../src/server/bus.ts'
+import { getSignal, insertSignal, insertSignalUpdate } from '../../../src/server/db/signals.ts'
+import { kvSet } from '../../../src/server/db/kv.ts'
+import { DEFAULT_SIGNAL_SETTINGS } from '../../../src/server/signals/settings.ts'
+import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
 import { LevelEngine } from '../../../src/server/levels/engine.ts'
 import { Health } from '../../../src/server/system/health.ts'
 import { createApi } from '../../../src/server/api/app.ts'
@@ -55,6 +59,21 @@ function setup(staticDir?: string) {
 
 beforeEach(() => { dir = mkdtempSync(join(tmpdir(), 'radar-api-')); setup() })
 afterEach(() => { rmSync(dir, { recursive: true, force: true }); vi.useRealTimers() })
+
+function sigRow(over: Partial<Omit<Signal, 'id'>> = {}): Omit<Signal, 'id'> {
+  return {
+    ts: 1000, symbol: BTC, tf: '1h', trigger: 'reaction', direction: 'long',
+    entry: 100, sl: 95, tp1: 110, tp2: 120, score: 70, scoreParts: [{ key: 'x', points: 10 }],
+    zoneMembers: ['a'], families: ['daily'], levelsSnapshot: [], notes: [],
+    paramVersion: 1, sent: true, reasons: [], primaryState: null,
+    state: 'open', tp1Hit: false, rGross: null, rNet: null, mfeR: 0, maeR: 0,
+    resolvedAt: null, lastCheckedTs: 999, userAction: null, telegramMsgId: null,
+    ...over,
+  }
+}
+const add = (over: Partial<Omit<Signal, 'id'>> = {}) => insertSignal(db, sigRow(over))
+const ids = async (path: string) => (await (await call(path)).json() as Signal[]).map(s => s.id)
+const put = (path: string, body: unknown) => call(path, { method: 'PUT', body: JSON.stringify(body) })
 
 const post = (body: unknown, headers: Record<string, string> = {}) => call('/api/levels/manual', {
   method: 'POST', headers: { 'content-type': 'application/json', ...headers },
@@ -269,6 +288,17 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
+  it('signal:new → signal, signal:update → signalUpdate olayı (gönderilmemiş aday dahil)', async () => {
+    const s = await connect()
+    const sg = { ...sigRow(), id: 7, sent: false } as Signal
+    const update: SignalUpdate = { signalId: 7, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 }
+    bus.emit('signal:new', sg)
+    bus.emit('signal:update', { signal: sg, update })
+    expect(parse(await s.next())).toEqual({ event: 'signal', data: sg })
+    expect(parse(await s.next())).toEqual({ event: 'signalUpdate', data: { signal: sg, update } })
+    await s.close()
+  })
+
   /** bus.on aboneliklerini sayar: canlı abonelik sayısını döner. */
   function countSubs() {
     const orig = bus.on.bind(bus)
@@ -326,6 +356,187 @@ describe('GET /api/stream', () => {
     const { value } = await p
     expect(new TextDecoder().decode(value)).toBe('event: ping\ndata: {}\n\n')
     await reader.cancel()
+  })
+})
+
+describe('GET /api/signals', () => {
+  it('varsayılan: yalnız gönderilenler, yeniden eskiye', async () => {
+    const a = add(); const b = add({ sent: false }); const c = add()
+    expect(await ids('/api/signals')).toEqual([c, a])
+    expect(await ids('/api/signals?sent=all')).toEqual([c, b, a])
+    expect(await ids('/api/signals?sent=unsent')).toEqual([b])
+    expect(await ids('/api/signals?sent=sent')).toEqual([c, a])
+  })
+
+  it('süzgeçler: symbol, tf, trigger, taken, version, from/to', async () => {
+    const a = add({ symbol: ETH, ts: 100 })
+    const b = add({ tf: '15m', ts: 200, userAction: 'taken' })
+    const c = add({ trigger: 'crt', ts: 300, paramVersion: 2, userAction: 'skipped' })
+    expect(await ids(`/api/signals?symbol=${ETH}`)).toEqual([a])
+    expect(await ids('/api/signals?tf=15m')).toEqual([b])
+    expect(await ids('/api/signals?trigger=crt')).toEqual([c])
+    expect(await ids('/api/signals?taken=taken')).toEqual([b])
+    expect(await ids('/api/signals?taken=all')).toEqual([c, b, a])
+    expect(await ids('/api/signals?version=2')).toEqual([c])
+    expect(await ids('/api/signals?from=200&to=300')).toEqual([b]) // to hariç
+  })
+
+  it('sayfalama: limit ve beforeId; limit 200 ile sınırlanır', async () => {
+    const all = Array.from({ length: 5 }, () => add())
+    expect(await ids('/api/signals?limit=2')).toEqual([all[4], all[3]])
+    expect(await ids(`/api/signals?limit=2&beforeId=${all[3]}`)).toEqual([all[2], all[1]])
+    expect(await ids('/api/signals?limit=100000')).toHaveLength(5)
+    for (let i = 0; i < 250; i++) add()
+    expect(await ids('/api/signals?limit=100000')).toHaveLength(200)
+    expect(await ids('/api/signals')).toHaveLength(50)
+  })
+
+  it('geçersiz parametre 400', async () => {
+    for (const q of [
+      'symbol=XRP', 'tf=1d', 'trigger=x', 'sent=maybe', 'taken=skipped', 'version=abc', 'version=0', 'from=abc', 'to=-1',
+      'limit=0', 'limit=abc', 'limit=1.5', 'beforeId=abc', 'beforeId=0',
+    ]) {
+      const res = await call(`/api/signals?${q}`)
+      expect(res.status, q).toBe(400)
+      expect(await res.json()).toHaveProperty('error')
+    }
+  })
+})
+
+describe('GET /api/signals/:id', () => {
+  it('sinyal ve güncellemeleri', async () => {
+    const id = add()
+    insertSignalUpdate(db, { signalId: id, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 })
+    const res = await call(`/api/signals/${id}`)
+    expect(res.status).toBe(200)
+    const body = await res.json() as { signal: Signal; updates: SignalUpdate[] }
+    expect(body.signal).toEqual(getSignal(db, id))
+    expect(body.updates).toEqual([{ signalId: id, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 }])
+  })
+
+  it('olmayan ya da geçersiz kimlik 404', async () => {
+    expect((await call('/api/signals/999')).status).toBe(404)
+    expect((await call('/api/signals/abc')).status).toBe(404)
+  })
+})
+
+describe('GET /api/signals/stats', () => {
+  it('computeStats çıktısı; varsayılan yalnız gönderilenler', async () => {
+    add({ state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 2 })
+    add({ state: 'tp2', tp1Hit: true, rGross: 3, rNet: 2.9, resolvedAt: 3 })
+    add({ sent: false, state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 2 })
+    const res = await call('/api/signals/stats')
+    expect(res.status).toBe(200)
+    const body = await res.json() as { totals: Record<string, number | null>; breakdown: Array<Record<string, unknown>> }
+    expect(body.totals).toMatchObject({ n: 2, decided: 2, slPct: 50, tp2Pct: 50, tp1Pct: 50, open: 0 })
+    expect(body.breakdown).toHaveLength(1)
+    expect(body.breakdown[0]).toMatchObject({ trigger: 'reaction', tf: '1h', family: 'daily', n: 2, lowSample: true })
+    const all = await (await call('/api/signals/stats?sent=all')).json() as typeof body
+    expect(all.totals.n).toBe(3)
+  })
+
+  it('süzgeçler: symbol, version, taken', async () => {
+    add()
+    add({ symbol: ETH, paramVersion: 2 })
+    add({ userAction: 'taken' })
+    const n = async (q: string) => ((await (await call(`/api/signals/stats?${q}`)).json()) as { totals: { n: number } }).totals.n
+    expect(await n(`symbol=${ETH}`)).toBe(1)
+    expect(await n('version=2')).toBe(1)
+    expect(await n('taken=taken')).toBe(1)
+    expect(await n('')).toBe(3)
+  })
+
+  it('geçersiz parametre 400; /stats bir kimlik sayılmaz', async () => {
+    for (const q of ['symbol=XRP', 'sent=x', 'taken=x', 'version=abc']) {
+      expect((await call(`/api/signals/stats?${q}`)).status, q).toBe(400)
+    }
+    expect((await call('/api/signals/stats')).status).toBe(200)
+  })
+})
+
+describe('POST /api/signals/:id/action', () => {
+  const act = (id: number | string, body: unknown) =>
+    call(`/api/signals/${id}/action`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
+
+  it('taken / skipped / null kaydeder ve sinyali döner', async () => {
+    const id = add()
+    for (const action of ['taken', 'skipped', null] as const) {
+      const res = await act(id, { action })
+      expect(res.status).toBe(200)
+      expect((await res.json() as Signal).userAction).toBe(action)
+      expect(getSignal(db, id)!.userAction).toBe(action)
+    }
+  })
+
+  it('geçersiz eylem 400', async () => {
+    const id = add()
+    for (const body of [{ action: 'maybe' }, { action: 1 }, {}, [], 'null', '{bozuk', { action: undefined }]) {
+      expect((await act(id, body)).status, JSON.stringify(body)).toBe(400)
+    }
+    expect(getSignal(db, id)!.userAction).toBeNull()
+  })
+
+  it('olmayan ya da geçersiz kimlik 404', async () => {
+    expect((await act(999, { action: 'taken' })).status).toBe(404)
+    expect((await act('abc', { action: 'taken' })).status).toBe(404)
+  })
+
+  it('JSON içerik türü zorunlu (güvenlik ara katmanı)', async () => {
+    const id = add()
+    const res = await app.request(`/api/signals/${id}/action`, {
+      method: 'POST', headers: { host: 'localhost:8787', 'content-type': 'text/plain' }, body: '{"action":"taken"}',
+    })
+    expect(res.status).toBe(415)
+  })
+})
+
+describe('/api/settings', () => {
+  it('position: varsayılan, PUT ile kaydet, tekrar oku', async () => {
+    expect(await (await call('/api/settings/position')).json()).toEqual({ balance: null, riskPct: 1, feePct: 0.05 })
+    const res = await put('/api/settings/position', { balance: 5000, riskPct: 0.5, feePct: 0.04 })
+    expect(res.status).toBe(200)
+    expect(await res.json()).toEqual({ balance: 5000, riskPct: 0.5, feePct: 0.04 })
+    expect(await (await call('/api/settings/position')).json()).toEqual({ balance: 5000, riskPct: 0.5, feePct: 0.04 })
+    expect((await put('/api/settings/position', { balance: null, riskPct: 0.5, feePct: 0.04 })).status).toBe(200)
+  })
+
+  it('position: doğrulama hatasında 400 ve kayıt değişmez', async () => {
+    for (const body of [
+      { balance: 0, riskPct: 1, feePct: 0.05 },
+      { balance: -5, riskPct: 1, feePct: 0.05 },
+      { balance: '5000', riskPct: 1, feePct: 0.05 },
+      { balance: 100, riskPct: 0, feePct: 0.05 },
+      { balance: 100, riskPct: 11, feePct: 0.05 },
+      { balance: 100, riskPct: '1', feePct: 0.05 },
+      { balance: 100, riskPct: 1, feePct: 0.6 },
+      { balance: 100, riskPct: 1, feePct: -0.01 },
+      [], 'x', null,
+    ]) {
+      const res = await put('/api/settings/position', body)
+      expect(res.status, JSON.stringify(body)).toBe(400)
+      expect(await res.json()).toHaveProperty('error')
+    }
+    expect((await put('/api/settings/position', '{bozuk')).status).toBe(400)
+    expect(await (await call('/api/settings/position')).json()).toEqual({ balance: null, riskPct: 1, feePct: 0.05 })
+  })
+
+  it('position: eksik alanlar mevcut değeri korur', async () => {
+    await put('/api/settings/position', { balance: 1000, riskPct: 2, feePct: 0.05 })
+    const res = await put('/api/settings/position', { riskPct: 0.5 })
+    expect(await res.json()).toEqual({ balance: 1000, riskPct: 0.5, feePct: 0.05 })
+  })
+
+  it('signal: salt okunur ayarlar ve parametre sürümü', async () => {
+    const res = await call('/api/settings/signal')
+    expect(res.status).toBe(200)
+    const body = await res.json() as { settings: unknown; paramVersion: number }
+    expect(body.settings).toEqual(DEFAULT_SIGNAL_SETTINGS)
+    expect(body.paramVersion).toBe(1)
+    kvSet(db, 'signalSettings', { minScore: 60 })
+    const next = await (await call('/api/settings/signal')).json() as { settings: { minScore: number }; paramVersion: number }
+    expect(next.settings.minScore).toBe(60)
+    expect(next.paramVersion).toBe(2)
+    expect((await put('/api/settings/signal', {})).status).toBe(404) // yazan uç yok (P2-K5)
   })
 })
 

@@ -1,5 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import { Hono } from 'hono'
+import type { Context } from 'hono'
 import { serveStatic } from '@hono/node-server/serve-static'
 import { readFileSync } from 'node:fs'
 import { join, relative } from 'node:path'
@@ -8,8 +9,13 @@ import { MIN, tfStart } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
 import { lastCandleTs } from '../db/candles.ts'
 import { addManualLevel, deleteManualLevel } from '../db/levels.ts'
+import { getSignal, listSignals, listSignalUpdates, setUserAction } from '../db/signals.ts'
+import type { SignalQuery } from '../db/signals.ts'
 import { queryTfCandles } from '../db/tf.ts'
 import type { LevelEngine } from '../levels/engine.ts'
+import type { PositionSettings } from '../signals/settings.ts'
+import { currentParamVersion, loadPositionSettings, loadSignalSettings, savePositionSettings } from '../signals/settings.ts'
+import { computeStats } from '../signals/stats.ts'
 import type { Health } from '../system/health.ts'
 import { sseHandler } from './sse.ts'
 
@@ -28,6 +34,18 @@ const API_TFS: readonly Tf[] = ['15m', '1h', '4h', '1d', '1w', '1M']
 const DEFAULT_LIMIT = 500
 const MAX_LIMIT = 1500
 const MAX_LABEL = 40
+const SIGNAL_TFS: readonly string[] = ['15m', '1h', '4h']
+const SIGNAL_TRIGGERS: readonly string[] = ['reaction', 'crt', 'breakout']
+const SIGNAL_DEFAULT_LIMIT = 50
+const SIGNAL_MAX_LIMIT = 200
+/** İstatistik için fiilen sınırsız (kişisel araç: satır sayısı küçük). */
+const STATS_ROW_LIMIT = 1_000_000
+
+/** Sorgudaki tam sayı (≥ min): yoksa null, geçersizse 'bad'. */
+function uint(raw: string | undefined, min: number): number | null | 'bad' {
+  if (raw === undefined) return null
+  return /^\d+$/.test(raw) && Number.isSafeInteger(Number(raw)) && Number(raw) >= min ? Number(raw) : 'bad'
+}
 
 export function createApi(d: Deps): Hono {
   const app = new Hono()
@@ -103,6 +121,100 @@ export function createApi(d: Deps): Hono {
     if (!row || !deleteManualLevel(d.db, id)) return c.json({ error: 'Seviye bulunamadı' }, 404)
     d.engine.recompute(row.symbol)
     return c.body(null, 204)
+  })
+
+  /** Süzgeç sorgusu (liste ve istatistik ortak). Geçersiz parametrede hata iletisi döner. */
+  const signalFilter = (c: Context, withPaging: boolean): Omit<SignalQuery, 'limit'> | string => {
+    const q: Omit<SignalQuery, 'limit'> = {}
+    const symbol = c.req.query('symbol')
+    if (symbol !== undefined) {
+      if (!known.has(symbol)) return 'Bilinmeyen sembol'
+      q.symbol = symbol
+    }
+    const sent = c.req.query('sent') ?? 'sent'
+    if (sent !== 'all' && sent !== 'sent' && sent !== 'unsent') return 'sent şunlardan biri olmalı: all, sent, unsent'
+    if (sent !== 'all') q.sent = sent === 'sent'
+    const taken = c.req.query('taken') ?? 'all'
+    if (taken !== 'all' && taken !== 'taken') return 'taken şunlardan biri olmalı: all, taken'
+    if (taken === 'taken') q.taken = true
+    const version = uint(c.req.query('version'), 1)
+    if (version === 'bad') return 'version 1 ya da daha büyük bir tam sayı olmalı'
+    if (version !== null) q.paramVersion = version
+    if (!withPaging) return q
+
+    const tf = c.req.query('tf')
+    if (tf !== undefined) {
+      if (!SIGNAL_TFS.includes(tf)) return `tf şunlardan biri olmalı: ${SIGNAL_TFS.join(', ')}`
+      q.tf = tf as SignalQuery['tf']
+    }
+    const trigger = c.req.query('trigger')
+    if (trigger !== undefined) {
+      if (!SIGNAL_TRIGGERS.includes(trigger)) return `trigger şunlardan biri olmalı: ${SIGNAL_TRIGGERS.join(', ')}`
+      q.trigger = trigger as SignalQuery['trigger']
+    }
+    for (const [name, key, min] of [['from', 'fromTs', 0], ['to', 'toTs', 0], ['beforeId', 'beforeId', 1]] as const) {
+      const v = uint(c.req.query(name), min)
+      if (v === 'bad') return `${name} geçersiz`
+      if (v !== null) q[key] = v
+    }
+    return q
+  }
+
+  app.get('/api/signals', c => {
+    const q = signalFilter(c, true)
+    if (typeof q === 'string') return bad(q)
+    const limit = uint(c.req.query('limit'), 1)
+    if (limit === 'bad') return bad('limit 1 ya da daha büyük bir tam sayı olmalı')
+    return c.json(listSignals(d.db, { ...q, limit: Math.min(limit ?? SIGNAL_DEFAULT_LIMIT, SIGNAL_MAX_LIMIT) }))
+  })
+
+  // /stats, :id'den önce tanımlanmalı.
+  app.get('/api/signals/stats', c => {
+    const q = signalFilter(c, false)
+    if (typeof q === 'string') return bad(q)
+    return c.json(computeStats(listSignals(d.db, { ...q, limit: STATS_ROW_LIMIT })))
+  })
+
+  app.get('/api/signals/:id', c => {
+    const raw = c.req.param('id')
+    const signal = /^\d+$/.test(raw) ? getSignal(d.db, Number(raw)) : null
+    if (!signal) return c.json({ error: 'Sinyal bulunamadı' }, 404)
+    return c.json({ signal, updates: listSignalUpdates(d.db, signal.id) })
+  })
+
+  app.post('/api/signals/:id/action', async c => {
+    const raw = c.req.param('id')
+    if (!/^\d+$/.test(raw)) return c.json({ error: 'Sinyal bulunamadı' }, 404)
+    let body: unknown
+    try { body = await c.req.json() } catch { return bad('Geçersiz JSON') }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return bad('Gövde bir nesne olmalı')
+    const { action } = body as Record<string, unknown>
+    if (action !== 'taken' && action !== 'skipped' && action !== null) return bad("action 'taken', 'skipped' ya da null olmalı")
+    const id = Number(raw)
+    if (!setUserAction(d.db, id, action)) return c.json({ error: 'Sinyal bulunamadı' }, 404)
+    return c.json(getSignal(d.db, id))
+  })
+
+  app.get('/api/settings/position', c => c.json(loadPositionSettings(d.db)))
+
+  // Eksik alanlar mevcut değeri korur; doğrulamayı savePositionSettings yapar.
+  app.put('/api/settings/position', async c => {
+    let body: unknown
+    try { body = await c.req.json() } catch { return bad('Geçersiz JSON') }
+    if (typeof body !== 'object' || body === null || Array.isArray(body)) return bad('Gövde bir nesne olmalı')
+    const { balance, riskPct, feePct } = { ...loadPositionSettings(d.db), ...body as Record<string, unknown> }
+    try {
+      savePositionSettings(d.db, { balance, riskPct, feePct } as PositionSettings)
+    } catch (err) {
+      return bad(err instanceof Error ? err.message : 'Geçersiz ayar')
+    }
+    return c.json(loadPositionSettings(d.db))
+  })
+
+  // P2-K5: salt okunur; yazan arayüz Aşama 3'te.
+  app.get('/api/settings/signal', c => {
+    const settings = loadSignalSettings(d.db)
+    return c.json({ settings, paramVersion: currentParamVersion(d.db, d.engine.settings(), settings, Date.now()) })
   })
 
   app.get('/api/system', c => c.json(d.health.snapshot()))

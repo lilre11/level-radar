@@ -49,6 +49,8 @@ function open(bus: Bus, c: Context) {
       bus.on('stream:status', p => send('system', p)),
       bus.on('catchup:done', p => send('catchup', p)),
       bus.on('backfill:progress', p => send('backfill', p)),
+      bus.on('signal:new', p => send('signal', p)),
+      bus.on('signal:update', p => send('signalUpdate', p)),
     ]
     const heartbeat = setInterval(() => { void stream.writeSSE({ event: 'ping', data: '{}' }) }, HEARTBEAT_MS)
 
