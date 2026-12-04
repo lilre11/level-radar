@@ -3,7 +3,7 @@ import type { Candle } from '../../shared/types.ts'
 import type { Reason, Signal, SignalState, SignalTf, SignalUpdate } from '../../shared/signals.ts'
 import { HOUR, MIN } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
-import { getCandles } from '../db/candles.ts'
+import { getCandles, lastCandleTs } from '../db/candles.ts'
 import { getSignal, insertSignalUpdate, listOpenSignals, updateSignalOutcome } from '../db/signals.ts'
 import { parseCandleRow } from '../feeds/okx/normalize.ts'
 import type { OkxRest } from '../feeds/okx/rest.ts'
@@ -14,9 +14,12 @@ import { loadPositionSettings, loadSignalSettings } from './settings.ts'
 const TF_MS: Record<SignalTf, number> = { '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
 /** Anlamlı hedefi olmayan adaylar (no_target'ta tp1 = giriş yer tutucu): işlem gibi sonuçlandırılmaz. */
 const UNRESOLVABLE: Reason[] = ['data_gap', 'no_target']
+/** Bu kadar eski (en yeni kayıtlı muma göre) 1m deliği kalıcı sayılır; daha genç delik yakalamayı bekler. */
+const STALE_HOLE_MS = 2 * HOUR
 
 type Bar = Pick<Candle, 'h' | 'l'>
-type First = { touch: 'sl' | 'tp1' | 'ambiguous' | null; ts: number }
+/** after: 1 sn ile TP1 bulunduysa o dakikanın TP1 saniyesinden sonraki 1 sn mumları. */
+type First = { touch: 'sl' | 'tp1' | 'ambiguous' | null; ts: number; after?: Candle[] }
 /** Lehte fiyata değdi mi (LONG: yüksek ≥ fiyat). */
 const reaches = (long: boolean, c: Bar, price: number): boolean => (long ? gte(c.h, price) : lte(c.l, price))
 /** Aleyhte fiyata değdi mi (LONG: düşük ≤ fiyat). */
@@ -104,9 +107,16 @@ export class OutcomeTracker {
     const record = (ts: number, state: SignalState, price: number, rGross: number | null): void => {
       const rNet = rGross === null ? null : netR(rGross, s.entry, s.sl, feePct)
       const resolvedAt = rGross === null ? null : ts // yalnızca ara TP1'in R'si yok
-      updateSignalOutcome(this.db, s.id, { state, tp1Hit, rGross, rNet, mfeR, maeR, lastCheckedTs, resolvedAt })
       const update: SignalUpdate = { signalId: s.id, ts, state, price, rGross, rNet }
-      insertSignalUpdate(this.db, update)
+      this.db.exec('BEGIN')
+      try {
+        updateSignalOutcome(this.db, s.id, { state, tp1Hit, rGross, rNet, mfeR, maeR, lastCheckedTs, resolvedAt })
+        insertSignalUpdate(this.db, update)
+        this.db.exec('COMMIT')
+      } catch (e) {
+        this.db.exec('ROLLBACK')
+        throw e
+      }
       this.bus.emit('signal:update', { signal: getSignal(this.db, s.id)!, update })
     }
 
@@ -125,9 +135,12 @@ export class OutcomeTracker {
         if (first.touch === 'tp1') {
           tp1Hit = true
           if (s.tp2 === null) return record(first.ts, 'tp1', s.tp1, r1)
-          record(first.ts, 'tp1', s.tp1, null) // SL girişe çekilmiş sayılır; BE kontrolü sonraki mumda
-          // aynı mumda TP2 (yalnızca BE ertelenir); zaman TP1'inkinden önce olamaz
-          if (reaches(long, c, s.tp2)) return record(first.ts, 'tp2', s.tp2, 0.5 * r1 + 0.5 * r(s.tp2))
+          record(first.ts, 'tp1', s.tp1, null) // SL girişe çekilmiş sayılır
+          // 1 sn verisi varsa dakikanın kalanı da taranır (önce giriş); yoksa BE ve TP2 sonraki 1m mumdan başlar.
+          for (const k of first.after ?? []) {
+            if (falls(long, k, s.entry)) return record(k.ts, 'be', s.entry, 0.5 * r1)
+            if (reaches(long, k, s.tp2)) return record(k.ts, 'tp2', s.tp2, 0.5 * r1 + 0.5 * r(s.tp2))
+          }
         }
       } else {
         if (falls(long, c, s.entry)) return record(c.ts, 'be', s.entry, 0.5 * r1) // aynı mumda TP2 de olsa BE
@@ -138,6 +151,10 @@ export class OutcomeTracker {
         return record(deadline, 'timeout', c.c, tp1Hit ? 0.5 * r1 + 0.5 * r(c.c) : r(c.c))
       }
     }
+    // Kalıcı delik: sıradaki dakika yok, ondan 2 sa'ten daha yeni mumlar var → belirsiz (takılı kalmasın).
+    const hole = lastCheckedTs + MIN
+    const newest = lastCandleTs(this.db, s.symbol)
+    if (hole < deadline && newest !== null && newest - hole > STALE_HOLE_MS) return record(hole, 'ambiguous', s.sl, -1)
     updateSignalOutcome(this.db, s.id, { lastCheckedTs, mfeR, maeR })
   }
 
@@ -156,12 +173,12 @@ export class OutcomeTracker {
     const secs = rows.map(row => parseCandleRow(row).candle)
       .filter(k => k.ts >= c.ts && k.ts < c.ts + MIN)
       .sort((a, b) => a.ts - b.ts)
-    for (const k of secs) {
+    for (const [i, k] of secs.entries()) {
       const sl = falls(long, k, s.sl)
       const tp = reaches(long, k, s.tp1)
       if (sl && tp) break
       if (sl) return { touch: 'sl', ts: k.ts }
-      if (tp) return { touch: 'tp1', ts: k.ts }
+      if (tp) return { touch: 'tp1', ts: k.ts, after: secs.slice(i + 1) }
     }
     return { touch: 'ambiguous', ts: c.ts }
   }

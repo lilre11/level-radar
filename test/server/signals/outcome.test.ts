@@ -58,10 +58,13 @@ function setup(fake: FakeOkxOpts = {}, fetchWrap?: (f: typeof fetch) => typeof f
   return { db, bus, rest, tracker, emitted, put, flat, secReqs, add: (s: Omit<Signal, 'id'>) => insertSignal(db, s) }
 }
 
-/** i'inci dakikanın 60 adet 1 sn mumu; `marks` saniye → kısmi OHLC. */
-function seconds(i: number, marks: Record<number, P>): Map<string, Candle[]> {
+/**
+ * i'inci dakikanın 60 adet 1 sn mumu; `marks` saniye → kısmi OHLC. Diğer saniyeler `base` düz fiyatında
+ * (LONG için girişin üstü, SHORT için altı: TP1 sonrası girişe değmiş sayılmasın).
+ */
+function seconds(i: number, marks: Record<number, P>, base = 102): Map<string, Candle[]> {
   const rows = Array.from({ length: 60 }, (_, k) => ({
-    ts: at(i) + k * 1000, o: 100, h: 100, l: 100, c: 100,
+    ts: at(i) + k * 1000, o: base, h: base, l: base, c: base,
     volCoin: 1, volQuote: 1, takerBuyCoin: null, takerCoverage: null, ...marks[k],
   }))
   return new Map([[SYM, rows]])
@@ -152,13 +155,27 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'be', rGross: 1 })
   })
 
-  it('TP1 mumunda TP2 de değerse TP2 (yalnızca BE ertelenir)', async () => {
+  it('1m TP1 mumunda (1 sn yok) TP2 ve giriş sayılmaz; sonraki mumlar karar verir', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 125, l: 99 })
     await t.tracker.resolveAll()
-    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', tp1Hit: true, rGross: 3, resolvedAt: at(0) })
-    expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'tp2'])
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp1', tp1Hit: true, rGross: null, resolvedAt: null })
+    t.put(1, { h: 109, l: 100 })
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'be', rGross: 1, resolvedAt: at(1) })
+    expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'be'])
+  })
+
+  it('1m TP1 mumunda yalnızca TP2 değerse çözülmez; sonraki mumda TP2 → tp2', async () => {
+    const t = setup()
+    const id = t.add(mk())
+    t.put(0, { h: 125, l: 101 })
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp1', resolvedAt: null })
+    t.put(1, { h: 120, l: 105 })
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(1) })
   })
 
   it('tek hedefli sinyalde TP1 → çözüldü, R = R1', async () => {
@@ -188,8 +205,8 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1, tp1Hit: false, resolvedAt: at(3) + 10_000 })
   })
 
-  it('belirsiz dakika: önce TP1 → tp1; aynı dakikada sonraki SL/giriş BE sayılmaz', async () => {
-    const t = setup({ seconds: seconds(0, { 5: { h: 110 }, 30: { l: 94 } }) })
+  it('belirsiz dakika: 1 sn önce TP1, dakikanın kalanında dokunuş yok → tp1, sonraki 1m mumdan devam', async () => {
+    const t = setup({ seconds: seconds(0, { 5: { h: 110 } }) })
     const id = t.add(mk())
     t.put(0, { h: 110, l: 94 })
     await t.tracker.resolveAll()
@@ -197,15 +214,32 @@ describe('OutcomeTracker — LONG', () => {
     expect(listSignalUpdates(t.db, id)).toEqual([
       { signalId: id, ts: at(0) + 5000, state: 'tp1', price: 110, rGross: null, rNet: null },
     ])
+    t.put(1, { h: 120.5, l: 101 })
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(1) })
   })
 
-  it('belirsiz dakikada önce TP1, aynı mumda TP2 → tp2 (TP1 zamanında)', async () => {
+  it('belirsiz dakika: 1 sn önce TP1, aynı dakikada girişe düşüş → be (o saniyede)', async () => {
     const t = setup({ seconds: seconds(0, { 5: { h: 110 }, 30: { l: 94 }, 40: { h: 120 } }) })
     const id = t.add(mk())
     t.put(0, { h: 120, l: 94 })
     await t.tracker.resolveAll()
-    expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(0) + 5000 })
-    expect(listSignalUpdates(t.db, id).map(u => [u.state, u.ts])).toEqual([['tp1', at(0) + 5000], ['tp2', at(0) + 5000]])
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'be', tp1Hit: true, rGross: 1, resolvedAt: at(0) + 30_000 })
+    expect(listSignalUpdates(t.db, id).map(u => [u.state, u.ts])).toEqual([['tp1', at(0) + 5000], ['be', at(0) + 30_000]])
+  })
+
+  it('belirsiz dakika: 1 sn önce TP1, aynı dakikada TP2 → tp2; aynı saniyede giriş de varsa be', async () => {
+    const a = setup({ seconds: seconds(0, { 5: { h: 110 }, 40: { h: 120 } }) })
+    const ida = a.add(mk())
+    a.put(0, { h: 120, l: 94 })
+    await a.tracker.resolveAll()
+    expect(getSignal(a.db, ida)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(0) + 40_000 })
+
+    const b = setup({ seconds: seconds(0, { 5: { h: 110 }, 40: { h: 120, l: 100 } }) })
+    const idb = b.add(mk())
+    b.put(0, { h: 120, l: 94 })
+    await b.tracker.resolveAll()
+    expect(getSignal(b.db, idb)).toMatchObject({ state: 'be', rGross: 1, resolvedAt: at(0) + 40_000 })
   })
 
   it('1 sn verisi yok → ambiguous (rGross −1, net de düşülür)', async () => {
@@ -280,12 +314,13 @@ describe('OutcomeTracker — LONG', () => {
     const t = setup()
     kvSet(t.db, 'positionSettings', { feePct: 0.1 })
     const id = t.add(mk())
-    t.put(0, { h: 125 })
+    t.put(0, { h: 110 })
+    t.put(1, { h: 125, l: 101 })
     await t.tracker.resolveAll()
     expect(getSignal(t.db, id)!.rNet).toBeCloseTo(3 - 0.04, 12)
   })
 
-  it('1m boşluğunda durur; dakika sonradan dolunca kaldığı yerden tarar', async () => {
+  it('genç 1m deliği (≤ 2 sa) taramayı durdurur; dakika sonradan dolunca kaldığı yerden tarar', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0)
@@ -297,6 +332,45 @@ describe('OutcomeTracker — LONG', () => {
     // 1. dakikada TP1, 2. dakikada girişin altı → BE (SL değil)
     expect(getSignal(t.db, id)).toMatchObject({ state: 'be', tp1Hit: true, rGross: 1, resolvedAt: at(2) })
     expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'be'])
+  })
+
+  it('genç delik: en yeni mum delikten tam 2 sa sonra → açık kalır; dakika gelince çözülür', async () => {
+    const t = setup()
+    const id = t.add(mk())
+    t.put(0)
+    t.put(121) // en yeni − delik(1) = 120 dk: kalıcı sayılmaz
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'open', resolvedAt: null, lastCheckedTs: at(0) })
+    t.put(1, { l: 94 })
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1, resolvedAt: at(1) })
+  })
+
+  it('kalıcı delik (2 sa\'ten eski) → ambiguous, resolvedAt = delik dakikası', async () => {
+    const t = setup()
+    const id = t.add(mk())
+    t.put(0, { h: 104, l: 99 })
+    t.put(122) // en yeni − delik(1) = 121 dk
+    await t.tracker.resolveAll()
+    const s = getSignal(t.db, id)!
+    expect(s).toMatchObject({ state: 'ambiguous', tp1Hit: false, rGross: -1, resolvedAt: at(1), lastCheckedTs: at(0) })
+    expect(s.rNet).toBeCloseTo(net(-1), 12)
+    expect(s.mfeR).toBeCloseTo(0.8, 12)
+    expect(listSignalUpdates(t.db, id)).toEqual([
+      { signalId: id, ts: at(1), state: 'ambiguous', price: 95, rGross: -1, rNet: s.rNet },
+    ])
+    expect(t.emitted.map(e => e.update.state)).toEqual(['ambiguous'])
+    expect(listOpenSignals(t.db)).toEqual([])
+  })
+
+  it('durum değişimi atomik: güncelleme satırı yazılamazsa sinyal satırı da değişmez, olay yok', async () => {
+    const t = setup()
+    const id = t.add(mk())
+    t.put(0, { l: 94 })
+    t.db.exec('DROP TABLE signal_updates')
+    await expect(t.tracker.resolveAll()).rejects.toThrow()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'open', rGross: null, resolvedAt: null, lastCheckedTs: T0 - MIN })
+    expect(t.emitted).toEqual([])
   })
 })
 
@@ -342,18 +416,18 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(s.maeR).toBeCloseTo(-0.4, 12)
   })
 
-  it('belirsiz dakika, 1 sn: önce SL → sl; önce TP1 → tp1', async () => {
-    const a = setup({ seconds: seconds(0, { 3: { h: 106 }, 9: { l: 89 } }) })
+  it('belirsiz dakika, 1 sn: önce SL → sl; önce TP1 sonra girişe dönüş → be', async () => {
+    const a = setup({ seconds: seconds(0, { 3: { h: 106 }, 9: { l: 89 } }, 98) })
     const ida = a.add(mkShort())
     a.put(0, { h: 106, l: 89 })
     await a.tracker.resolveAll()
     expect(getSignal(a.db, ida)).toMatchObject({ state: 'sl', rGross: -1 })
 
-    const b = setup({ seconds: seconds(0, { 3: { l: 89 }, 9: { h: 106 } }) })
+    const b = setup({ seconds: seconds(0, { 3: { l: 89 }, 9: { h: 106 } }, 98) })
     const idb = b.add(mkShort())
     b.put(0, { h: 106, l: 89 })
     await b.tracker.resolveAll()
-    expect(getSignal(b.db, idb)).toMatchObject({ state: 'tp1', tp1Hit: true, resolvedAt: null })
+    expect(getSignal(b.db, idb)).toMatchObject({ state: 'be', tp1Hit: true, rGross: 1, resolvedAt: at(0) + 9000 })
   })
 
   it('zaman aşımı TP1 öncesi', async () => {
@@ -431,7 +505,7 @@ describe('OutcomeTracker — tetikleme ve sıra', () => {
   })
 
   it('çalışma sırasında gelen çağrı yeni mumları da tarar', async () => {
-    const t = setup({ seconds: seconds(0, { 10: { h: 111 }, 20: { l: 94 } }) }, f => async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+    const t = setup({ seconds: seconds(0, { 10: { h: 111 } }) }, f => async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       await new Promise(r => setTimeout(r, 10))
       return f(input, init)
     })
