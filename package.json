@@ -14,6 +14,7 @@
     "typecheck": "tsc -p tsconfig.json && tsc -p tsconfig.web.json",
     "test": "vitest run",
     "verify:levels": "node --env-file-if-exists=.env scripts/verify-levels.ts",
+    "check:profile": "node --env-file-if-exists=.env scripts/check-profile-1s.ts",
     "replay:signals": "node --env-file-if-exists=.env scripts/replay-signals.ts",
     "record:okx": "node scripts/record-okx.ts"
   },
