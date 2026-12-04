@@ -19,6 +19,8 @@ export interface SendQueueOptions {
 const NETWORK_FIRST_RETRY_MS = 5_000
 const NETWORK_NEXT_RETRY_MS = 60_000
 
+interface Item { job: SendJob; seq: number; notBefore: number; retryDelay: number }
+
 interface Failure { code: number | null; retryAfterSec: number | null; text: string }
 
 /** grammy GrammyError: error_code, description, parameters.retry_after; ağ hatalarında error_code yoktur. İletiye URL (token) sızmasın diye yalnızca bu alanlar okunur. */
@@ -36,11 +38,12 @@ export class SendQueue {
   private readonly sleep: (ms: number) => Promise<void>
   private readonly minGapMs: number
   private readonly log: (msg: string) => void
-  private pending: Array<{ job: SendJob; seq: number }> = []
+  private pending: Item[] = []
   private seq = 0
   private lastAt = new Map<number, number>()
   private running: Promise<void> | null = null
   private stopped = false
+  private wake: (() => void) | null = null // uyuyan döngüyü yeni iş/stop için uyandırır
 
   constructor(o: SendQueueOptions) {
     this.sendFn = o.send
@@ -52,8 +55,9 @@ export class SendQueue {
 
   push(job: SendJob): void {
     if (this.stopped) return
-    this.pending.push({ job, seq: this.seq++ })
+    this.pending.push({ job, seq: this.seq++, notBefore: -Infinity, retryDelay: NETWORK_FIRST_RETRY_MS })
     this.running ??= this.run()
+    this.wake?.()
   }
 
   /** Bekleyen tüm işler gönderilene (veya bırakılana) kadar. */
@@ -64,6 +68,7 @@ export class SendQueue {
   stop(): void {
     this.stopped = true
     this.pending = []
+    this.wake?.()
   }
 
   private async run(): Promise<void> {
@@ -75,23 +80,29 @@ export class SendQueue {
         let wait = Infinity
         for (let i = 0; i < this.pending.length; i++) {
           const p = this.pending[i]!
-          const readyAt = (this.lastAt.get(p.job.chatId) ?? -Infinity) + this.minGapMs
+          const readyAt = Math.max((this.lastAt.get(p.job.chatId) ?? -Infinity) + this.minGapMs, p.notBefore)
           if (readyAt > t) { wait = Math.min(wait, readyAt - t); continue }
           const b = best < 0 ? null : this.pending[best]!
           if (b === null || p.job.priority < b.job.priority || (p.job.priority === b.job.priority && p.seq < b.seq)) best = i
         }
-        if (best < 0) { await this.sleep(wait); continue }
+        if (best < 0) {
+          // Yeni iş (özellikle sinyal) gelirse uyku bölünür; yeniden deneme bekleyen işler kuyruğu tutmaz.
+          const woken = new Promise<void>(r => { this.wake = r })
+          await Promise.race([this.sleep(wait), woken])
+          this.wake = null
+          continue
+        }
         const [item] = this.pending.splice(best, 1)
-        await this.deliver(item!.job)
+        await this.deliver(item!)
       }
     } finally {
       this.running = null
     }
   }
 
-  /** 429: retry_after kadar bekleyip aynı işi yeniden dener; diğer 4xx (400/403 dahil): günlüğe yazıp bırakır; ağ/5xx: 5 sn, sonra 60 sn aralıkla. */
-  private async deliver(job: SendJob): Promise<void> {
-    let networkDelay = NETWORK_FIRST_RETRY_MS
+  /** 429: retry_after kadar (tüm kuyruk adına) bekleyip aynı işi yeniden dener; diğer 4xx (400/403 dahil): günlüğe yazıp bırakır; ağ/5xx: iş 5 sn, sonra 60 sn aralıkla yeniden denenmek üzere kuyruğa döner (araya giren işler geçebilir). */
+  private async deliver(item: Item): Promise<void> {
+    const { job } = item
     while (!this.stopped) {
       let f: Failure
       try {
@@ -108,8 +119,10 @@ export class SendQueue {
         this.log(`[telegram] gönderilemedi (${f.code}), iş bırakıldı: ${f.text}`)
         return
       } else {
-        await this.sleep(networkDelay)
-        networkDelay = NETWORK_NEXT_RETRY_MS
+        item.notBefore = this.now() + item.retryDelay
+        item.retryDelay = NETWORK_NEXT_RETRY_MS
+        this.pending.push(item)
+        return
       }
     }
   }

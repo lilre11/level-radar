@@ -90,6 +90,45 @@ describe('SendQueue', () => {
     expect(sent).toEqual([{ text: 'x', at: 125_000 }])
   })
 
+  it('ağ hatası bekleyen düşük öncelikli iş, sonradan gelen sinyali tutmaz (spec 12.2)', async () => {
+    let t = 0
+    const timers: Array<{ at: number; resolve: () => void }> = []
+    const sent: Array<{ text: string; at: number }> = []
+    let failNext = true
+    const queue = new SendQueue({
+      send: async j => {
+        if (j.text === 'sessiz' && failNext) { failNext = false; throw new Error('fetch failed') }
+        sent.push({ text: j.text, at: t })
+      },
+      now: () => t,
+      sleep: ms => new Promise<void>(resolve => { timers.push({ at: t + ms, resolve }) }),
+    })
+    const flush = async () => { for (let i = 0; i < 10; i++) await Promise.resolve() }
+    const advanceTo = async (to: number) => {
+      for (;;) {
+        const due = timers.filter(x => x.at <= to).sort((a, b) => a.at - b.at)[0]
+        if (!due) break
+        timers.splice(timers.indexOf(due), 1)
+        t = Math.max(t, due.at)
+        due.resolve()
+        await flush()
+      }
+      t = to
+      await flush()
+    }
+
+    queue.push(job(2, 'sessiz'))
+    await flush() // gönderim ağ hatasıyla düşer; iş 5 sn geri çekilmede
+    expect(sent).toEqual([])
+    queue.push(job(0, 'sinyal')) // geri çekilme sürerken gelir
+    await flush()
+    await advanceTo(1000) // sohbet aralığı dolar; 5 sn dolmadan sinyal gider
+    expect(sent).toEqual([{ text: 'sinyal', at: 1000 }])
+    await advanceTo(5000)
+    expect(sent).toEqual([{ text: 'sinyal', at: 1000 }, { text: 'sessiz', at: 5000 }])
+    await queue.drain()
+  })
+
   it('stop(): bekleyen işler atılır', async () => {
     const { queue, sent } = setup()
     queue.push(job(0, 'x'))
