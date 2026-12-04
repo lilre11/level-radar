@@ -19,6 +19,7 @@
   },
   "dependencies": {
     "@hono/node-server": "2.1.11",
+    "grammy": "1.48.0",
     "hono": "4.13.23",
     "lightweight-charts": "5.3.0",
     "react": "19.3.1",

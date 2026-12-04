@@ -1,4 +1,4 @@
-import { describe, expect, it } from 'vitest'
+import { describe, expect, it, vi } from 'vitest'
 import { loadConfig } from '../../src/server/config.ts'
 
 describe('loadConfig', () => {
@@ -7,7 +7,22 @@ describe('loadConfig', () => {
       host: '127.0.0.1', port: 8787, dbPath: 'data/radar.db',
       symbols: ['BTC-USDT-SWAP', 'ETH-USDT-SWAP'],
       allowedHosts: ['127.0.0.1:8787', 'localhost:8787', '[::1]:8787'],
+      telegramToken: null, telegramChatId: null,
     })
+  })
+
+  it('Telegram: token kırpılır, boşsa null; sohbet kimliği tam sayıya çevrilir (grup kimlikleri negatif)', () => {
+    expect(loadConfig({ TELEGRAM_BOT_TOKEN: ' 1:abc ', TELEGRAM_CHAT_ID: ' 4242 ' })).toMatchObject({ telegramToken: '1:abc', telegramChatId: 4242 })
+    expect(loadConfig({ TELEGRAM_BOT_TOKEN: '  ', TELEGRAM_CHAT_ID: '' })).toMatchObject({ telegramToken: null, telegramChatId: null })
+    expect(loadConfig({ TELEGRAM_CHAT_ID: '-1001234567890' }).telegramChatId).toBe(-1001234567890)
+  })
+
+  it('TELEGRAM_CHAT_ID sayı değilse null + uyarı (değer yazılmaz)', () => {
+    const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
+    for (const bad of ['abc', '12.5', '1e3', '0x10', '4242abc']) expect(loadConfig({ TELEGRAM_CHAT_ID: bad }).telegramChatId).toBeNull()
+    expect(warn).toHaveBeenCalledTimes(5)
+    expect(JSON.stringify(warn.mock.calls)).not.toContain('abc')
+    warn.mockRestore()
   })
 
   it.each(['0.0.0.0', '::', '0.0.0.0 ', ' :: ', '[::]', '::0', '0:0:0:0:0:0:0:0', '0', '0.0', '::ffff:0.0.0.0', '[0:0:0:0:0:0:0:0]'])('HOST %j reddedilir', host => {

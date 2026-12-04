@@ -1,6 +1,10 @@
 import { isIP } from 'node:net'
 
-export interface Config { host: string; port: number; dbPath: string; symbols: string[]; allowedHosts: string[] }
+export interface Config {
+  host: string; port: number; dbPath: string; symbols: string[]; allowedHosts: string[]
+  telegramToken: string | null // yalnızca ortamdan; günlüğe, veritabanına, yanıtlara yazılmaz
+  telegramChatId: number | null
+}
 
 /** Boşluk ve köşeli parantezleri atar; ::ffff: önekini soyar. */
 function normalizeHost(raw: string): string {
@@ -33,5 +37,14 @@ export function loadConfig(env: Record<string, string | undefined>): Config {
     ...(env.ALLOWED_HOSTS ?? '').split(',').map(s => s.trim()).filter(Boolean),
   ].map(h => h.toLowerCase()))]
 
-  return { host, port, dbPath: env.DB_PATH || 'data/radar.db', symbols, allowedHosts }
+  const telegramToken = env.TELEGRAM_BOT_TOKEN?.trim() || null
+  let telegramChatId: number | null = null
+  const rawChat = env.TELEGRAM_CHAT_ID?.trim()
+  if (rawChat) {
+    // Grup/kanal kimlikleri negatiftir. Değer yazılmaz (yanlışlıkla token yapıştırılmış olabilir).
+    if (/^-?\d+$/.test(rawChat) && Number.isSafeInteger(Number(rawChat))) telegramChatId = Number(rawChat)
+    else console.warn('[config] TELEGRAM_CHAT_ID bir tam sayı değil; Telegram sohbeti bağlı değil sayılıyor')
+  }
+
+  return { host, port, dbPath: env.DB_PATH || 'data/radar.db', symbols, allowedHosts, telegramToken, telegramChatId }
 }

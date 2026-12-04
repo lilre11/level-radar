@@ -5,7 +5,8 @@ export interface SendJob {
   text: string
   silent?: boolean // disable_notification
   buttons?: Array<{ text: string; data: string }>
-  replyTo?: number // yanıtlanan mesajın kimliği (sinyal takibi)
+  replyTo?: number | (() => number | undefined) // yanıtlanan mesajın kimliği (sinyal takibi); işlev gönderim anında çözülür
+  onSent?: (messageId: number) => void // başarılı gönderimden sonra (mesaj kimliğini kaydetmek için)
 }
 
 export interface SendQueueOptions {

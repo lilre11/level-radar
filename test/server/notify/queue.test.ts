@@ -1,4 +1,5 @@
 import { describe, it, expect } from 'vitest'
+import { GrammyError, HttpError } from 'grammy'
 import { SendQueue } from '../../../src/server/notify/queue.ts'
 import type { SendJob } from '../../../src/server/notify/queue.ts'
 
@@ -142,5 +143,35 @@ describe('SendQueue', () => {
   it('boşken drain hemen biter', async () => {
     const { queue } = setup()
     await expect(queue.drain()).resolves.toBeUndefined()
+  })
+
+  // Gerçek grammy hata sınıflarıyla: duck-typing varsayımı (error_code / description / parameters.retry_after) sürümle bozulmasın.
+  describe('gerçek grammy hataları', () => {
+    const apiError = (error_code: number, description: string, parameters?: { retry_after: number }) =>
+      new GrammyError(`Call to 'sendMessage' failed!`, { ok: false, error_code, description, parameters }, 'sendMessage', {})
+
+    it('GrammyError 429 retry_after okunur ve beklenir', async () => {
+      const { queue, sent, sleeps } = setup([apiError(429, 'Too Many Requests: retry after 7', { retry_after: 7 })])
+      queue.push(job(0, 'a'))
+      await queue.drain()
+      expect(sleeps).toContain(7000)
+      expect(sent.map(x => x.text)).toEqual(['a'])
+    })
+
+    it('GrammyError 403 bırakılır; günlükte yalnızca kod ve açıklama', async () => {
+      const { queue, sent, logs } = setup([apiError(403, 'Forbidden: bot was blocked by the user')])
+      queue.push(job(0, 'a'))
+      await queue.drain()
+      expect(sent).toEqual([])
+      expect(logs).toEqual(['[telegram] gönderilemedi (403), iş bırakıldı: Forbidden: bot was blocked by the user'])
+    })
+
+    it('HttpError (ağ) error_code taşımaz → geri çekilip yeniden denenir', async () => {
+      const { queue, sent, sleeps } = setup([new HttpError('Network request failed', new Error('fetch failed'))])
+      queue.push(job(0, 'a'))
+      await queue.drain()
+      expect(sent.map(x => x.text)).toEqual(['a'])
+      expect(sleeps.some(ms => ms >= 4000)).toBe(true)
+    })
   })
 })

@@ -13,6 +13,7 @@ export interface SystemStatus {
   missingMinutes7d: Record<string, number>
   dbSizeBytes: number
   licenceNotice: string
+  telegram: string // 'disabled' | 'unbound' | 'running' | 'error'
 }
 
 interface Deps {
@@ -22,6 +23,7 @@ interface Deps {
   feedStatuses: () => StreamStatus[]
   symbols: string[]
   licenceNotice: string
+  telegramStatus?: () => string
   now?: () => number
 }
 
@@ -62,6 +64,7 @@ export class Health {
       missingMinutes7d,
       dbSizeBytes: dbPath === ':memory:' ? 0 : fileSize(dbPath) + fileSize(`${dbPath}-wal`),
       licenceNotice: this.d.licenceNotice,
+      telegram: this.d.telegramStatus?.() ?? 'disabled',
     }
   }
 }

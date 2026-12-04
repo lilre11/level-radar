@@ -169,10 +169,19 @@ describe('/api/system', () => {
     expect(s.streams).toEqual([st])
     expect(s.backfill).toEqual([{ symbol: BTC, doneMs: 5, totalMs: 10 }])
     expect(s.licenceNotice).toBe('NOTICE')
+    expect(s.telegram).toBe('disabled') // telegramStatus verilmediyse
     expect(s.dbSizeBytes).toBe(0)
     expect(s.gaps).toEqual([])
     // BTC: veri başlangıcı 7 gün öncesinden eski değil, NOW'a kadar tam → 0; ETH verisiz → 0
     expect(s.missingMinutes7d).toEqual({ [BTC]: 0, [ETH]: 0 })
+  })
+
+  it('telegram: bildirim katmanının durumunu yansıtır', () => {
+    const h = new Health({
+      bus, db, dbPath: ':memory:', feedStatuses: () => [], symbols: [BTC], licenceNotice: 'NOTICE', now: () => NOW,
+      telegramStatus: () => 'running',
+    })
+    expect(h.snapshot().telegram).toBe('running')
   })
 
   it('missingMinutes7d: son 7 gündeki eksik dakikaları sayar', () => {

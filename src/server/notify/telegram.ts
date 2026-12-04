@@ -1,0 +1,205 @@
+import type { DatabaseSync } from 'node:sqlite'
+import { Bot, GrammyError, InlineKeyboard } from 'grammy'
+import type { Context } from 'grammy'
+import type { InstrumentInfo } from '../../shared/types.ts'
+import type { Signal, SignalUpdate } from '../../shared/signals.ts'
+import type { Bus } from '../bus.ts'
+import { getSignal, listSignals, setTelegramMsgId, setUserAction } from '../db/signals.ts'
+import { loadPositionSettings } from '../signals/settings.ts'
+import { signalMessage, startReply, updateMessage } from './format.ts'
+import { SendQueue } from './queue.ts'
+import type { SendJob } from './queue.ts'
+
+/** Kullanılan Bot yüzeyi; testlerde gerçek Bot sahte bir transformer ile verilir (ağ yok). */
+export type BotLike = Pick<Bot, 'api' | 'command' | 'on' | 'catch' | 'start' | 'stop'>
+export type TelegramStatus = 'disabled' | 'unbound' | 'running' | 'error'
+
+interface Deps {
+  db: DatabaseSync
+  bus: Bus
+  instruments: InstrumentInfo[]
+  token: string | null
+  chatId: number | null
+  botFactory?: (token: string) => BotLike
+  now?: () => number
+}
+
+const RESTART_MS = 60_000
+const SAMPLE_INST: InstrumentInfo = { instId: 'BTC-USDT-SWAP', ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
+/** P2-K8: kayıtlı sinyal yokken /test'in gösterdiği sabit örnek (spec §12.3'teki örnek). */
+const SAMPLE_SIGNAL: Signal = {
+  id: 0, ts: Date.UTC(2026, 0, 1), symbol: SAMPLE_INST.instId, tf: '1h', trigger: 'reaction', direction: 'long',
+  entry: 94310, sl: 93880, tp1: 95100, tp2: 96400, score: 72,
+  scoreParts: [{ key: 'trigger', points: 25 }],
+  zoneMembers: ['PDL:sample'], families: ['daily'],
+  levelsSnapshot: [{ id: 'PDL:sample', symbol: SAMPLE_INST.instId, kind: 'PDL', family: 'daily', price: 94200, label: 'PDL' }],
+  notes: [], paramVersion: 0, sent: false, reasons: [], primaryState: null,
+  state: 'open', tp1Hit: false, rGross: null, rNet: null, mfeR: 0, maeR: 0, resolvedAt: null,
+  lastCheckedTs: 0, userAction: null, telegramMsgId: null,
+}
+
+/** Günlüğe yalnızca error_code/description yazılır; ağ hatalarının iletisi istek adresini (token) taşıyabilir. */
+function describe(err: unknown): string {
+  if (err instanceof GrammyError) return `${err.error_code}: ${err.description}`
+  return err instanceof Error ? `ağ/bilinmeyen hata (${err.name})` : 'bilinmeyen hata'
+}
+
+/** Spec §12: Telegram bildirimleri. Gizli bilgiler yalnızca kurucuya verilir; saklanmaz, günlüğe yazılmaz. */
+export class TelegramNotifier {
+  private readonly d: Deps
+  private readonly queue: SendQueue
+  private bot: BotLike | null = null
+  private current: TelegramStatus
+  private stopped = false
+  private restartTimer: ReturnType<typeof setTimeout> | null = null
+  private polling: Promise<void> = Promise.resolve()
+  private offBus: Array<() => void> = []
+
+  constructor(d: Deps) {
+    this.d = d
+    this.current = 'disabled'
+    this.queue = new SendQueue({ send: job => this.send(job), now: d.now, log: m => this.log(m) })
+  }
+
+  get status(): TelegramStatus { return this.current }
+
+  /** Beklemez: long polling arka planda sürer; durum ilk olarak iyimser ayarlanır, 401 gibi hatalarda `error` olur. */
+  async start(): Promise<void> {
+    if (this.d.token === null || this.bot !== null || this.stopped) return
+    if (this.d.chatId !== null) {
+      this.offBus.push(
+        this.d.bus.on('signal:new', s => this.onSignal(s)),
+        this.d.bus.on('signal:update', ({ signal, update }) => this.onUpdate(signal, update)),
+      )
+    }
+    this.launch(this.d.token)
+  }
+
+  async stop(): Promise<void> {
+    this.stopped = true
+    if (this.restartTimer !== null) clearTimeout(this.restartTimer)
+    this.restartTimer = null
+    for (const off of this.offBus) off()
+    this.offBus = []
+    this.queue.stop()
+    try {
+      await this.bot?.stop()
+    } catch (err) {
+      this.log(`[telegram] durdurulurken hata: ${describe(err)}`)
+    }
+    await this.polling
+  }
+
+  private log(msg: string): void { console.error(msg) }
+
+  private launch(token: string): void {
+    const bot = (this.d.botFactory ?? (t => new Bot(t)))(token)
+    this.bot = bot
+    this.register(bot)
+    this.current = this.d.chatId === null ? 'unbound' : 'running'
+    this.polling = bot.start({ allowed_updates: ['message', 'callback_query'] }).then(undefined, err => {
+      if (this.stopped) return
+      this.current = 'error'
+      this.log(`[telegram] bot durdu (${describe(err)}); ${RESTART_MS / 1000} sn sonra yeniden denenecek`)
+      this.restartTimer = setTimeout(() => {
+        this.restartTimer = null
+        if (!this.stopped) this.launch(token)
+      }, RESTART_MS)
+    })
+  }
+
+  private register(bot: BotLike): void {
+    bot.catch(err => this.log(`[telegram] güncelleme işlenemedi: ${describe(err.error)}`))
+    bot.command('start', ctx => this.onStart(ctx))
+    bot.command('test', ctx => this.onTest(ctx))
+    bot.on('callback_query:data', ctx => this.onCallback(ctx))
+  }
+
+  private instFor(symbol: string): InstrumentInfo | null {
+    return this.d.instruments.find(i => i.instId === symbol) ?? null
+  }
+
+  private ownChat(chatId: number | undefined): chatId is number {
+    return this.d.chatId !== null && chatId === this.d.chatId
+  }
+
+  // --- giden mesajlar ---
+
+  private async send(job: SendJob): Promise<void> {
+    const bot = this.bot
+    if (bot === null) throw new Error('bot yok')
+    const replyTo = typeof job.replyTo === 'function' ? job.replyTo() : job.replyTo
+    const keyboard = new InlineKeyboard()
+    for (const b of job.buttons ?? []) keyboard.text(b.text, b.data)
+    const msg = await bot.api.sendMessage(job.chatId, job.text, {
+      parse_mode: 'HTML',
+      disable_notification: job.silent === true,
+      ...(job.buttons?.length ? { reply_markup: keyboard } : {}),
+      ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
+    })
+    // Gönderim başarılı: kayıt hatası yeniden denemeye (ve mesajın ikilenmesine) yol açmasın.
+    try { job.onSent?.(msg.message_id) } catch (err) { this.log(`[telegram] mesaj kimliği kaydedilemedi: ${describe(err)}`) }
+  }
+
+  private onSignal(s: Signal): void {
+    if (!s.sent || this.d.chatId === null) return // bus her adayı yayımlar
+    const inst = this.instFor(s.symbol)
+    if (inst === null) { this.log(`[telegram] enstrüman bilgisi yok: ${s.symbol}`); return }
+    const { text, buttons } = signalMessage(s, { inst, pos: loadPositionSettings(this.d.db) })
+    this.queue.push({
+      priority: 0, chatId: this.d.chatId, text, buttons,
+      onSent: id => setTelegramMsgId(this.d.db, s.id, id),
+    })
+  }
+
+  private onUpdate(s: Signal, u: SignalUpdate): void {
+    if (!s.sent || this.d.chatId === null) return
+    this.queue.push({
+      priority: 2, chatId: this.d.chatId, text: updateMessage(s, u), silent: true,
+      // Gönderim anında çözülür: sinyal mesajı kuyrukta bekliyorsa kimliği o zamana kadar kaydedilmiş olur.
+      replyTo: () => getSignal(this.d.db, s.id)?.telegramMsgId ?? undefined,
+    })
+  }
+
+  // --- gelen komutlar ve düğmeler ---
+
+  private onStart(ctx: Context): void {
+    const chatId = ctx.chat?.id
+    if (chatId === undefined) return
+    this.queue.push({ priority: 1, chatId, text: startReply(chatId, this.d.chatId !== null) })
+  }
+
+  private onTest(ctx: Context): void {
+    const chatId = ctx.chat?.id
+    if (!this.ownChat(chatId)) return
+    const last = listSignals(this.d.db, { limit: 1 })[0]
+    const lastInst = last ? this.instFor(last.symbol) : null
+    const [signal, inst] = last && lastInst ? [last, lastInst] : [SAMPLE_SIGNAL, SAMPLE_INST]
+    const { text } = signalMessage(signal, { inst, pos: loadPositionSettings(this.d.db), test: true })
+    this.queue.push({ priority: 1, chatId, text })
+  }
+
+  private async onCallback(ctx: Context): Promise<void> {
+    const q = ctx.callbackQuery
+    const message = q?.message
+    if (!q || !message || !this.ownChat(message.chat.id)) return
+    const m = /^([tk]):(\d+)$/.exec(q.data ?? '')
+    const action = m?.[1] === 't' ? 'taken' : 'skipped'
+    const found = m !== null && setUserAction(this.d.db, Number(m[2]), action)
+    // Geç (açılışta bekleyen) basışlarda answerCallbackQuery reddedilir; kayıt zaten yapıldı, günlüğe yazıp sürdür.
+    try {
+      await ctx.answerCallbackQuery(found ? { text: action === 'taken' ? 'Girdin olarak kaydedildi' : 'Geçtin olarak kaydedildi' } : {})
+    } catch (err) {
+      this.log(`[telegram] answerCallbackQuery başarısız: ${describe(err)}`)
+    }
+    if (!found) return
+    try {
+      const label = action === 'taken' ? '✅ Girdin' : '❌ Geçtin'
+      await ctx.api.editMessageReplyMarkup(message.chat.id, message.message_id, {
+        reply_markup: new InlineKeyboard().text(label, q.data!),
+      })
+    } catch (err) {
+      this.log(`[telegram] düğmeler güncellenemedi: ${describe(err)}`)
+    }
+  }
+}
