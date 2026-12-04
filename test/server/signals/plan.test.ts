@@ -68,10 +68,14 @@ describe('applyStops (spec 10.4)', () => {
   })
 
   it('mesafe 0,3×ATR\'den küçükse genişletilir', () => {
-    const r = applyStops(hit('long', 1000, z, { slBase: 999 }), 20)
-    expect(r).toEqual({ sl: 994 }) // 0,3 × 20 = 6
-    const s = applyStops(hit('short', 1000, z, { slBase: 1001 }), 20)
-    expect(s).toEqual({ sl: 1006 })
+    // tamponlu SL 994,5 / 1005,5 (mesafe 5,5 < 0,3 × 20 = 6) -> 994 / 1006
+    expect(applyStops(hit('long', 1000, z, { slBase: 999.5 }), 20)).toEqual({ sl: 994 })
+    expect(applyStops(hit('short', 1000, z, { slBase: 1000.5 }), 20)).toEqual({ sl: 1006 })
+  })
+
+  it('slBase girişin yanlış tarafındaysa (mesafe yeterli olsa da) minimum mesafeyle yeniden kurulur', () => {
+    expect(applyStops(hit('long', 1000, z, { slBase: 1020 }), 20)).toEqual({ sl: 994 })
+    expect(applyStops(hit('short', 1000, z, { slBase: 980 }), 20)).toEqual({ sl: 1006 })
   })
 
   it('mesafe giriş fiyatının %3\'ünden büyükse sl_too_wide', () => {
@@ -195,6 +199,18 @@ describe('positionSize (spec 10.6)', () => {
 
   it('bakiye yoksa null', () => {
     expect(positionSize(94310, 93880, inst, { balance: null, riskPct: 1 })).toBeNull()
+  })
+
+  it('bakiye 0 ya da risk % 0 ise null', () => {
+    expect(positionSize(94310, 93880, inst, { balance: 0, riskPct: 1 })).toBeNull()
+    expect(positionSize(94310, 93880, inst, { balance: 10000, riskPct: 0 })).toBeNull()
+  })
+
+  it('kayan nokta: 0,3 / 0,1 = 2,9999999999999996 -> 3 lot', () => {
+    // risk 0,3 USDT, mesafe 1, ctVal 1, lotSz 0,1
+    const r = positionSize(11, 10, { instId: 'X', ctVal: 1, tickSz: 0.1, lotSz: 0.1 }, { balance: 30, riskPct: 1 })!
+    expect(r.contracts).toBeCloseTo(0.3, 10)
+    expect(r.notional).toBeCloseTo(3.3, 10)
   })
 
   it('entry === sl ise null', () => {
