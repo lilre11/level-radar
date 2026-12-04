@@ -222,6 +222,7 @@ Her seviye bir **aileye** aittir.
 - POC = en çok hacimli satır. Değer alanı = hacmin %70'i; POC'tan başlayıp üstteki iki satır ile alttaki iki satırdan büyük olanı ekleyerek genişler.
 - **nPOC:** tamamlanmış bir oturumun POC'u, sonraki bir 1m mum `L ≤ POC ≤ H` olana kadar dokunulmamıştır. Dokunulunca "nPOC teması" bir kez tetiklenir ve seviye emekli olur (sinyal motoru yine de tetik mumunun açılışındaki anlık görüntüyü kullandığı için nPOC tepkileri sinyal üretebilir, §10.1).
 - Doğrulama: inşa sırasında bir günün profili OKX 1 saniyelik mumlarından hesaplanan profille karşılaştırılır; POC farkı 2 satırdan fazlaysa yöntem gözden geçirilir.
+- Kapanmış günlük oturumların profili 1 sn mumlardan yeniden kurulur (kullanıcı kararı 2026-12-04; Task 16 ölçümü); haftalık/aylık ve 1 sn saklama süresinin (~3 ay) gerisindeki günler 1m'dir.
 
 ### 9.3 VWAP
 

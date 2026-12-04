@@ -43,6 +43,35 @@ export function markTouched(db: DatabaseSync, symbol: string, session: 'D' | 'W'
     .run(ts, ts, symbol, session, sessionStart)
 }
 
+/** Günlük profilin değerlerini 1 sn profiliyle değiştirir (row_size aynı kalır); touched_at verilen değer olur. */
+export function setSecondsProfile(
+  db: DatabaseSync, symbol: string, sessionStart: number, p: { poc: number; vah: number; val: number }, touchedAt: number | null,
+): void {
+  db.prepare(`UPDATE profiles SET poc = ?, vah = ?, val = ?, touched_at = ?, source = '1s'
+              WHERE symbol = ? AND session = 'D' AND session_start = ?`)
+    .run(p.poc, p.vah, p.val, touchedAt, symbol, sessionStart)
+}
+
+/** [sinceTs, untilTs] aralığında başlayan, hâlâ 1m'den kurulu günlük profiller; en yeni önce. */
+export function listDaily1mProfiles(
+  db: DatabaseSync, sinceTs: number, untilTs: number,
+): Array<{ symbol: string; sessionStart: number; rowSize: number; poc: number }> {
+  const rows = db.prepare(
+    `SELECT symbol, session_start, row_size, poc FROM profiles
+     WHERE session = 'D' AND source = '1m' AND session_start >= ? AND session_start <= ? ORDER BY session_start DESC`,
+  ).all(sinceTs, untilTs) as unknown as Array<{ symbol: string; session_start: number; row_size: number; poc: number }>
+  return rows.map(r => ({ symbol: r.symbol, sessionStart: r.session_start, rowSize: r.row_size, poc: r.poc }))
+}
+
+/** [sinceTs, untilTs] aralığında başlayan günlük profillerin kaynağa göre sayısı. */
+export function countDailyProfilesBySource(db: DatabaseSync, sinceTs: number, untilTs: number): Record<string, number> {
+  const rows = db.prepare(
+    `SELECT source, COUNT(*) AS n FROM profiles
+     WHERE session = 'D' AND session_start >= ? AND session_start <= ? GROUP BY source`,
+  ).all(sinceTs, untilTs) as unknown as Array<{ source: string; n: number }>
+  return Object.fromEntries(rows.map(r => [r.source, r.n]))
+}
+
 export function addManualLevel(db: DatabaseSync, symbol: string, price: number, label: string): number {
   const res = db.prepare('INSERT INTO levels_manual (symbol, price, label, created_at) VALUES (?, ?, ?, ?)')
     .run(symbol, price, label, Date.now())

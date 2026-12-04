@@ -58,12 +58,27 @@ function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: st
 }
 
 /**
- * Kaynaktan yalnızca ham veriyi kopyalar: ısınma mumları, oi/funding/likidasyon/boşluk satırları, ayarlar ve manuel
- * seviyeler. Profiller (nPOC) KOPYALANMAZ: canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan kurar;
- * kaynaktaki profillerin touched_at değeri replay zamanından sonrasını bilir (ileri bakış).
+ * Kaynaktaki 1 sn günlük profilleri (session 'D', source '1s') kopyalar ve touched_at'i siler: kaynaktaki değer replay
+ * zamanından sonrasını bilir; replay onu kendi mumlarından yeniden kurar (init'te ensureProfiles, sonra onStored).
+ * Kaynakta source sütunu yoksa (Task 18 öncesi DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
+ */
+export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): number {
+  if (!src.prepare("SELECT 1 FROM pragma_table_info('profiles') WHERE name = 'source'").get()) return 0
+  copyRows(src, dst, 'profiles', "session = 'D' AND source = '1s'", [])
+  dst.prepare('UPDATE profiles SET touched_at = NULL').run()
+  return (dst.prepare("SELECT COUNT(*) AS n FROM profiles WHERE source = '1s'").get() as { n: number }).n
+}
+
+/**
+ * Kaynaktan ham veriyi kopyalar: ısınma mumları, oi/funding/likidasyon/boşluk satırları, ayarlar ve manuel seviyeler.
+ * Profillerden yalnızca kayıtlı 1 sn günlük profiller kopyalanır (canlıyla aynı değerler; touched_at silinir, bkz.
+ * copySecondsProfiles); kalanını canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan 1m ile kurar.
+ * İleri bakış yok: sinyal yolu yalnızca ts'den önce bitmiş oturumları (npocLevelsAt) ve biten günün VA'sını okur;
+ * gelecekteki günlerin satırları yalnızca levels:update yüküne (npocLevels) girebilir, o yük sinyal üretmez.
+ * Bilinen fark: canlıda gün kapanışından ~6 dk sonrasına kadar 1m profil kullanılır; replay 1 sn'yi kapanıştan itibaren kullanır.
  * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
  */
-export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[] }> {
+export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number }> {
   const db = openDb(':memory:')
   try {
     const warmFrom = o.fromTs - o.warmDays * DAY
@@ -75,6 +90,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     copyRows(o.sourceDb, db, 'settings', '', [])
     copyRows(o.sourceDb, db, 'levels_manual', '', [])
     for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
+    const profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
 
     let now = o.fromTs
     const bus = new Bus()
@@ -106,7 +122,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     // Sonuçlar yalnızca mumlardan türetilir ve sinyal kararları sonuç durumuna bakmaz (tekrar kuralı yalnızca `sent`
     // satırlarını okur): her dakika çözmek yerine tüm mumlar yazıldıktan sonra tek geçişte çözülür (aynı sonuç, çok daha hızlı).
     await outcome.resolveAll()
-    return { signals: listSignals(db, { limit: 1_000_000 }).reverse() }
+    return { signals: listSignals(db, { limit: 1_000_000 }).reverse(), profiles1s }
   } finally {
     db.close()
   }
@@ -176,8 +192,9 @@ async function main(): Promise<void> {
     console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün`)
 
     const t0 = Date.now()
-    const { signals } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
+    const { signals, profiles1s } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
     console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
+    console.log(`1 sn profil: ${profiles1s} gün (kalanı 1m)`)
     printReport(signals, args.includes('--all'), coveredDays)
   } finally {
     sourceDb.close()

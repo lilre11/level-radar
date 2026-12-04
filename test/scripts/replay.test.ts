@@ -4,13 +4,14 @@ import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { replaySignals } from '../../scripts/replay-signals.ts'
-import { upsertCandles } from '../../src/server/db/candles.ts'
+import { copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
+import { getCandles, upsertCandles } from '../../src/server/db/candles.ts'
 import { openDb } from '../../src/server/db/db.ts'
 import { kvSet } from '../../src/server/db/kv.ts'
-import { addManualLevel } from '../../src/server/db/levels.ts'
+import { addManualLevel, listProfiles, upsertProfile } from '../../src/server/db/levels.ts'
 import { OkxRest } from '../../src/server/feeds/okx/rest.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../src/server/levels/engine.ts'
+import { NpocTracker } from '../../src/server/levels/npoc.ts'
 import { DAY, HOUR, MIN } from '../../src/shared/time.ts'
 import type { Candle } from '../../src/shared/types.ts'
 import { makeCandles } from '../helpers/candles.ts'
@@ -146,5 +147,43 @@ describe('replaySignals', () => {
     sourceDb.close()
     expect(signals).toHaveLength(1)
     expect(signals[0]).toMatchObject({ state: 'be', tp1Hit: true })
+  })
+  it('kayıtlı 1 sn günlük profilleri kopyalar; touched_at kaynaktan değil replay mumlarından gelir', async () => {
+    const src = makeSource(db => {
+      winTail(db)
+      // 6 Ara'nın 1 sn profili; kaynaktaki touched_at (7 Ara 15:00) replay'in bilemeyeceği bir değer.
+      upsertProfile(db, { symbol: SYM, session: 'D', sessionStart: DEC6, rowSize: 0.1, poc: 98.55, vah: 99, val: 98, touchedAt: DEC7 + 15 * HOUR })
+      db.prepare("UPDATE profiles SET source = '1s' WHERE session = 'D' AND session_start = ?").run(DEC6)
+      upsertProfile(db, { symbol: SYM, session: 'D', sessionStart: NOV30, rowSize: 0.1, poc: 100.05, vah: 101, val: 99, touchedAt: null })
+    })
+    const sourceDb = src.open()
+    const dst = openDb(':memory:')
+    expect(copySecondsProfiles(sourceDb, dst)).toBe(1)
+    expect(listProfiles(dst, SYM, 'D', 0)).toEqual([
+      { symbol: SYM, session: 'D', sessionStart: DEC6, rowSize: 0.1, poc: 98.55, vah: 99, val: 98, touchedAt: null },
+    ])
+    // replay açılışındaki gibi: o ana kadarki mumlar, sonra ensureProfiles. 7 Ara 00:00 mumu (96.75–100.25) 98.55'e değer.
+    upsertCandles(dst, SYM, getCandles(sourceDb, SYM, NOV30, T1))
+    new NpocTracker(dst, inst).ensureProfiles(T1, DEFAULT_LEVEL_SETTINGS.npoc)
+    expect(listProfiles(dst, SYM, 'D', DEC6)[0]).toMatchObject({ sessionStart: DEC6, poc: 98.55, touchedAt: DEC7 })
+    expect(dst.prepare("SELECT source FROM profiles WHERE session = 'D' AND session_start = ?").get(DEC6)).toEqual({ source: '1s' })
+    dst.close()
+
+    const { signals, profiles1s } = await replaySignals({ sourceDb, ...base })
+    sourceDb.close()
+    expect(profiles1s).toBe(1)
+    expect(signals).toHaveLength(1)
+  })
+
+  it('source sütunu olmayan (T18 öncesi) kaynak hata vermez; 1 sn profil kopyalanmaz', async () => {
+    const src = makeSource(db => {
+      winTail(db)
+      db.exec('ALTER TABLE profiles DROP COLUMN source')
+    })
+    const sourceDb = src.open()
+    const { signals, profiles1s } = await replaySignals({ sourceDb, ...base })
+    sourceDb.close()
+    expect(profiles1s).toBe(0)
+    expect(signals).toHaveLength(1)
   })
 })

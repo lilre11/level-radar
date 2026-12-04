@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel, telegramStatusLabel,
+  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, profiles1sLabel, streamLabel, telegramStatusLabel,
 } from '../../src/web/systemFormat.ts'
 
 const SEC = 1000
@@ -83,4 +83,14 @@ describe('telegramStatusLabel', () => {
     expect(telegramStatusLabel('error')).toEqual({ text: 'Hata', cls: 'bad' })
   })
   it('bilinmeyen durum olduğu gibi', () => { expect(telegramStatusLabel('x')).toEqual({ text: 'x', cls: 'warn' }) })
+})
+
+describe('profiles1sLabel', () => {
+  const st = { done: 3, pending: 5, running: false, lastError: null }
+  it('hata önce', () => {
+    expect(profiles1sLabel({ ...st, running: true, lastError: 'OKX 50000: x' })).toEqual({ text: 'hata: OKX 50000: x', cls: 'warn-text' })
+  })
+  it('sürüyor', () => { expect(profiles1sLabel({ ...st, running: true })).toEqual({ text: '3/8 gün · sürüyor', cls: '' }) })
+  it('tamam', () => { expect(profiles1sLabel({ ...st, pending: 0 })).toEqual({ text: 'tamam', cls: 'ok-text' }) })
+  it('bekliyor', () => { expect(profiles1sLabel(st)).toEqual({ text: '5 gün bekliyor', cls: '' }) })
 })

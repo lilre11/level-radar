@@ -122,7 +122,7 @@ Kayıtlı geçmiş 1 dakikalık mumları sırayla seviye, sinyal ve sonuç motor
 npm run check:profile -- --days 3
 ```
 
-Son `--days` günün hacim profilini (POC/VAH/VAL) yerel 1 dakikalık mumlardan ve OKX'in 1 saniyelik mumlarından kurup farkı satır cinsinden gösterir. Herhangi bir günde POC farkı 2 satırı aşarsa çıkış kodu 1'dir. Veritabanını salt okunur açar.
+Son `--days` günün hacim profilini (POC/VAH/VAL) yerel 1 dakikalık mumlardan ve OKX'in 1 saniyelik mumlarından kurup farkı satır cinsinden gösterir. Herhangi bir günde POC farkı 2 satırı aşarsa çıkış kodu 1'dir. Veritabanını salt okunur açar. Kapanan günlerin hacim profili gün kapanışından ~6 dk sonra (ve açılışta kaçan günler için) OKX 1 sn mumlarından yeniden kurulur; ilerleme Sistem sayfasında.
 
 ## Veri
 

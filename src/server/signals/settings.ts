@@ -70,10 +70,13 @@ function stableJson(v: unknown): string {
 /**
  * Spec §10.5: sürümü etkileyen ayarlar = sinyal ayarları + seviye kaynakları, nPOC sınırları, confluence toleransı.
  * Profil satır boyu ayar değil (rowSizeFor sabiti); manuel seviyeler, bakiye/risk/ücret sürüme girmez.
+ * `profile` sabiti profil yöntemini işaretler: 'D-1s' = kapanmış günlük profiller 1 sn mumlardan (Task 18); yöntem
+ * değişince bir kez yeni sürüm oluşur, istatistikler öncesini/sonrasını ayırır.
  */
 export function currentParamVersion(db: DatabaseSync, levels: LevelSettings, signal: SignalSettings, now: number): number {
   const json = stableJson({
     signal,
+    profile: 'D-1s',
     levels: { sources: levels.sources, npoc: levels.npoc, confluencePct: levels.confluencePct, atrMult: levels.atrMult },
   })
   return upsertParamVersion(db, json, now)

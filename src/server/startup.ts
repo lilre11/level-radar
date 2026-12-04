@@ -11,6 +11,7 @@ import { OkxFeed } from './feeds/okx/feed.ts'
 import { OkxRest, fetchInstrument } from './feeds/okx/rest.ts'
 import { ReconnectingSocket } from './feeds/socket.ts'
 import { LevelEngine } from './levels/engine.ts'
+import { ProfileRebuilder } from './levels/profileRebuild.ts'
 import { CandleIngest } from './market/ingest.ts'
 import { Recorder } from './market/recorder.ts'
 import { TelegramNotifier } from './notify/telegram.ts'
@@ -151,6 +152,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     socketFactory: o => new ReconnectingSocket({ ...o, WebSocketImpl: deps.WebSocketImpl }),
   })
   const engine = new LevelEngine({ db, bus, instruments, now })
+  // Kapanmış günlerin profili 1 sn mumlardan, arka planda; aynı `rest`: history-candles kovası yakalama ile paylaşılır.
+  const profiles = new ProfileRebuilder({ db, bus, rest, engine, instruments, now })
   const signals = new SignalEngine({ db, bus, instruments, levels: engine, now })
   const outcomes = new OutcomeTracker({ db, bus, rest, now })
   const telegram = new TelegramNotifier({
@@ -158,7 +161,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   })
   const health = new Health({
     bus, db, dbPath: cfg.dbPath, feedStatuses: () => feed.statuses(), symbols: cfg.symbols,
-    licenceNotice: readLicenceNotice(), telegramStatus: () => telegram.status, now,
+    licenceNotice: readLicenceNotice(), telegramStatus: () => telegram.status, profileStatus: () => profiles.status(), now,
   })
   // Token yoksa sessizce kapalı; bot hatası (ör. 401) uygulamayı durdurmaz, Sistem sayfasında "Hata" görünür.
   telegram.start().catch(err => console.error(`[telegram] başlatılamadı: ${err instanceof Error ? err.name : 'bilinmeyen hata'}`))
@@ -209,6 +212,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
         // Takipçi catchup:done'a kendisi abone (resolveAll); aşağıdaki ilk olaydan önce başlar ki önceki
         // çalışmadan kalan açık sinyaller açılışta sonuçlansın.
         outcomes.start()
+        // catchup:done ve gün kapanışı (canlı 00:05 mumu) tur başlatır; aşağıdaki ilk olay ilk turu açar. Hiçbir şeyi beklemez.
+        profiles.start()
         engineStarted = true
       }
       bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // REST ile dolan dakikalar: grafik mumları yeniden yükler
@@ -325,6 +330,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       outcomes.stop()
       feed.stop()
       engine.stop()
+      profiles.stop() // süren alma bir sonraki sayfada kesilir; DB'ye dokunmaz
       await stopTelegram()
       db.close()
     },

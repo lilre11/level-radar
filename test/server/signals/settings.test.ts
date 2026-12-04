@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
-import { getParamVersion } from '../../../src/server/db/signals.ts'
+import { getParamVersion, upsertParamVersion } from '../../../src/server/db/signals.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../../src/server/levels/engine.ts'
 import {
   DEFAULT_POSITION_SETTINGS, DEFAULT_SIGNAL_SETTINGS, currentParamVersion, loadPositionSettings, loadSignalSettings,
@@ -68,5 +68,18 @@ describe('sinyal ayarları', () => {
     expect(currentParamVersion(db, levelsReordered, reordered, 2000)).toBe(v1)
     const off = { ...DEFAULT_LEVEL_SETTINGS, sources: { ...DEFAULT_LEVEL_SETTINGS.sources, vwap: false } }
     expect(currentParamVersion(db, off, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1 + 1)
+  })
+
+  it('currentParamVersion: profil yöntemi (D-1s) sürüme girer; alansız eski JSON farklı sürümdür', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)
+    const json = getParamVersion(db, v1)!
+    expect(JSON.parse(json).profile).toBe('D-1s')
+
+    const old = openDb(':memory:')
+    const oldVersion = upsertParamVersion(old, json.replace(',"profile":"D-1s"', ''), 1000)
+    expect(JSON.parse(getParamVersion(old, oldVersion)!).profile).toBeUndefined()
+    expect(currentParamVersion(old, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(oldVersion + 1)
   })
 })

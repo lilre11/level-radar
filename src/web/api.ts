@@ -10,6 +10,8 @@ export interface SystemStatus {
   licenceNotice: string
   /** 'disabled' | 'unbound' | 'running' | 'error' */
   telegram: string
+  /** Kapanmış günlerin 1 sn profil yeniden kurulumu (src/server/levels/profileRebuild.ts ile aynı şekil). */
+  profiles1s: { done: number; pending: number; running: boolean; lastError: string | null }
 }
 
 /** src/server/signals/stats.ts ile aynı şekil; yüzdeler 0-100. */

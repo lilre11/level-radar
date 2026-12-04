@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { StreamStatus } from '../../shared/types.ts'
 import { getSystem, type SystemStatus } from '../api.ts'
 import {
-  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, streamLabel, telegramStatusLabel,
+  agoLabel, formatBytes, formatDuration, formatGapRange, formatInt, gapReasonLabel, profiles1sLabel, streamLabel, telegramStatusLabel,
 } from '../systemFormat.ts'
 import type { StreamState } from '../useStream.ts'
 
@@ -69,6 +69,7 @@ export function System({ stream }: { stream: StreamState }) {
   const backfill = new Map((data?.backfill ?? []).map(b => [b.symbol, b]))
   const symbols = data ? [...new Set([...Object.keys(data.missingMinutes7d), ...backfill.keys()])] : []
   const tg = data ? telegramStatusLabel(data.telegram) : null
+  const p1s = data ? profiles1sLabel(data.profiles1s) : null
 
   return (
     <section className="page sys" role="tabpanel" id="page-sistem" aria-labelledby="tab-sistem">
@@ -156,6 +157,9 @@ export function System({ stream }: { stream: StreamState }) {
                       </div>
                     )
                   })}
+                  {p1s && (
+                    <div className="kv-row"><dt>1 sn profil</dt><span /><dd className={`num${p1s.cls ? ` ${p1s.cls}` : ''}`}>{p1s.text}</dd></div>
+                  )}
                 </dl>
               </section>
 

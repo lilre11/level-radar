@@ -5,6 +5,7 @@ import { DAY, MIN, tfStart } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
 import { findMissingMinutes, firstCandleTs } from '../db/candles.ts'
 import { listGaps } from '../db/gaps.ts'
+import type { ProfileRebuildStatus } from '../levels/profileRebuild.ts'
 
 export interface SystemStatus {
   streams: StreamStatus[]
@@ -14,6 +15,8 @@ export interface SystemStatus {
   dbSizeBytes: number
   licenceNotice: string
   telegram: string // 'disabled' | 'unbound' | 'running' | 'error'
+  /** Kapanmış günlerin 1 sn profil yeniden kurulumu. */
+  profiles1s: ProfileRebuildStatus
 }
 
 interface Deps {
@@ -24,6 +27,7 @@ interface Deps {
   symbols: string[]
   licenceNotice: string
   telegramStatus?: () => string
+  profileStatus?: () => ProfileRebuildStatus
   now?: () => number
 }
 
@@ -65,6 +69,7 @@ export class Health {
       dbSizeBytes: dbPath === ':memory:' ? 0 : fileSize(dbPath) + fileSize(`${dbPath}-wal`),
       licenceNotice: this.d.licenceNotice,
       telegram: this.d.telegramStatus?.() ?? 'disabled',
+      profiles1s: this.d.profileStatus?.() ?? { done: 0, pending: 0, running: false, lastError: null },
     }
   }
 }

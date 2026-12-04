@@ -78,3 +78,12 @@ export function buildProfile(candles: Candle[], rowSize: number): Profile | null
     totalVol: total,
   }
 }
+
+/** 1 sn mumlarından profil: her saniyenin hacmi tek fiyata (VWAP = volQuote/volCoin) konur. */
+export function profileFromSeconds(seconds: Candle[], rowSize: number): Profile | null {
+  const pts = seconds.filter(k => k.volCoin > 0).map(k => {
+    const p = k.volQuote / k.volCoin
+    return { ...k, o: p, h: p, l: p, c: p }
+  })
+  return buildProfile(pts, rowSize)
+}

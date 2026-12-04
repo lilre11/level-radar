@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { InstrumentInfo, Level, LevelKind, Tf } from '../../shared/types.ts'
 import { DAY, tfEnd, tfStart } from '../../shared/time.ts'
 import { getCandles } from '../db/candles.ts'
-import { listProfiles, markTouched, upsertProfile } from '../db/levels.ts'
+import { listProfiles, markTouched, setSecondsProfile, upsertProfile } from '../db/levels.ts'
 import type { ProfileRow } from '../db/levels.ts'
 import { buildProfile, rowSizeFor } from '../market/profile.ts'
 
@@ -16,6 +16,8 @@ const SESSIONS: Session[] = ['D', 'W', 'M']
 const TF: Record<Session, Tf> = { D: '1d', W: '1w', M: '1M' }
 const KIND: Record<Session, LevelKind> = { D: 'NPOC_D', W: 'NPOC_W', M: 'NPOC_M' }
 const LABEL: Record<Session, string> = { D: 'nPOC-G', W: 'nPOC-H', M: 'nPOC-A' }
+/** Oturum bitişinden (dahil) sonra fiyatın ilk dokunduğu 1m mum. */
+const FIRST_TOUCH_SQL = 'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND l <= ? AND h >= ?'
 
 /** Oturum bazlı hacim profilleri ve dokunulmamış POC (nPOC) takibi. */
 export class NpocTracker {
@@ -30,8 +32,7 @@ export class NpocTracker {
   /** Yaş sınırı içindeki tamamlanmış oturumların eksik profillerini kurar; dokunulma zamanlarını işler. */
   ensureProfiles(now: number, limits: NpocLimits): void {
     const symbol = this.inst.instId
-    const touchStmt = this.db.prepare(
-      'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND l <= ? AND h >= ?')
+    const touchStmt = this.db.prepare(FIRST_TOUCH_SQL)
     const earlierStmt = this.db.prepare(
       'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? AND l <= ? AND h >= ?')
     for (const session of SESSIONS) {
@@ -61,6 +62,17 @@ export class NpocTracker {
         if (hit.ts !== null) markTouched(this.db, symbol, session, start, hit.ts)
       }
     }
+  }
+
+  /**
+   * Biten günlük oturumun profilini 1 sn profiliyle değiştirir (source = '1s'). POC değiştiği için touched_at yeni POC'a
+   * göre sıfırdan hesaplanır (markTouched yalnızca küçülttüğü için kullanılmaz). Eski POC için yayınlanmış dokunuşlar
+   * ve kayıtlı sinyallerin anlık görüntüleri bilerek değiştirilmez.
+   */
+  applySecondsProfile(sessionStart: number, p: { poc: number; vah: number; val: number }): void {
+    const symbol = this.inst.instId
+    const hit = this.db.prepare(FIRST_TOUCH_SQL).get(symbol, tfEnd(sessionStart, '1d'), p.poc, p.poc) as { ts: number | null }
+    setSecondsProfile(this.db, symbol, sessionStart, p, hit.ts)
   }
 
   /** Biten oturumların dokunulmamış POC'larından [l, h] içinde kalanları işaretler ve döndürür. */

@@ -28,6 +28,14 @@ const TELEGRAM_LABELS: Record<string, TelegramLabel> = {
 /** Sunucunun Telegram durumu ('disabled' | 'unbound' | 'running' | 'error') için Sistem sayfası etiketi. */
 export const telegramStatusLabel = (status: string): TelegramLabel => TELEGRAM_LABELS[status] ?? { text: status, cls: 'warn' }
 
+/** "1 sn profil" satırı: hata > sürüyor > tamam > bekliyor. `cls` dd'ye eklenecek sınıf. */
+export function profiles1sLabel(p: { done: number; pending: number; running: boolean; lastError: string | null }): { text: string; cls: string } {
+  if (p.lastError !== null) return { text: `hata: ${p.lastError}`, cls: 'warn-text' }
+  if (p.running) return { text: `${p.done}/${p.done + p.pending} gün · sürüyor`, cls: '' }
+  if (p.pending === 0) return { text: 'tamam', cls: 'ok-text' }
+  return { text: `${p.pending} gün bekliyor`, cls: '' }
+}
+
 /** '18 sn' · '1 dk 25 sn' · '42 dk' · '1 sa 5 dk' · '2 sa'. */
 export function formatDuration(ms: number): string {
   const s = Math.max(0, Math.round(ms / 1000))

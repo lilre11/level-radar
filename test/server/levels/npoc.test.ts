@@ -173,6 +173,30 @@ describe('NpocTracker', () => {
     expect(va[0]).toMatchObject({ kind: 'VAH', family: 'va', label: 'VAH', price: p2.vah })
     expect(va[1]).toMatchObject({ kind: 'VAL', label: 'VAL', price: p2.val })
   })
+
+  it('applySecondsProfile: poc/vah/val yazılır, touched_at yeni POC için sıfırdan; ensureProfiles ezmez', () => {
+    const db = seed()
+    const t = new NpocTracker(db, inst)
+    t.ensureProfiles(now, limits)
+    const source = () => (db.prepare("SELECT source FROM profiles WHERE symbol = ? AND session = 'D' AND session_start = ?")
+      .get(SYM, d1) as { source: string }).source
+    expect(source()).toBe('1m')
+    const before = listProfiles(db, SYM, 'D', 0)[0]!
+    expect(before.touchedAt).toBeNull()
+
+    t.applySecondsProfile(d1, { poc: 120, vah: 121, val: 119 }) // gün 2'nin ilk mumu 120'de
+    const after = { ...before, poc: 120, vah: 121, val: 119, touchedAt: d2 }
+    expect(listProfiles(db, SYM, 'D', 0)[0]).toEqual(after)
+    expect(source()).toBe('1s')
+
+    t.ensureProfiles(now, limits)
+    expect(listProfiles(db, SYM, 'D', 0)[0]).toEqual(after)
+    expect(source()).toBe('1s')
+
+    // Eski dokunuş küçültülmez, yeniden hesaplanır: 100.05 gün 1'den sonra hiç dokunulmadı.
+    t.applySecondsProfile(d1, { poc: P, vah: 101, val: 99 })
+    expect(listProfiles(db, SYM, 'D', 0)[0]).toEqual({ ...before, poc: P, vah: 101, val: 99, touchedAt: null })
+  })
 })
 
 describe('db/levels', () => {

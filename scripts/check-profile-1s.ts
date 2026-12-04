@@ -7,12 +7,12 @@ import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { firstCandleTs, getCandles, lastCandleTs } from '../src/server/db/candles.ts'
 import { kvGet } from '../src/server/db/kv.ts'
-import { parseCandleRow } from '../src/server/feeds/okx/normalize.ts'
 import { OkxRest, fetchInstrument } from '../src/server/feeds/okx/rest.ts'
-import { buildProfile, rowSizeFor } from '../src/server/market/profile.ts'
+import { fetchSeconds } from '../src/server/feeds/okx/seconds.ts'
+import { buildProfile, profileFromSeconds, rowSizeFor } from '../src/server/market/profile.ts'
 import type { Profile } from '../src/server/market/profile.ts'
 import { DAY, MIN, tfStart } from '../src/shared/time.ts'
-import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
+import type { InstrumentInfo } from '../src/shared/types.ts'
 
 /** POC farkı bunu aşarsa yöntem gözden geçirilmeli. */
 export const MAX_POC_ROWS = 2
@@ -23,34 +23,6 @@ export interface ProfileDiff { poc: number; vah: number; val: number }
 export function compareProfiles(a: Profile, b: Profile): ProfileDiff {
   const rows = (x: number, y: number) => Math.round(Math.abs(x - y) / a.rowSize)
   return { poc: rows(a.poc, b.poc), vah: rows(a.vah, b.vah), val: rows(a.val, b.val) }
-}
-
-/** 1 sn mumlarından profil: her saniyenin hacmi tek fiyata (VWAP = volQuote/volCoin) konur. */
-export function profileFromSeconds(seconds: Candle[], rowSize: number): Profile | null {
-  const pts = seconds.filter(k => k.volCoin > 0).map(k => {
-    const p = k.volQuote / k.volCoin
-    return { ...k, o: p, h: p, l: p, c: p }
-  })
-  return buildProfile(pts, rowSize)
-}
-
-/** [fromTs, toTs) aralığının onaylı 1 sn mumları (eskiden yeniye); `after` sayfalaması, tek istekte en çok 300. */
-export async function fetchSeconds(
-  rest: OkxRest, instId: string, fromTs: number, toTs: number, onPage?: (cursor: number) => void,
-): Promise<Candle[]> {
-  const out: Candle[] = []
-  let cursor = toTs
-  while (cursor > fromTs) {
-    const rows = await rest.get<string[]>('/api/v5/market/history-candles', { instId, bar: '1s', limit: 300, after: cursor })
-    if (rows.length === 0) break
-    const parsed = rows.map(parseCandleRow)
-    const oldest = Math.min(...parsed.map(p => p.candle.ts))
-    if (oldest >= cursor) break // imleç ilerlemedi
-    for (const p of parsed) if (p.confirm && p.candle.ts >= fromTs && p.candle.ts < toTs) out.push(p.candle)
-    cursor = oldest
-    onPage?.(cursor)
-  }
-  return out.sort((a, b) => a.ts - b.ts)
 }
 
 export interface DayRow {
