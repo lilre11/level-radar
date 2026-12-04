@@ -1,4 +1,4 @@
-import { describe, it, expect } from 'vitest'
+import { afterEach, describe, it, expect, vi } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
@@ -30,6 +30,7 @@ function setup(opts: { upto?: number } = {}) {
 }
 const tick = (bus: Bus, last: number) => bus.emit('ticker', { symbol: SYM, last, open24h: last, ts: NOW })
 const kinds = (p: LevelsPayload) => p.levels.map(l => l.kind)
+afterEach(() => { vi.restoreAllMocks() })
 
 describe('LevelEngine', () => {
   it('init + ticker: statik, VWAP ve bölgeler', () => {
@@ -275,6 +276,18 @@ describe('LevelEngine: derin seviyeler', () => {
     engine.init()
     expect(ids(engine.get(SYM))).not.toContain(NML_OCT)
     expect(ids(engine.get(SYM))).toContain(NML_AUG)
+  })
+
+  it("derin kurulum hatası init'i durdurmaz: yeniden hesap yapılır, hata loglanır", () => {
+    const { bus, engine } = deepSetup()
+    const err = vi.spyOn(console, 'error').mockImplementation(() => {})
+    vi.spyOn(engine.deepFor(SYM), 'ensure').mockImplementation(() => { throw new Error('disk dolu') })
+    let n = 0
+    bus.on('levels:update', () => { n++ })
+    expect(() => engine.init()).not.toThrow()
+    expect(n).toBe(1)
+    expect(engine.get(SYM).price).toBe(55000)
+    expect(err).toHaveBeenCalledWith(`[derin] ${SYM} derin seviyeler kurulamadı: disk dolu`)
   })
 
   it('deep içermeyen kayıtlı ayar varsayılanla birleşir', () => {

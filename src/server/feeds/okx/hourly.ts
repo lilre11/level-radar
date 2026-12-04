@@ -27,7 +27,7 @@ export async function syncHourly(
   if (newest !== null && newest + HOUR < hourStart) {
     const pages: Candle[] = []
     const end = await pageHistoryCandles(rest, instId, '1H', 300, newest + HOUR, hourStart, c => { pages.push(...c) }, { shouldStop })
-    if (end === 'stopped') return { added, complete: kvGet<boolean>(db, readyKey) === true }
+    if (end === 'stopped') return { added, complete: false } // DB kapanmış olabilir: dokunulmaz
     if (end === 'reachedFrom' && pages.length > 0) {
       upsertCandles1h(db, instId, pages)
       added += pages.length

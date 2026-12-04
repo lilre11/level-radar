@@ -6,12 +6,13 @@ import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import { copyHourlyCandles, copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
 import { getCandles, upsertCandles } from '../../src/server/db/candles.ts'
-import { getCandles1h, upsertCandles1h } from '../../src/server/db/candles1h.ts'
+import { fillHourlyGaps, getCandles1h, newestCandle1hTs, upsertCandles1h } from '../../src/server/db/candles1h.ts'
+import { listExtremes } from '../../src/server/db/deep.ts'
 import { openDb } from '../../src/server/db/db.ts'
 import { kvSet } from '../../src/server/db/kv.ts'
 import { addManualLevel, listProfiles, upsertProfile } from '../../src/server/db/levels.ts'
 import { OkxRest } from '../../src/server/feeds/okx/rest.ts'
-import { deepReadyKey } from '../../src/server/levels/deep.ts'
+import { DeepTracker, deepReadyKey } from '../../src/server/levels/deep.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../src/server/levels/engine.ts'
 import { NpocTracker } from '../../src/server/levels/npoc.ts'
 import { DAY, HOUR, MIN } from '../../src/shared/time.ts'
@@ -200,6 +201,33 @@ describe('copyHourlyCandles', () => {
     // ts = before − HOUR kapanışı tam before'da: kopyalanır; ts = before henüz açık: kopyalanmaz. fromTs alt sınırı dahil.
     expect(copyHourlyCandles(src, dst, before - 2 * HOUR, before)).toBe(2)
     expect(getCandles1h(dst, SYM, 0, Infinity).map(c => c.ts)).toEqual([before - 2 * HOUR, before - HOUR])
+    src.close()
+    dst.close()
+  })
+
+  it("kaynağın sentetik satırları kopyalanmaz; boşluklar geçici DB'de o ana dek kapanmış mumlardan doldurulur", () => {
+    const src = openDb(':memory:')
+    const dst = openDb(':memory:')
+    const D = Date.UTC(2026, 11, 7)
+    // Gerçek 10:00 (c=100), 11:00–12:00 eksik, gerçek 13:00 o=90. Ağustos dibi 92.
+    upsertCandles1h(src, SYM, hourlyFlat(Date.UTC(2026, 0, 1), D + 11 * HOUR, 100, { [Date.UTC(2026, 7, 12)]: { l: 92 } }))
+    upsertCandles1h(src, SYM, [{ ...hourlyFlat(D + 13 * HOUR, D + 14 * HOUR, 90)[0]!, h: 95, l: 89, c: 94 }])
+    // Kaynağın sentetik 11:00/12:00 satırları 13:00'ün açılışını (90) taşır: 12:00'de bilinemez.
+    expect(fillHourlyGaps(src, SYM)).toBe(2)
+    kvSet(dst, deepReadyKey(SYM), true)
+    const t = new DeepTracker(dst, inst)
+    const augLow = () => listExtremes(dst, SYM).find(e => e.period === 'M' && e.periodStart === Date.UTC(2026, 7, 1) && e.side === 'L')!
+
+    copyHourlyCandles(src, dst, 0, D + 12 * HOUR)
+    expect(newestCandle1hTs(dst, SYM)).toBe(D + 10 * HOUR)
+    t.ensure(D + 12 * HOUR, DEFAULT_LEVEL_SETTINGS.npoc)
+    expect(augLow()).toMatchObject({ price: 92, touchedAt: null })
+
+    copyHourlyCandles(src, dst, D + 12 * HOUR, D + 14 * HOUR)
+    const synth = dst.prepare('SELECT ts FROM candles_1h WHERE symbol = ? AND synthetic = 1 ORDER BY ts').all(SYM)
+    expect(synth).toEqual([{ ts: D + 11 * HOUR }, { ts: D + 12 * HOUR }])
+    t.ensure(D + 14 * HOUR, DEFAULT_LEVEL_SETTINGS.npoc)
+    expect(augLow().touchedAt).toBe(D + 12 * HOUR) // sentetik 11:00 mumunun kapanışı
     src.close()
     dst.close()
   })

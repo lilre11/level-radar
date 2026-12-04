@@ -55,6 +55,22 @@ describe('candles1h', () => {
     expect(getCandles1h(db, SYM, t0, t0 + 6 * HOUR).length).toBe(6)
   })
 
+  it("fillHourlyGaps: boşluk saatindeki 1m fitili sentetik satırın h/l'sine girer; firstTouch onu 1m anında bulur", () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, SYM, [
+      ...makeHourlyCandles(t0, 1, () => ({ c: 100 })),
+      ...makeHourlyCandles(t0 + 3 * HOUR, 1, () => ({ o: 100 })),
+    ])
+    // OKX'te eksik 02:00 saatinin 1m mumları depoda var; 17. dakikada 90'a fitil, 40. dakikada 104'e.
+    upsertCandles(db, SYM, makeCandles(t0 + 2 * HOUR, 60, i => (i === 17 ? { l: 90 } : i === 40 ? { h: 104 } : {})))
+    expect(fillHourlyGaps(db, SYM)).toBe(2)
+    const [g1, g2] = getCandles1h(db, SYM, t0 + HOUR, t0 + 3 * HOUR)
+    expect(g1).toMatchObject({ o: 100, h: 100, l: 100, c: 100, volCoin: 0 }) // 1m'si olmayan saat
+    expect(g2).toMatchObject({ o: 100, h: 104, l: 90, c: 100, volCoin: 0 })
+    expect(db.prepare('SELECT synthetic FROM candles_1h WHERE symbol = ? AND ts = ?').get(SYM, t0 + 2 * HOUR)).toEqual({ synthetic: 1 })
+    expect(firstTouch(db, SYM, t0, { kind: 'L', price: 95 })).toBe(t0 + 2 * HOUR + 17 * MIN)
+  })
+
   it('firstTouch 1H kapanış zamanını döner', () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, SYM, makeHourlyCandles(t0, 8, i => (i === 5 ? { l: 95 } : {})))

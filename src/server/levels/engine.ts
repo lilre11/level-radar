@@ -64,7 +64,12 @@ export class LevelEngine {
     const limits = this.settings().npoc
     for (const [symbol, tracker] of this.trackers) {
       tracker.ensureProfiles(this.now(), limits)
-      this.deepFor(symbol).ensure(this.now(), limits)
+      try {
+        this.deepFor(symbol).ensure(this.now(), limits)
+      } catch (err) {
+        // Derin seviyeler motoru ve sinyalleri bekletmez; sonraki HourlySync turu yeniden dener.
+        console.error(`[derin] ${symbol} derin seviyeler kurulamadı: ${err instanceof Error ? err.message : String(err)}`)
+      }
       this.recompute(symbol)
     }
   }

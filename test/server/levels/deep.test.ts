@@ -50,6 +50,22 @@ describe('DeepTracker', () => {
     expect(t.levelsAt(50000, asOf, S)).toEqual([])
   })
 
+  it('ensure tek işlemdir: yarıda hata verirse hiçbir yazım kalmaz', () => {
+    const { db, t } = fresh()
+    const { asOf } = seedDeep(db, SYM)
+    // Profiller uçlardan önce yazılır; uç yazımı patlayınca profiller de geri alınmalı.
+    db.exec(`CREATE TRIGGER boz BEFORE INSERT ON deep_extremes BEGIN SELECT RAISE(ABORT, 'boz'); END`)
+    expect(() => t.ensure(asOf, limits)).toThrow('boz')
+    expect(db.prepare("SELECT COUNT(*) AS n FROM profiles WHERE source = '1h'").get()).toEqual({ n: 0 })
+    expect(kvGet(db, deepCheckedKey(SYM))).toBeUndefined()
+    // Açık işlem kalmadı
+    db.exec('BEGIN')
+    db.exec('ROLLBACK')
+    db.exec('DROP TRIGGER boz')
+    t.ensure(asOf, limits)
+    expect(listExtremes(db, SYM).length).toBeGreaterThan(0)
+  })
+
   it('dokunulmamış ay dibi listelenir, tekrar ziyaret edilen listelenmez', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
@@ -210,7 +226,24 @@ describe('DeepTracker', () => {
     const aug = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 7, 1) && e.side === 'L')!
     expect(aug.touchedAt).toBe(ts)
     expect(ids(t.levelsAt(price, ts + 10 * MIN, S))).not.toContain(id)
-    expect(kvGet(db, deepCheckedKey(SYM))).toBe(ts + MIN)
+    expect(kvGet(db, deepCheckedKey(SYM))).toBe(asOf) // 1H kapsamının sonu
+  })
+
+  it('1m boşluğu ve bayat 1H: sonradan gelen 1H mumu denetimden kaçmaz', () => {
+    const { db, t } = fresh()
+    const { asOf, price } = seedDeep(db, SYM)
+    const id = `NML:${U(2026, 7, 1)}`
+    // 1m deposu asOf + 2 sa'te başlar (asOf..asOf+2 sa boşluk); 1H deposu asOf'ta biter (bayat).
+    upsertCandles(db, SYM, makeCandles(asOf + 2 * HOUR, 60, () => ({ o: 55000, h: 55000, l: 55000, c: 55000 })))
+    const now = asOf + 3 * HOUR
+    t.ensure(now, limits)
+    expect(ids(t.levelsAt(price, now, S, true))).toContain(id)
+    // Boşluğu kapatan 1H mumu Ağustos dibini (49.000) keser.
+    upsertCandles1h(db, SYM, hourlyFlat(asOf, asOf + 3 * HOUR, 55000, { [asOf]: { l: 48900 } }))
+    t.ensure(now, limits)
+    const aug = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 7, 1) && e.side === 'L')!
+    expect(aug.touchedAt).toBe(asOf + HOUR)
+    expect(ids(t.levelsAt(price, now, S, true))).not.toContain(id)
   })
 
   describe('eski H oturumları', () => {

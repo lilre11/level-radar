@@ -92,6 +92,17 @@ describe('syncHourly', () => {
     expect(ready(db)).toBeUndefined()
   })
 
+  it("ileri adımda durdurulursa DB'ye dokunmaz (kapanmış olabilir)", async () => {
+    const db = openDb(':memory:')
+    upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
+    db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
+    const { rest, calls } = fakeRest(inHistory)
+    let closed = false
+    const stop = () => { if (!closed) { db.close(); closed = true } return true }
+    await expect(syncHourly(rest, db, I, NOW, stop)).resolves.toEqual({ added: 0, complete: false })
+    expect(calls).toHaveLength(0)
+  })
+
   it('ileri adım yarıda kalırsa hiçbir şey yazmaz', async () => {
     const db = openDb(':memory:')
     const t0 = NOW - 700 * HOUR

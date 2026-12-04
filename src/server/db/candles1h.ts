@@ -45,7 +45,9 @@ export function newestCandle1hTs(db: DatabaseSync, symbol: string): number | nul
 
 /**
  * Deponun tamamında, komşu iki mum arasındaki her eksik saate sentetik satır yazar:
- * o = c = önceki.c, h/l = önceki.c ile sonraki.o'nun üst/alt değeri. Yazılan satır sayısını döner.
+ * o = c = önceki.c, h/l = önceki.c ile sonraki.o'nun üst/alt değeri; o saatte 1m mumları varsa h/l onların
+ * en yüksek/en düşüğünü de kapsayacak kadar genişler (firstTouch 1m'yi yalnızca 1H isabetinin saatinde arar).
+ * Yazılan satır sayısını döner.
  */
 export function fillHourlyGaps(db: DatabaseSync, symbol: string): number {
   const rows = db.prepare('SELECT ts, o, c FROM candles_1h WHERE symbol = ? ORDER BY ts')
@@ -54,13 +56,22 @@ export function fillHourlyGaps(db: DatabaseSync, symbol: string): number {
     INSERT INTO candles_1h (symbol, ts, o, h, l, c, vol_coin, synthetic)
     VALUES (?, ?, ?, ?, ?, ?, 0, 1)
     ON CONFLICT (symbol, ts) DO NOTHING`)
+  const minuteRange = db.prepare(`
+    SELECT ts - ts % ? AS hr, MAX(h) AS h, MIN(l) AS l FROM candles_1m
+    WHERE symbol = ? AND ts >= ? AND ts < ? GROUP BY hr`)
   let written = 0
   db.exec('BEGIN')
   try {
     for (let i = 1; i < rows.length; i++) {
       const prev = rows[i - 1], next = rows[i]
+      if (next.ts - prev.ts <= HOUR) continue
+      const minutes = new Map((minuteRange.all(HOUR, symbol, prev.ts + HOUR, next.ts) as unknown as Array<{ hr: number; h: number; l: number }>)
+        .map(r => [r.hr, r]))
       for (let ts = prev.ts + HOUR; ts < next.ts; ts += HOUR) {
-        stmt.run(symbol, ts, prev.c, Math.max(prev.c, next.o), Math.min(prev.c, next.o), prev.c)
+        const m = minutes.get(ts)
+        const h = Math.max(prev.c, next.o, m?.h ?? -Infinity)
+        const l = Math.min(prev.c, next.o, m?.l ?? Infinity)
+        stmt.run(symbol, ts, prev.c, h, l, prev.c)
         written++
       }
     }

@@ -1,7 +1,6 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { InstrumentInfo, Level, LevelFamily, LevelKind } from '../../shared/types.ts'
-import { DAY, HOUR, MIN, tfEnd, tfStart } from '../../shared/time.ts'
-import { lastCandleTs } from '../db/candles.ts'
+import { DAY, HOUR, tfEnd, tfStart } from '../../shared/time.ts'
 import { firstTouch, getCandles1h, newestCandle1hTs } from '../db/candles1h.ts'
 import { listExtremes, markExtremeTouched, upsertExtreme } from '../db/deep.ts'
 import type { DeepExtreme } from '../db/deep.ts'
@@ -67,10 +66,23 @@ export class DeepTracker {
   /** Eksik profilleri ve uçları kurar, var olan dokunulmamış satırları denetler. Yazan tek giriş noktası. */
   ensure(now: number, limits: NpocLimits): void {
     if (!this.ready()) return
+    const newest = newestCandle1hTs(this.db, this.inst.instId)
+    if (newest === null) return
+    // Tek işlem: ilk turdaki yüzlerce yazım ayrı ayrı commit edilirse olay döngüsü saniyelerce durur.
+    this.db.exec('BEGIN')
+    try {
+      this.build(now, limits, newest)
+      this.db.exec('COMMIT')
+    } catch (e) {
+      this.db.exec('ROLLBACK')
+      throw e
+    }
+    this.watch = null
+  }
+
+  private build(now: number, limits: NpocLimits, newest: number): void {
     const db = this.db
     const symbol = this.inst.instId
-    const newest = newestCandle1hTs(db, symbol)
-    if (newest === null) return
     const cov = newest + HOUR
     const closed = Math.min(cov, now)
     const checked = kvGet<number>(db, deepCheckedKey(symbol)) ?? DEEP_START
@@ -128,9 +140,9 @@ export class DeepTracker {
       }
     }
 
-    const last1m = lastCandleTs(db, symbol)
-    kvSet(db, deepCheckedKey(symbol), Math.max(cov, last1m === null ? cov : last1m + MIN))
-    this.watch = null
+    // 1H kapsamının sonu: sonraki denetim son 1H mumundan ve oradan sonraki 1m kuyruğunun tamamından yapılır;
+    // 1m'deki bir boşluğu sonradan kapatan 1H mumu da böylece okunur.
+    kvSet(db, deepCheckedKey(symbol), cov)
   }
 
   /** Canlı 1m mumu: dönemi ts'ye kadar bitmiş dokunulmamış uç ve Y satırlarından [l, h] ile kesişenleri işaretler. */

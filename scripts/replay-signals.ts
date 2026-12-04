@@ -6,6 +6,7 @@ import type { SQLInputValue } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { Bus } from '../src/server/bus.ts'
 import { firstCandleTs, getCandles, lastCandleTs, upsertCandles } from '../src/server/db/candles.ts'
+import { fillHourlyGaps } from '../src/server/db/candles1h.ts'
 import { openDb } from '../src/server/db/db.ts'
 import { kvGet } from '../src/server/db/kv.ts'
 import { listSignals } from '../src/server/db/signals.ts'
@@ -72,12 +73,17 @@ export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): numbe
 }
 
 /**
- * Kaynaktaki 1H mumlardan ts >= fromTs ve kapanışı (ts + HOUR) beforeTs'yi geçmeyenleri kopyalar; yalnızca kapanmış
- * saatler, ileri bakış yok. Kaynakta candles_1h tablosu yoksa (eski DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
+ * Kaynaktaki gerçek 1H mumlardan ts >= fromTs ve kapanışı (ts + HOUR) beforeTs'yi geçmeyenleri kopyalar; yalnızca kapanmış
+ * saatler, ileri bakış yok. Kaynağın sentetik satırları kopyalanmaz: boşluktan sonraki mumun açılışını (henüz kapanmamış
+ * olabilir) taşırlar. Boşluklar kopyadan sonra geçici DB'de o ana dek bilinen mumlardan doldurulur. Kaynakta candles_1h
+ * tablosu yoksa (eski DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
  */
 export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: number, beforeTs: number): number {
   if (!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'candles_1h'").get()) return 0
-  return copyRows(src, dst, 'candles_1h', 'ts >= ? AND ts + ? <= ?', [fromTs, HOUR, beforeTs])
+  const n = copyRows(src, dst, 'candles_1h', 'ts >= ? AND ts + ? <= ? AND synthetic = 0', [fromTs, HOUR, beforeTs])
+  const symbols = dst.prepare('SELECT DISTINCT symbol FROM candles_1h').all() as unknown as Array<{ symbol: string }>
+  for (const { symbol } of symbols) fillHourlyGaps(dst, symbol)
+  return n
 }
 
 /**
