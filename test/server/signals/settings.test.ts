@@ -60,6 +60,22 @@ describe('sinyal ayarları', () => {
     expect(JSON.parse(getParamVersion(db, v2)!).signal.minR).toBe(2)
   })
 
+  it('currentParamVersion: ücret (feePct) ve net-R işareti sürüme girer; eşit ücret aynı sürüm', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    const parsed = JSON.parse(getParamVersion(db, v1)!)
+    expect(parsed.gate).toBe('net')
+    expect(parsed.feePct).toBe(0.05)
+    savePositionSettings(db, { balance: null, riskPct: 1, feePct: 0.05 })
+    expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)
+    savePositionSettings(db, { balance: 5000, riskPct: 2, feePct: 0.05 }) // bakiye/risk sürüme girmez
+    expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1)
+    savePositionSettings(db, { balance: 5000, riskPct: 2, feePct: 0.1 })
+    const v2 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 4000)
+    expect(v2).toBe(v1 + 1)
+    expect(JSON.parse(getParamVersion(db, v2)!).feePct).toBe(0.1)
+  })
+
   it('currentParamVersion: anahtar sırası sürüm üretmez; seviye kaynakları sürüm üretir', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)

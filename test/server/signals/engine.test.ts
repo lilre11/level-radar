@@ -170,6 +170,29 @@ describe('SignalEngine: seviye tepkisi', () => {
     expect(rows[0]).toMatchObject({ tp1: 96.8, sent: false, reasons: ['filtered'], primaryState: 'filtered' })
   })
 
+  it('(5b) brüt R(TP1) ≥ 1,5 ama net < 1,5 (ücret %0,05) → filtered; ücret 0 ise geçer', () => {
+    const run = (feePct: number | null) => {
+      const { db, closeAt, all } = setup()
+      if (feePct !== null) kvSet(db, 'positionSettings', { balance: null, riskPct: 1, feePct })
+      history(db)
+      reactionBar(db, T1)
+      addManualLevel(db, SYM, 95, 'destek')
+      const atr = atrWilder(queryTfCandles(db, SYM, '1h', END1 - 100 * HOUR, END1), 14)!
+      const risk = 96 - (94.9 - 0.25 * atr)
+      const tp1 = Math.round((96 + 1.55 * risk) * 1e4) / 1e4 // brüt R ≈ 1,55; ücret ≈ 0,096/risk R düşer
+      addManualLevel(db, SYM, tp1, 'hedef')
+      closeAt(END1)
+      const rows = all()
+      expect(rows).toHaveLength(1)
+      expect(rows[0]!.tp1).toBe(tp1)
+      expect((tp1 - 96) / risk).toBeGreaterThanOrEqual(1.5)
+      expect((tp1 - 96) / risk - (2 * 0.0005 * 96) / risk).toBeLessThan(1.5)
+      return rows[0]!
+    }
+    expect(run(null)).toMatchObject({ sent: false, reasons: ['filtered'], primaryState: 'filtered' }) // varsayılan %0,05
+    expect(run(0)).toMatchObject({ sent: true, reasons: [], primaryState: null })
+  })
+
   it('(6) 4 sa içinde aynı üyeyle ikinci sinyal → dedup', () => {
     const { db, closeAt, all } = setup()
     history(db)

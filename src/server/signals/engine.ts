@@ -12,9 +12,9 @@ import { atrWilder } from '../market/indicators.ts'
 import { breakoutStep } from './breakout.ts'
 import type { BreakoutBook } from './breakout.ts'
 import { gte } from './num.ts'
-import { applyStops, primaryState, resolveConflicts, rMultiple, selectTargets } from './plan.ts'
+import { applyStops, netR, primaryState, resolveConflicts, rMultiple, selectTargets } from './plan.ts'
 import { scoreParts, totalScore } from './score.ts'
-import { currentParamVersion, loadSignalSettings } from './settings.ts'
+import { currentParamVersion, loadPositionSettings, loadSignalSettings } from './settings.ts'
 import type { SignalSettings } from './settings.ts'
 import { snapshotAt } from './snapshot.ts'
 import type { Snapshot } from './snapshot.ts'
@@ -44,6 +44,7 @@ interface BarCtx {
   tolTf: number
   gap: boolean
   ss: SignalSettings
+  feePct: number // taraf başına ücret %; minR filtresi net R'ye uygulanır
 }
 
 interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; now?: () => number }
@@ -162,7 +163,7 @@ export class SignalEngine {
     if (!fresh || atr === null || hits.length === 0) return []
     // Eksik 1m satırı birleştirilmiş mumda görünmez (takerCoverage 1 kalır): puanlamadan önce kontrol.
     const gap = findMissingMinutes(this.db, symbol, openTs, end).length > 0
-    const ctx: BarCtx = { symbol, tf, end, bars, snap, atr, tolTf, gap, ss }
+    const ctx: BarCtx = { symbol, tf, end, bars, snap, atr, tolTf, gap, ss, feePct: loadPositionSettings(this.db).feePct }
     return hits.map(h => this.draft(ctx, h))
   }
 
@@ -198,7 +199,11 @@ export class SignalEngine {
     } else {
       if (!targets) reasons.push('no_target')
       if (!('sl' in stop)) reasons.push('sl_too_wide')
-      if (targets && 'sl' in stop && !gte(rMultiple(hit.direction, hit.entry, sl, tp1), c.ss.minR)) reasons.push('filtered')
+      // minR filtresi NET R'ye uygulanır: TP1'e brüt R'den gidiş-dönüş ücreti düşülür (netR, plan.ts)
+      if (targets && 'sl' in stop) {
+        const netTp1 = netR(rMultiple(hit.direction, hit.entry, sl, tp1), hit.entry, sl, c.feePct)
+        if (!gte(netTp1, c.ss.minR)) reasons.push('filtered')
+      }
       parts = scoreParts({
         db: this.db, symbol: c.symbol, tf: c.tf, trigger: hit.trigger, direction: hit.direction, zone,
         bar, prevBars: c.bars.slice(0, -1), closeTs: c.end,

@@ -69,7 +69,9 @@ function stableJson(v: unknown): string {
 
 /**
  * Spec §10.5: sürümü etkileyen ayarlar = sinyal ayarları + seviye kaynakları, nPOC sınırları, confluence toleransı.
- * Profil satır boyu ayar değil (rowSizeFor sabiti); manuel seviyeler, bakiye/risk/ücret sürüme girmez.
+ * Profil satır boyu ayar değil (rowSizeFor sabiti); manuel seviyeler ve bakiye/risk sürüme girmez; ücret (`feePct`),
+ * net-R filtresini etkilediği için girer. `gate` sabiti minR'nin hangi R'ye uygulandığını işaretler ('net' = TP1'e
+ * gidiş-dönüş ücreti düşülmüş R; öncesi brüt R'ydi).
  * `profile` sabiti profil yöntemini işaretler: 'D-1s' = kapanmış günlük profiller 1 sn mumlardan (Task 18); yöntem
  * değişince bir kez yeni sürüm oluşur, istatistikler öncesini/sonrasını ayırır. `deep` sabiti derin seviyelerin yöntemini
  * ('1h-v1' = 2020'den 1H mumlar) işaretler; `levels.deep` mesafe sınırıdır.
@@ -79,6 +81,8 @@ export function currentParamVersion(db: DatabaseSync, levels: LevelSettings, sig
     signal,
     profile: 'D-1s',
     deep: '1h-v1',
+    gate: 'net',
+    feePct: loadPositionSettings(db).feePct,
     levels: {
       sources: levels.sources, npoc: levels.npoc, deep: levels.deep, confluencePct: levels.confluencePct, atrMult: levels.atrMult,
     },
