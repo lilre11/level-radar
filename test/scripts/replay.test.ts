@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
+import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, reasonBreakdown, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
 import type { TrialEntry } from '../../scripts/replay-signals.ts'
 import { Bus } from '../../src/server/bus.ts'
 import type { BusEvents } from '../../src/server/bus.ts'
@@ -381,6 +381,58 @@ describe('reportStats', () => {
     expect(st.avgLoss).toBeCloseTo(-0.6, 12)
     expect(st.expectancy).toBeCloseTo(-0.6, 12)
     expect(st.breakEvenFeePct).toBeNull()
+  })
+})
+
+describe('reasonBreakdown', () => {
+  /** Yalnızca reasonBreakdown'ın okuduğu alanlar. */
+  const cand = (p: { sent?: boolean; primaryState?: string | null; reasons?: string[]; tp1Hit?: boolean; rGross: number | null; rNet: number | null }): Signal =>
+    ({ sent: false, primaryState: null, reasons: [], tp1Hit: false, ...p }) as unknown as Signal
+
+  const list = [
+    cand({ sent: true, tp1Hit: true, rGross: 2, rNet: 1.9 }),
+    cand({ sent: true, tp1Hit: false, rGross: -1, rNet: -1.1 }),
+    cand({ sent: true, rGross: null, rNet: null }), // gönderildi ama çözülmemiş
+    cand({ primaryState: 'low_score', tp1Hit: true, rGross: 1, rNet: 0.5 }),
+    cand({ primaryState: 'low_score', tp1Hit: false, rGross: 0, rNet: -0.5 }),
+    cand({ primaryState: 'no_target', rGross: null, rNet: null }),
+    cand({ primaryState: 'no_target', rGross: null, rNet: null }),
+    cand({ primaryState: 'no_target', rGross: null, rNet: null }),
+    cand({ primaryState: null, reasons: ['cooldown'], tp1Hit: true, rGross: 3, rNet: 2.5 }), // primaryState yok: ilk neden
+    cand({ primaryState: null, reasons: [], rGross: null, rNet: null }), // hiçbiri: bilinmiyor
+  ]
+
+  it('gruplar, sayılar ve ortalamalar elle hesaplanmış; sıra: gönderildi, n azalan, anahtar', () => {
+    const rows = reasonBreakdown(list)
+    expect(rows.map(r => [r.key, r.n, r.resolved])).toEqual([
+      ['gönderildi', 3, 2],
+      ['no_target', 3, 0],
+      ['low_score', 2, 2],
+      ['bilinmiyor', 1, 0],
+      ['cooldown', 1, 1],
+    ])
+    const [sent, noTarget, low, , cooldown] = rows
+    expect(sent!.tp1Rate).toBeCloseTo(0.5, 12)
+    expect(sent!.avgGross).toBeCloseTo(0.5, 12)
+    expect(sent!.avgNet).toBeCloseTo(0.4, 12)
+    expect(low!.tp1Rate).toBeCloseTo(0.5, 12)
+    expect(low!.avgGross).toBeCloseTo(0.5, 12)
+    expect(low!.avgNet).toBeCloseTo(0, 12)
+    expect(noTarget).toMatchObject({ tp1Rate: null, avgGross: null, avgNet: null, ci95: null })
+    expect(cooldown!.tp1Rate).toBe(1)
+    expect(cooldown!.ci95).toBeNull() // çözülen < 2
+  })
+
+  it('ci95: çözülen >= 2 ise reportStats ile aynı bootstrap; iki çağrıda eşit', () => {
+    const a = reasonBreakdown(list)
+    const b = reasonBreakdown(list)
+    expect(a[0]!.ci95).toEqual(b[0]!.ci95)
+    expect(a[0]!.ci95).toEqual(reportStats(list.slice(0, 2).map(s => ({ ...s, entry: 100, sl: 99 }) as Signal)).ci95)
+    expect(a[2]!.ci95).toEqual([-0.5, 0.5]) // n=2: bootstrap ortalamaları {-0.5, 0, 0.5}
+  })
+
+  it('boş liste: boş satır listesi', () => {
+    expect(reasonBreakdown([])).toEqual([])
   })
 })
 

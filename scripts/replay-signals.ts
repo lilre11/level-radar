@@ -268,6 +268,46 @@ export function reportStats(signals: Signal[]): ReportStats {
   }
 }
 
+export interface ReasonRow {
+  key: string
+  n: number
+  resolved: number
+  tp1Rate: number | null
+  avgGross: number | null
+  avgNet: number | null
+  ci95: [number, number] | null
+}
+
+/**
+ * Tüm adayları (gönderilen ve gönderilmeyen) elenme nedenine göre gruplar; her aday bir kez, ilk nedeniyle sayılır.
+ * Anahtar: gönderilenler 'gönderildi', diğerleri primaryState ?? reasons[0] ?? 'bilinmiyor'. Sıra: 'gönderildi' önce, sonra n azalan, eşitlikte anahtar.
+ * Çözülen = rNet'i dolu olanlar; no_target / data_gap adayları hiç çözülmez.
+ */
+export function reasonBreakdown(signals: Signal[]): ReasonRow[] {
+  const groups = new Map<string, Signal[]>()
+  for (const s of signals) {
+    const key = s.sent ? 'gönderildi' : (s.primaryState ?? s.reasons[0] ?? 'bilinmiyor')
+    const g = groups.get(key)
+    if (g) g.push(s)
+    else groups.set(key, [s])
+  }
+  const rows: ReasonRow[] = [...groups].map(([key, g]) => {
+    const res = g.filter(s => s.rNet !== null)
+    const nets = res.map(s => s.rNet!)
+    return {
+      key,
+      n: g.length,
+      resolved: res.length,
+      tp1Rate: res.length ? res.filter(s => s.tp1Hit).length / res.length : null,
+      avgGross: res.length ? mean(res.map(s => s.rGross!)) : null,
+      avgNet: res.length ? mean(nets) : null,
+      ci95: res.length < 2 ? null : bootstrapCi95(nets),
+    }
+  })
+  const rank = (r: ReasonRow) => (r.key === 'gönderildi' ? 0 : 1)
+  return rows.sort((a, b) => rank(a) - rank(b) || b.n - a.n || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
+}
+
 // ---- Deneme günlüğü ----
 
 export const TRIALS_PATH_DEFAULT = 'data/logs/replay-trials.jsonl'
@@ -317,7 +357,7 @@ function gitOut(args: string[]): string | null {
   }
 }
 
-const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3))
+const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3).replace(/^-(0\.0+)$/, '$1')) // kayan nokta artığı '-0.000' basılmasın
 
 export function printReport(signals: Signal[], all: boolean, days: number): void {
   const sent = signals.filter(s => s.sent)
@@ -343,6 +383,17 @@ export function printReport(signals: Signal[], all: boolean, days: number): void
   console.log(`toplam net R: ${f3(st.totalNet)}  en iyi işlem hariç: ${f3(st.totalNetWithoutBest)}`)
   console.log(`ortalama net R %95 güven aralığı (bootstrap): ${st.ci95 ? `[${st.ci95[0].toFixed(3)}, ${st.ci95[1].toFixed(3)}]` : 'yok (n < 2)'}`)
   console.log(`başa baş ücret (işlem başına tek yön): ${st.breakEvenFeePct === null ? 'yok (brüt ortalama ≤ 0 ya da riski 0 olan sinyal var)' : `%${st.breakEvenFeePct.toFixed(4)}`}`)
+  console.log('\nelenme nedenine göre sonuçlar (tüm adaylar; her aday bir kez, ilk nedeniyle)')
+  const header = ['neden', 'aday', 'çözülen', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık']
+  const body = reasonBreakdown(signals).map(r => [
+    r.key, String(r.n), String(r.resolved), r.tp1Rate === null ? '-' : (r.tp1Rate * 100).toFixed(1),
+    f3(r.avgGross), f3(r.avgNet), r.ci95 ? `[${r.ci95[0].toFixed(3)}, ${r.ci95[1].toFixed(3)}]` : '-',
+  ])
+  const widths = header.map((h, i) => Math.max(h.length, ...body.map(row => row[i]!.length)))
+  const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join('  ')
+  console.log(line(header))
+  for (const row of body) console.log(line(row))
+  console.log('not: no_target ve data_gap adayları hiç çözülmez (çözülemez); çözülen sütunu 0 görünür.')
 }
 
 async function main(): Promise<void> {
