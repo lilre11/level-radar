@@ -35,3 +35,10 @@ export function ohlcRange(db: DatabaseSync, symbol: string, fromTs: number, toTs
   if (row.n === 0) return null
   return { o: row.o, h: row.h, l: row.l, c: row.c, volCoin: row.volCoin }
 }
+
+/** [fromTs, toTs) aralığındaki ilk 1m mumun açılışı; veri yoksa null. ohlcRange(...)?.o ile aynı satır, ama aralığı toplamadan. */
+export function openAt(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): number | null {
+  const row = db.prepare('SELECT o FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts LIMIT 1')
+    .get(symbol, fromTs, toTs) as { o: number } | undefined
+  return row?.o ?? null
+}

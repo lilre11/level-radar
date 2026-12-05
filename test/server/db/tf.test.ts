@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles, getCandles } from '../../../src/server/db/candles.ts'
-import { queryTfCandles, ohlcRange } from '../../../src/server/db/tf.ts'
+import { queryTfCandles, ohlcRange, openAt } from '../../../src/server/db/tf.ts'
 import { aggregate } from '../../../src/server/market/aggregate.ts'
 import { makeCandles, seededCandles } from '../../helpers/candles.ts'
 import { MIN, DAY } from '../../../src/shared/time.ts'
@@ -45,5 +45,21 @@ describe('ohlcRange', () => {
   })
   it('veri yoksa null', () => {
     expect(ohlcRange(openDb(':memory:'), S, t0, t0 + MIN)).toBeNull()
+  })
+})
+
+describe('openAt', () => {
+  const t0 = Date.UTC(2026, 11, 1)
+  const db = openDb(':memory:')
+  upsertCandles(db, S, makeCandles(t0, 4, i => ({ o: 10 + i, h: 20, l: 1, c: 5 })))
+  it('[from,to) içindeki ilk 1m mumun açılışı; ohlcRange(...).o ile aynı', () => {
+    expect(openAt(db, S, t0, t0 + 3 * MIN)).toBe(10)
+    expect(openAt(db, S, t0 + MIN, t0 + 4 * MIN)).toBe(11)
+    expect(openAt(db, S, t0 - DAY, t0 + 4 * MIN)).toBe(ohlcRange(db, S, t0 - DAY, t0 + 4 * MIN)!.o)
+  })
+  it('aralıkta mum yoksa null (üst sınır hariç)', () => {
+    expect(openAt(db, S, t0 + 4 * MIN, t0 + 9 * MIN)).toBeNull()
+    expect(openAt(db, S, t0 - 5 * MIN, t0)).toBeNull()
+    expect(openAt(db, 'YOK', t0, t0 + 4 * MIN)).toBeNull()
   })
 })

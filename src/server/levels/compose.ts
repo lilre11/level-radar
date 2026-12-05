@@ -2,7 +2,7 @@ import type { DatabaseSync } from 'node:sqlite'
 import type { Level } from '../../shared/types.ts'
 import { HOUR, MIN, tfStart } from '../../shared/time.ts'
 import { listManualLevels } from '../db/levels.ts'
-import { ohlcRange, queryTfCandles } from '../db/tf.ts'
+import { ohlcRange, openAt, queryTfCandles } from '../db/tf.ts'
 import { isBucketComplete } from '../market/aggregate.ts'
 import { atrWilder } from '../market/indicators.ts'
 import { vwapSince } from '../market/vwap.ts'
@@ -19,7 +19,7 @@ export function composeLevels(
   asOf: number, npoc: Level[], vwapTo: number,
 ): Level[] {
   const { db, symbol } = d
-  const all: Level[] = computeStaticLevels(symbol, asOf, (f, t) => ohlcRange(db, symbol, f, t))
+  const all: Level[] = computeStaticLevels(symbol, asOf, (f, t) => ohlcRange(db, symbol, f, t), (f, t) => openAt(db, symbol, f, t))
   all.push(...npoc)
   all.push(...d.tracker.prevDayValueArea(asOf))
   const dayStart = tfStart(asOf, '1d')

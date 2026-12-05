@@ -2,12 +2,14 @@ import type { Level, LevelFamily, LevelKind, Ohlc } from '../../shared/types.ts'
 import { DAY, MIN, tfStart } from '../../shared/time.ts'
 
 type Q = (from: number, to: number) => Ohlc | null
+/** [from, to) aralığındaki ilk 1m mumun açılışı; veri yoksa null (q(from, to)?.o ile aynı değer). */
+type QOpen = (from: number, to: number) => number | null
 
 /** Önceki gün/hafta/ay yüksek-düşükleri, dönem açılışları, Pazartesi aralığı ve yıl açılışı. */
-export function computeStaticLevels(symbol: string, now: number, q: Q): Level[] {
+export function computeStaticLevels(symbol: string, now: number, q: Q, qOpen: QOpen = (f, t) => q(f, t)?.o ?? null): Level[] {
   const out: Level[] = []
-  const add = (kind: LevelKind, family: LevelFamily, label: string, start: number, price: number | undefined): void => {
-    if (price === undefined) return
+  const add = (kind: LevelKind, family: LevelFamily, label: string, start: number, price: number | null | undefined): void => {
+    if (price == null) return
     out.push({ id: `${kind}:${start}`, symbol, kind, family, price, label })
   }
 
@@ -21,12 +23,12 @@ export function computeStaticLevels(symbol: string, now: number, q: Q): Level[] 
   const pd = q(dayStart - DAY, dayStart)
   add('PDH', 'daily', 'PDH', dayStart - DAY, pd?.h)
   add('PDL', 'daily', 'PDL', dayStart - DAY, pd?.l)
-  add('DO', 'daily', 'DO', dayStart, q(dayStart, now + MIN)?.o)
+  add('DO', 'daily', 'DO', dayStart, qOpen(dayStart, now + MIN))
 
   const pw = q(prevWeekStart, weekStart)
   add('PWH', 'weekly', 'PWH', prevWeekStart, pw?.h)
   add('PWL', 'weekly', 'PWL', prevWeekStart, pw?.l)
-  add('WO', 'weekly', 'WO', weekStart, q(weekStart, now + MIN)?.o)
+  add('WO', 'weekly', 'WO', weekStart, qOpen(weekStart, now + MIN))
   if (now >= weekStart + DAY) {
     const mon = q(weekStart, weekStart + DAY)
     add('MONH', 'weekly', 'Pzt Y', weekStart, mon?.h)
@@ -36,8 +38,8 @@ export function computeStaticLevels(symbol: string, now: number, q: Q): Level[] 
   const pm = q(prevMonthStart, monthStart)
   add('PMH', 'monthly', 'PMH', prevMonthStart, pm?.h)
   add('PML', 'monthly', 'PML', prevMonthStart, pm?.l)
-  add('MO', 'monthly', 'MO', monthStart, q(monthStart, now + MIN)?.o)
-  add('YO', 'monthly', 'YO', yearStart, q(yearStart, now + MIN)?.o)
+  add('MO', 'monthly', 'MO', monthStart, qOpen(monthStart, now + MIN))
+  add('YO', 'monthly', 'YO', yearStart, qOpen(yearStart, now + MIN))
 
   return out
 }

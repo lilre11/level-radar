@@ -41,6 +41,18 @@ export interface ReplayOptions {
 }
 
 const WARM_CHUNK_MS = 30 * DAY
+
+/**
+ * Replay'de levels:update yükü kimse tarafından okunmaz (SSE yok); recompute yalnızca bu yükü ve get() önbelleğini üretir
+ * ve compute() yan etkisizdir (yalnızca okur). SignalEngine yalnızca settings(), trackerFor ve deepFor kullanır; bu
+ * yüzden recompute'u atlamak sinyalleri değiştirmez. 'candle1m:stored' kancasındaki yan etkiler (ensureProfiles,
+ * deep.onCandle, tracker.onStored) recompute'tan önce çalışır ve aynen sürer. Her mumda iki sembol için tüm seviyeleri
+ * yeniden hesaplamak replay süresinin büyük kısmıydı.
+ */
+class ReplayLevelEngine extends LevelEngine {
+  recompute(): void {}
+}
+
 const noRest = { get: async () => { throw new Error('REST istemcisi verilmedi') } } as unknown as OkxRest
 
 /** Zaman serisi tablolarında zaman sütunu; satırlar [from, to) için kopyalanır (sorgular kapanışa kadar baktığı için ileri bakış yok). */
@@ -88,9 +100,18 @@ export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): numbe
  */
 export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: number, beforeTs: number): number {
   if (!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'candles_1h'").get()) return 0
-  const n = copyRows(src, dst, 'candles_1h', 'ts >= ? AND ts + ? <= ? AND synthetic = 0', [fromTs, HOUR, beforeTs])
-  const symbols = dst.prepare('SELECT DISTINCT symbol FROM candles_1h').all() as unknown as Array<{ symbol: string }>
-  for (const { symbol } of symbols) fillHourlyGaps(dst, symbol)
+  const symbols = src.prepare('SELECT DISTINCT symbol FROM candles_1h').all() as unknown as Array<{ symbol: string }>
+  let n = 0
+  for (const { symbol } of symbols) {
+    // Sembol başına kopyalanır ve yalnızca yeni satırların bıraktığı boşluk doldurulur: önceki çağrılardan kalan her boşluk
+    // o çağrıda zaten dolmuştu; yeni boşluk ya dst'nin son satırı ile yeni ilk satır arasında ya da yeni satırların içindedir.
+    const prev = (dst.prepare('SELECT MAX(ts) AS ts FROM candles_1h WHERE symbol = ?').get(symbol) as { ts: number | null }).ts
+    const copied = copyRows(src, dst, 'candles_1h', 'symbol = ? AND ts >= ? AND ts + ? <= ? AND synthetic = 0', [symbol, fromTs, HOUR, beforeTs])
+    if (copied === 0) continue
+    const ts = (dst.prepare('SELECT ts FROM candles_1h WHERE symbol = ? AND ts >= ? ORDER BY ts').all(symbol, prev ?? 0) as unknown as Array<{ ts: number }>).map(r => r.ts)
+    if (ts.some((t, i) => i > 0 && t - ts[i - 1]! > HOUR)) fillHourlyGaps(dst, symbol)
+    n += copied
+  }
   return n
 }
 
@@ -99,7 +120,8 @@ export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: 
  * Profillerden yalnızca kayıtlı 1 sn günlük profiller kopyalanır (canlıyla aynı değerler; touched_at silinir, bkz.
  * copySecondsProfiles); kalanını canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan 1m ile kurar.
  * İleri bakış yok: sinyal yolu yalnızca ts'den önce bitmiş oturumları (npocLevelsAt) ve biten günün VA'sını okur;
- * gelecekteki günlerin satırları yalnızca levels:update yüküne (npocLevels) girebilir, o yük sinyal üretmez.
+ * gelecekteki günlerin satırları yalnızca levels:update yüküne (npocLevels) girebilirdi; replay o yükü hiç hesaplamaz
+ * (ReplayLevelEngine) ve yük sinyal üretmezdi zaten.
  * Bilinen fark: canlıda gün kapanışından ~6 dk sonrasına kadar 1m profil kullanılır; replay 1 sn'yi kapanıştan itibaren kullanır.
  * Derin seviyeler (1H): profil ve uçlar kopyalanmaz, geçici DB'deki 1H mumlardan LevelEngine kurar. Başta yalnızca fromTs'den
  * önce kapanmış saatler kopyalanır; replay saati her yeni saate geçtiğinde (canlı HourlySync gibi) o ana dek kapanmış saatler
@@ -127,7 +149,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
 
     let now = o.fromTs
     const bus = new Bus()
-    const levels = new LevelEngine({ db, bus, instruments: o.symbols, now: () => now })
+    const levels = new ReplayLevelEngine({ db, bus, instruments: o.symbols, now: () => now })
     const engine = new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now })
     const outcome = new OutcomeTracker({ db, bus, rest: o.rest ?? noRest })
     levels.init() // canlı açılışla aynı: profiller + ilk seviye hesabı

@@ -291,6 +291,31 @@ describe('copyHourlyCandles', () => {
     dst.close()
   })
 
+  it('sembol başına kopyalar; yalnızca boşluk bırakan semboller doldurulur (ilk çağrıda içerideki, sonrakinde sınırdaki boşluk)', () => {
+    const src = openDb(':memory:')
+    const dst = openDb(':memory:')
+    const OTHER = 'ETH-USDT-SWAP'
+    const D = Date.UTC(2026, 11, 7)
+    upsertCandles1h(src, SYM, [...hourlyFlat(D, D + 2 * HOUR, 100), ...hourlyFlat(D + 5 * HOUR, D + 6 * HOUR, 100)]) // 02:00-04:00 eksik
+    upsertCandles1h(src, OTHER, hourlyFlat(D, D + 6 * HOUR, 200)) // kesintisiz
+    upsertCandles1h(src, OTHER, hourlyFlat(D + 8 * HOUR, D + 9 * HOUR, 200)) // 06:00-07:00 eksik
+    const synth = (symbol: string) => (dst.prepare('SELECT ts FROM candles_1h WHERE symbol = ? AND synthetic = 1 ORDER BY ts').all(symbol) as Array<{ ts: number }>).map(r => r.ts)
+
+    expect(copyHourlyCandles(src, dst, 0, D + 6 * HOUR)).toBe(3 + 6)
+    expect(synth(SYM)).toEqual([D + 2 * HOUR, D + 3 * HOUR, D + 4 * HOUR])
+    expect(synth(OTHER)).toEqual([])
+
+    // İkinci çağrı: OTHER'ın dst'deki son satırı (05:00) ile yeni satır (08:00) arasında boşluk; SYM'de yeni satır yok.
+    expect(copyHourlyCandles(src, dst, D + 6 * HOUR, D + 9 * HOUR)).toBe(1)
+    expect(synth(OTHER)).toEqual([D + 6 * HOUR, D + 7 * HOUR])
+    expect(synth(SYM)).toEqual([D + 2 * HOUR, D + 3 * HOUR, D + 4 * HOUR])
+    // Aynı aralığı yeniden kopyalamak hiçbir şeyi değiştirmez.
+    expect(copyHourlyCandles(src, dst, D + 6 * HOUR, D + 9 * HOUR)).toBe(1)
+    expect(dst.prepare('SELECT COUNT(*) AS n FROM candles_1h').get()).toEqual({ n: 3 + 3 + 6 + 2 + 1 })
+    src.close()
+    dst.close()
+  })
+
   it('kaynakta tablo yoksa 0', () => {
     const src = new DatabaseSync(':memory:')
     const dst = openDb(':memory:')
@@ -315,16 +340,13 @@ describe('replaySignals: derin seviyeler', () => {
     kvSet(db, deepReadyKey(SYM), true)
   }
 
-  it("kaynağın sonraki 1H dokunuşu sızmaz: derin seviye anlık görüntüde var, canlı yükte yalnızca replay'in 1m dokunuşuna kadar", async () => {
+  it("kaynağın sonraki 1H dokunuşu sızmaz: derin seviye anlık görüntüde var; replay levels:update yükünü hiç hesaplamaz", async () => {
     const AUG = Date.UTC(2026, 7, 1)
-    // replay kendi Bus'ını kurar: levels:update yükleri (canlı: dokunulmuş her derin satır gizli) son kayıtlı 1m mumunun ts'siyle toplanır.
-    const live: Array<{ ts: number | null; ids: string[] }> = []
-    let lastTs: number | null = null
+    // Canlı yük (levels:update) replay'de kimse tarafından okunmadığı için ReplayLevelEngine onu üretmez (sinyaller aynı).
+    const updates: string[] = []
     const emit = Bus.prototype.emit
     vi.spyOn(Bus.prototype, 'emit').mockImplementation(function (this: Bus, k: keyof BusEvents, p: BusEvents[keyof BusEvents]) {
-      if (k === 'candle1m:stored') lastTs = (p as BusEvents['candle1m:stored']).candle.ts
-      const u = p as BusEvents['levels:update']
-      if (k === 'levels:update' && u.symbol === SYM) live.push({ ts: lastTs, ids: u.levels.map(l => l.id) })
+      if (k === 'levels:update') updates.push((p as BusEvents['levels:update']).symbol)
       emit.call(this, k, p)
     })
     const src = makeSource(db => {
@@ -340,14 +362,7 @@ describe('replaySignals: derin seviyeler', () => {
     const { signals } = await replaySignals({ sourceDb, ...base })
     sourceDb.close()
     expect(snapshotIds(signals)).toContain(NML_ID(AUG))
-    // Replay'deki ilk dokunuş tetik mumunun 20. dakikasındaki 94,9 fitili; ondan önceki her canlı yük seviyeyi içerir.
-    const touch = T1 + 20 * MIN
-    const before = live.filter(x => x.ts === null || x.ts < touch)
-    const after = live.filter(x => x.ts !== null && x.ts >= touch)
-    expect(before.length).toBeGreaterThan(1)
-    expect(after.length).toBeGreaterThan(0)
-    for (const x of before) expect(x.ids).toContain(NML_ID(AUG))
-    for (const x of after) expect(x.ids).not.toContain(NML_ID(AUG))
+    expect(updates).toEqual([])
   })
 
   it("pencere içinde kapanan ay replay'de kurulur", async () => {
