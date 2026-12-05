@@ -7,6 +7,8 @@ export interface SendJob {
   buttons?: Array<{ text: string; data: string }>
   replyTo?: number | (() => number | undefined) // yanıtlanan mesajın kimliği (sinyal takibi); işlev gönderim anında çözülür
   onSent?: (messageId: number) => void // başarılı gönderimden sonra (mesaj kimliğini kaydetmek için)
+  /** Gönderim anında (her denemede yeniden) çözülür: null → iş gönderilmeden bırakılır; yoksa metin ve sessizlik bunlarla değişir. */
+  resolve?: () => { text: string; silent: boolean } | null
 }
 
 export interface SendQueueOptions {

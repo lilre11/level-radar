@@ -1,6 +1,6 @@
 import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
-import { formatPct, formatPrice } from '../../shared/format.ts'
+import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
 import { positionSize, rMultiple } from '../signals/plan.ts'
 import type { PositionSettings } from '../signals/settings.ts'
 
@@ -68,14 +68,18 @@ function sizeLine(s: Signal, inst: InstrumentInfo, pos: PositionSettings): strin
   return `Boyut: ${num(size.contracts, 4)} kontrat = ${num(size.coin, 4)} ${shortSymbol(s.symbol)} ≈ ${num(size.notional, 0)} $ · risk ${num(riskUsd, 0)} $ · ≥ ${lev}x`
 }
 
-/** Spec §12.3 sinyal mesajı. `test: true` (P2-K8): başa "🧪 TEST" satırı, buton yok. */
+/**
+ * Spec §12.3 sinyal mesajı. `test: true` (P2-K8): başa "🧪 TEST" satırı, buton yok.
+ * `lateMin`: mesaj mum kapanışından geç gidiyorsa başa "⚠️ N dk gecikmeli" satırı.
+ */
 export function signalMessage(
-  s: Signal, o: { inst: InstrumentInfo; pos: PositionSettings; test?: boolean },
+  s: Signal, o: { inst: InstrumentInfo; pos: PositionSettings; test?: boolean; lateMin?: number },
 ): { text: string; buttons: Array<{ text: string; data: string }> } {
   const tick = o.inst.tickSz
   const long = s.direction === 'long'
   const tp = (label: string, price: number): string => `${label} ${formatPrice(price, tick)} (${rText(rMultiple(s.direction, s.entry, s.sl, price))}R)`
   const lines = [
+    ...(o.lateMin !== undefined ? [`⚠️ ${o.lateMin} dk gecikmeli`] : []),
     ...(o.test ? ['🧪 TEST'] : []),
     `${long ? '🟢 LONG' : '🔴 SHORT'} · ${shortSymbol(s.symbol)} · ${s.tf} · Güven ${s.score}`,
     triggerLine(s, tick),
@@ -114,11 +118,26 @@ export function updateMessage(s: Signal, u: SignalUpdate): string {
   return `${head} · ${who}${showR ? ` · ${signedR(r)}` : ''}${tail}`
 }
 
-/** P2-K1: /start yanıtı; kimlik veritabanına yazılmaz, kullanıcı .env'ye kendisi yazar. */
+/**
+ * P2-K1: /start yanıtı; kimlik veritabanına yazılmaz, kullanıcı .env'ye kendisi yazar.
+ * Bağlıyken yalnızca bağlı sohbete yanıt verilir (başka sohbetler yanıt almaz).
+ */
 export function startReply(chatId: number, configured: boolean): string {
   const id = `Bu sohbetin kimliği: <code>${chatId}</code>`
   const how = 'Bunu <code>.env</code> dosyasına <code>TELEGRAM_CHAT_ID</code> olarak yaz ve uygulamayı yeniden başlat.'
   return configured
-    ? `${id}\nUygulama zaten bir sohbete bağlı ve yalnızca oraya yazar. Başka bir sohbete geçmek istersen: ${how}`
+    ? `${id}\nUygulama zaten bu sohbete bağlı; sinyaller buraya gelir. Komutlar: /test, /sessiz [dk], /ac`
     : `${id}\n${how}`
+}
+
+export const MUTE_USAGE = 'Kullanım: /sessiz [dk] — 1-1440 arası tam sayı, verilmezse 60. Açmak için /ac'
+export const UNMUTE_REPLY = 'Sesli bildirim açık'
+export const FLOOD_NOTICE = "Son 30 dk'da 6'dan fazla sinyal: sonraki 30 dk sessiz gelecek. Açmak için /ac"
+
+/** /sessiz yanıtı; saat Türkiye saati (HH:MM). */
+export function muteReply(until: number, now: number): string {
+  // Bitiş başka bir TSİ gününe düşüyorsa (en çok 1440 dk) gün.ay da yazılır; yoksa yalnızca SS:DD.
+  const end = formatTR(until)
+  const when = end.slice(0, 5) === formatTR(now).slice(0, 5) ? end.slice(-5) : end
+  return `Sinyaller ${when} TSİ'ye kadar sessiz gelecek. Açmak için /ac`
 }

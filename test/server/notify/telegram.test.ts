@@ -3,7 +3,8 @@ import { Bot, HttpError } from 'grammy'
 import type { Transformer } from 'grammy'
 import { Bus } from '../../../src/server/bus.ts'
 import { openDb } from '../../../src/server/db/db.ts'
-import { getSignal, insertSignal } from '../../../src/server/db/signals.ts'
+import { kvGet } from '../../../src/server/db/kv.ts'
+import { getSignal, insertSignal, updateSignalOutcome } from '../../../src/server/db/signals.ts'
 import { TelegramNotifier } from '../../../src/server/notify/telegram.ts'
 import type { InstrumentInfo } from '../../../src/shared/types.ts'
 import type { Level } from '../../../src/shared/types.ts'
@@ -105,9 +106,9 @@ let db: ReturnType<typeof openDb>
 let notifiers: TelegramNotifier[] = []
 let errorLog: ReturnType<typeof vi.spyOn>
 let factoryCalls: number
+let clock: number // sahte saat; her now() çağrısında 5 sn ilerler, testler ileri atlatabilir
 
 function make(o: { token?: string | null; chatId?: number | null } = {}): TelegramNotifier {
-  let clock = 0
   const n = new TelegramNotifier({
     db, bus, instruments: [inst],
     token: o.token === undefined ? TOKEN : o.token,
@@ -140,6 +141,7 @@ beforeEach(() => {
   db = openDb(':memory:')
   notifiers = []
   factoryCalls = 0
+  clock = 0
   errorLog = vi.spyOn(console, 'error').mockImplementation(() => {})
 })
 
@@ -449,5 +451,172 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     bus.emit('signal:new', addSignal())
     await new Promise(r => setTimeout(r, 20))
     expect(sends()).toHaveLength(0)
+  })
+})
+
+const MIN = 60_000
+const signalSends = (): Call[] => sends().filter(c => c.payload.text.includes('Güven'))
+const settle = (): Promise<unknown> => new Promise(r => setTimeout(r, 20))
+
+describe('TelegramNotifier: gönderim anı kontrolleri', () => {
+  it('kuyruktayken sonuçlanan sinyal gönderilmez, sonraki güncellemesi de', async () => {
+    const n = make()
+    await n.start()
+    const s = addSignal()
+    bus.emit('signal:new', s)
+    // kuyruğun ilk denemesi bir mikro görev sonra: sinyal o ana kadar sonuçlanır
+    updateSignalOutcome(db, s.id, { state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 1 })
+    bus.emit('signal:update', { signal: getSignal(db, s.id)!, update: update(s, 'sl') })
+    const control = addSignal({ score: 61 })
+    bus.emit('signal:new', control)
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    await settle()
+    expect(sends()).toHaveLength(1)
+    expect(sends()[0]!.payload.text).toContain('Güven 61')
+    expect(getSignal(db, s.id)!.telegramMsgId).toBeNull()
+    expect(JSON.stringify(errorLog.mock.calls)).toContain(`sinyal #${s.id} gönderilmedi: kuyruktayken sonuçlandı (sl)`)
+  })
+
+  it("kuyruktayken TP1'i gelen (durum hâlâ open) sinyal gönderilmez", async () => {
+    const n = make()
+    await n.start()
+    const s = addSignal()
+    bus.emit('signal:new', s)
+    updateSignalOutcome(db, s.id, { tp1Hit: true })
+    bus.emit('signal:update', { signal: getSignal(db, s.id)!, update: update(s, 'tp1') })
+    await settle()
+    expect(sends()).toHaveLength(0)
+    expect(JSON.stringify(errorLog.mock.calls)).toContain('kuyruktayken sonuçlandı (tp1)')
+  })
+
+  it('mum kapanışından 6 dk sonra giden sinyalin ilk satırı gecikme uyarısı', async () => {
+    const n = make()
+    await n.start()
+    const s = addSignal()
+    clock = s.ts + 6 * MIN
+    bus.emit('signal:new', s)
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    const lines = sends()[0]!.payload.text.split('\n')
+    expect(lines[0]).toBe('\u26A0\uFE0F 6 dk gecikmeli')
+    expect(lines[1]).toContain('🟢 LONG')
+  })
+
+  it('5 dk içinde giden sinyalde gecikme satırı yok', async () => {
+    const n = make()
+    await n.start()
+    const s = addSignal()
+    clock = s.ts + 3 * MIN
+    bus.emit('signal:new', s)
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    expect(sends()[0]!.payload.text).not.toContain('gecikmeli')
+  })
+})
+
+describe('TelegramNotifier: /start bağlıyken', () => {
+  it('bağlıyken yabancı sohbetten /start yanıtsız, kendi sohbetten yanıtlı', async () => {
+    const n = make()
+    await n.start()
+    tg.text(FOREIGN, '/start')
+    tg.text(OWNER, '/start')
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    await settle()
+    expect(sends()).toHaveLength(1)
+    expect(sends()[0]!.payload.chat_id).toBe(OWNER)
+  })
+})
+
+describe('TelegramNotifier: /sessiz ve /ac', () => {
+  it('/sessiz 30 → sonraki sinyal bildirimsiz; 30 dk sonra sesli', async () => {
+    clock = Date.UTC(2026, 11, 5, 10, 0) // 13:00 TSİ
+    const n = make()
+    await n.start()
+    tg.text(OWNER, '/sessiz 30')
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    expect(sends()[0]!.payload.text).toBe("Sinyaller 13:30 TSİ'ye kadar sessiz gelecek. Açmak için /ac")
+    expect(kvGet<number>(db, 'telegramMuteUntil')).toBeGreaterThan(clock)
+
+    bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends()).toHaveLength(2))
+    expect(sends()[1]!.payload.disable_notification).toBe(true)
+
+    clock += 31 * MIN
+    bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends()).toHaveLength(3))
+    expect(sends()[2]!.payload.disable_notification).toBe(false)
+  })
+
+  it('/sessiz argümansız 60 dk; /ac temizler ve sinyal yeniden sesli', async () => {
+    const n = make()
+    await n.start()
+    tg.text(OWNER, '/sessiz')
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    const until = kvGet<number>(db, 'telegramMuteUntil')!
+    expect(until - clock).toBeGreaterThan(59 * MIN)
+    expect(until - clock).toBeLessThanOrEqual(60 * MIN)
+
+    tg.text(OWNER, '/ac')
+    await vi.waitFor(() => expect(sends()).toHaveLength(2))
+    expect(sends()[1]!.payload.text).toBe('Sesli bildirim açık')
+    bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends()).toHaveLength(3))
+    expect(sends()[2]!.payload.disable_notification).toBe(false)
+  })
+
+  it('geçersiz argüman → kullanım metni, sessiz süre değişmez', async () => {
+    const n = make()
+    await n.start()
+    for (const bad of ['/sessiz 0', '/sessiz 1441', '/sessiz abc', '/sessiz 1.5', '/sessiz -5']) tg.text(OWNER, bad)
+    await vi.waitFor(() => expect(sends()).toHaveLength(5))
+    for (const c of sends()) expect(c.payload.text).toContain('Kullanım: /sessiz')
+    expect(kvGet(db, 'telegramMuteUntil')).toBeUndefined()
+  })
+
+  it('yabancı sohbetten /sessiz ve /ac yok sayılır', async () => {
+    const n = make()
+    await n.start()
+    tg.text(FOREIGN, '/sessiz 30')
+    tg.text(FOREIGN, '/ac')
+    tg.text(OWNER, '/test')
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    await settle()
+    expect(sends()).toHaveLength(1)
+    expect(sends()[0]!.payload.chat_id).toBe(OWNER)
+    expect(kvGet(db, 'telegramMuteUntil')).toBeUndefined()
+  })
+})
+
+describe('TelegramNotifier: taşma sigortası', () => {
+  it('30 dk içinde 7. sinyal sessiz gider ve tek bir uyarı gelir; /ac temizler', async () => {
+    const n = make()
+    await n.start()
+    for (let i = 0; i < 8; i++) bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends()).toHaveLength(9))
+    await settle()
+    expect(sends()).toHaveLength(9)
+    const sig = signalSends()
+    expect(sig).toHaveLength(8)
+    expect(sig.slice(0, 6).every(c => c.payload.disable_notification === false)).toBe(true)
+    expect(sig[6]!.payload.disable_notification).toBe(true)
+    expect(sig[7]!.payload.disable_notification).toBe(true)
+    const notices = sends().filter(c => c.payload.text.includes("6'dan fazla sinyal"))
+    expect(notices).toHaveLength(1)
+    expect(notices[0]!.payload.text).toBe("Son 30 dk'da 6'dan fazla sinyal: sonraki 30 dk sessiz gelecek. Açmak için /ac")
+    expect(notices[0]!.payload.disable_notification).toBe(false)
+    expect(kvGet<number>(db, 'telegramMuteUntil')).toBeGreaterThan(clock)
+
+    tg.text(OWNER, '/ac')
+    await vi.waitFor(() => expect(sends()).toHaveLength(10))
+    expect(kvGet(db, 'telegramMuteUntil')).toBe(0)
+  })
+
+  it('6 dk aralıklı sinyaller (pencerede en çok 5) sigortayı tetiklemez', async () => {
+    const n = make()
+    await n.start()
+    for (let i = 1; i <= 7; i++) {
+      bus.emit('signal:new', addSignal())
+      await vi.waitFor(() => expect(sends()).toHaveLength(i))
+      clock += 6 * MIN
+    }
+    expect(sends().every(c => c.payload.disable_notification === false)).toBe(true)
   })
 })
