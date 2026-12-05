@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, parseSetArg, reasonBreakdown, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
+import { appendTrial, controlShiftArg, copyHourlyCandles, copySecondsProfiles, minRSimulation, paramHashOf, parseSetArg, plannedRBreakdown, reasonBreakdown, replaySignals, replayWindow, reportStats, tfBreakdown } from '../../scripts/replay-signals.ts'
 import type { TrialEntry } from '../../scripts/replay-signals.ts'
 import { Bus } from '../../src/server/bus.ts'
 import type { BusEvents } from '../../src/server/bus.ts'
@@ -238,8 +238,6 @@ describe('parseSetArg', () => {
 
   it('geçersiz girdiyi Türkçe hata ile reddeder', () => {
     expect(() => parseSetArg('foo=1')).toThrow(/bilinmeyen.*foo/)
-    expect(() => parseSetArg('timeframes=1h')).toThrow(/bilinmeyen/)
-    expect(() => parseSetArg('crtTimeframes=1h')).toThrow(/bilinmeyen/)
     expect(() => parseSetArg('constructor=1')).toThrow(/bilinmeyen/)
     expect(() => parseSetArg('bufferAtr=abc')).toThrow(/sonlu bir sayı/)
     expect(() => parseSetArg('bufferAtr=')).toThrow(/sonlu bir sayı/)
@@ -248,6 +246,64 @@ describe('parseSetArg', () => {
     expect(() => parseSetArg('')).toThrow(/boş parça/)
     expect(() => parseSetArg('bufferAtr=0.1,')).toThrow(/boş parça/)
     expect(() => parseSetArg('bufferAtr')).toThrow(/anahtar=değer/)
+  })
+})
+
+describe('parseSetArg: liste ayarları', () => {
+  it("'/' ile ayrılmış öğeleri okur; boş değer boş liste; sayısal çiftlerle karışabilir", () => {
+    expect(parseSetArg('timeframes=1m/5m/15m/1h/4h')).toEqual({ timeframes: ['1m', '5m', '15m', '1h', '4h'] })
+    expect(parseSetArg('triggers=reaction/crt/breakout,minR=1')).toEqual({ triggers: ['reaction', 'crt', 'breakout'], minR: 1 })
+    expect(parseSetArg(' crtTimeframes = 1h / 4h ')).toEqual({ crtTimeframes: ['1h', '4h'] })
+    expect(parseSetArg('crtTimeframes=')).toEqual({ crtTimeframes: [] })
+    expect(parseSetArg('triggers=,minR=2')).toEqual({ triggers: [], minR: 2 })
+    expect(parseSetArg('timeframes=4h')).toEqual({ timeframes: ['4h'] })
+  })
+
+  it('bilinmeyen, boş ve tekrarlanan öğeyi ve tekrarlanan anahtarı Türkçe hata ile reddeder', () => {
+    expect(() => parseSetArg('timeframes=2h')).toThrow(/bilinmeyen öğe "2h"/)
+    expect(() => parseSetArg('timeframes=1h/1d')).toThrow(/bilinmeyen öğe "1d"/)
+    expect(() => parseSetArg('triggers=tepki')).toThrow(/bilinmeyen öğe "tepki"/)
+    expect(() => parseSetArg('triggers=reaction/reaction')).toThrow(/"reaction" birden fazla/)
+    expect(() => parseSetArg('timeframes=1h//4h')).toThrow(/boş öğe/)
+    expect(() => parseSetArg('timeframes=1h/')).toThrow(/boş öğe/)
+    expect(() => parseSetArg('timeframes=1h,timeframes=4h')).toThrow(/birden fazla/)
+  })
+})
+
+describe('controlShiftArg', () => {
+  it('verilmezse 0; sonlu ve |f| <= 0,2 değerleri kabul eder', () => {
+    expect(controlShiftArg(['--days', '3'])).toBe(0)
+    expect(controlShiftArg(['--control-shift', '0.01'])).toBe(0.01)
+    expect(controlShiftArg(['--control-shift', '-0.2'])).toBe(-0.2)
+    expect(controlShiftArg(['--control-shift', '0.2'])).toBe(0.2)
+    expect(controlShiftArg(['--control-shift', '0'])).toBe(0)
+  })
+
+  it('aralık dışı, sayı olmayan, eksik ve tekrarlanan değeri reddeder', () => {
+    expect(() => controlShiftArg(['--control-shift', '0.21'])).toThrow(/0\.2/)
+    expect(() => controlShiftArg(['--control-shift', '-0.3'])).toThrow(/0\.2/)
+    expect(() => controlShiftArg(['--control-shift', 'abc'])).toThrow(/sonlu/)
+    expect(() => controlShiftArg(['--control-shift', 'Infinity'])).toThrow(/sonlu/)
+    expect(() => controlShiftArg(['--control-shift'])).toThrow(/sonlu/)
+    expect(() => controlShiftArg(['--control-shift', '0.1', '--control-shift', '0.1'])).toThrow(/bir kez/)
+  })
+})
+
+describe('replaySignals: controlShift', () => {
+  it('0 canlı yolla aynı sinyali verir; kayma (f = -0,001) seviye fiyatlarını (1 + f) ile çarpar', async () => {
+    const src = makeSource(winTail)
+    const sourceDb = src.open()
+    const plain = await replaySignals({ sourceDb, ...base })
+    const zero = await replaySignals({ sourceDb, ...base, controlShift: 0 })
+    const shifted = await replaySignals({ sourceDb, ...base, controlShift: -0.001 })
+    sourceDb.close()
+
+    expect(zero.signals).toEqual(plain.signals)
+    expect(plain.signals).toHaveLength(1)
+    expect(shifted.signals).toHaveLength(1)
+    const price = (sg: Signal, id: string) => sg.levelsSnapshot.find(l => l.id === id)?.price
+    expect(plain.signals[0]!.levelsSnapshot.length).toBeGreaterThan(0)
+    for (const l of plain.signals[0]!.levelsSnapshot) expect(price(shifted.signals[0]!, l.id)).toBeCloseTo(l.price * 0.999, 9)
   })
 })
 
@@ -506,6 +562,131 @@ describe('reasonBreakdown', () => {
   })
 })
 
+/** Giriş 100, SL 99 (risk 1), ücret %0,05: ücret 0,1 R; planlanan net R = tp1 − 100 − 0,1. */
+const FEE = 0.05
+const rc = (p: { tp1: number; sl?: number; tf?: string; sent?: boolean; reasons?: string[]; tp1Hit?: boolean; rGross: number | null; rNet: number | null }): Signal =>
+  ({ tf: '1h', sent: false, reasons: [], tp1Hit: false, direction: 'long', entry: 100, sl: 99, ...p }) as unknown as Signal
+
+describe('tfBreakdown', () => {
+  const list = [
+    rc({ tf: '15m', sent: true, tp1: 102, tp1Hit: true, rGross: 2, rNet: 1.9 }),
+    rc({ tf: '15m', tp1: 102, rGross: -1, rNet: -1.1 }),
+    rc({ tf: '15m', sent: true, tp1: 102, rGross: null, rNet: null }), // çözülmemiş: sayılmaz
+    rc({ tf: '1h', sent: true, tp1: 101, tp1Hit: true, rGross: 1, rNet: 0.9 }),
+    rc({ tf: '1h', tp1: 103, tp1Hit: true, rGross: 3, rNet: 2.9 }),
+    rc({ tf: '1h', tp1: 101, rGross: -1, rNet: -1.1 }),
+    rc({ tf: '1m', tp1: 100.5, tp1Hit: true, rGross: 0.5, rNet: 0.4 }),
+    rc({ tf: '4h', tp1: 101, rGross: null, rNet: null }), // yalnızca çözülmemiş: satır yok
+  ]
+
+  it('TF sırası 1m → 4h; tümü ve gönderilen için elle hesaplanmış sayılar; çözülen adayı olmayan TF yok', () => {
+    const rows = tfBreakdown(list)
+    expect(rows.map(r => [r.tf, r.all.n, r.sent.n])).toEqual([['1m', 1, 0], ['15m', 2, 1], ['1h', 3, 1]])
+    const [m1, m15, h1] = rows
+    expect(m1!.all).toMatchObject({ tp1Rate: 1, ci95: null })
+    expect(m1!.all.avgGross).toBeCloseTo(0.5, 12)
+    expect(m1!.all.avgNet).toBeCloseTo(0.4, 12)
+    expect(m1!.sent).toEqual({ n: 0, tp1Rate: null, avgGross: null, avgNet: null, ci95: null })
+    expect(m15!.all.tp1Rate).toBeCloseTo(0.5, 12)
+    expect(m15!.all.avgGross).toBeCloseTo(0.5, 12)
+    expect(m15!.all.avgNet).toBeCloseTo(0.4, 12)
+    expect(m15!.all.ci95).toEqual([-1.1, 1.9]) // n=2: bootstrap ortalamaları {-1.1, 0.4, 1.9}
+    expect(m15!.sent).toMatchObject({ n: 1, tp1Rate: 1, ci95: null })
+    expect(m15!.sent.avgNet).toBeCloseTo(1.9, 12)
+    expect(h1!.all.tp1Rate).toBeCloseTo(2 / 3, 12)
+    expect(h1!.all.avgGross).toBeCloseTo(1, 12)
+    expect(h1!.all.avgNet).toBeCloseTo(0.9, 12)
+    expect(h1!.all.ci95).not.toBeNull()
+    expect(h1!.sent.avgNet).toBeCloseTo(0.9, 12)
+    expect(h1!.sent.avgGross).toBeCloseTo(1, 12)
+  })
+
+  it('boş liste: boş', () => {
+    expect(tfBreakdown([])).toEqual([])
+  })
+})
+
+describe('plannedRBreakdown', () => {
+  // tp1 → planlanan net R: 100,5 → 0,4; 100,6 → 0,5; 101 → 0,9; 101,2 → 1,1; 101,6 → 1,5; 102 → 1,9; 102,5 → 2,4; 103,1 → 3,0; 104 → 3,9.
+  const list = [
+    rc({ tp1: 100.5, rGross: -1, rNet: -1.1 }),
+    rc({ tp1: 100.6, tp1Hit: true, rGross: 0.6, rNet: 0.5 }), // alt sınır dahil: 0,5-1
+    rc({ tp1: 101, sent: true, tp1Hit: true, rGross: 1, rNet: 0.9 }),
+    rc({ tp1: 101.2, rGross: -1, rNet: -1.1 }),
+    rc({ tp1: 101.6, tp1Hit: true, rGross: 1.6, rNet: 1.5 }), // 1,5-2
+    rc({ tp1: 102, rGross: -1, rNet: -1.1 }),
+    rc({ tp1: 102.5, sent: true, tp1Hit: true, rGross: 2.5, rNet: 2.4 }),
+    rc({ tp1: 103.1, rGross: -1, rNet: -1.1 }), // kayan nokta: 2,9999999999999943 yine de >=3
+    rc({ tp1: 104, tp1Hit: true, rGross: 4, rNet: 3.9 }),
+    rc({ tp1: 105, rGross: null, rNet: null }), // çözülmemiş: sayılmaz
+  ]
+
+  it('altı aralık, sayılar ve ortalamalar elle hesaplanmış; sınır alt uçta dahil', () => {
+    const rows = plannedRBreakdown(list, FEE)
+    expect(rows.map(r => [r.label, r.n])).toEqual([['<0.5', 1], ['0.5-1', 2], ['1-1.5', 1], ['1.5-2', 2], ['2-3', 1], ['>=3', 2]])
+    const [lt, b1, , b4, , b6] = rows
+    expect(lt).toMatchObject({ tp1Rate: 0, ci95: null })
+    expect(lt!.avgNet).toBeCloseTo(-1.1, 12)
+    expect(b1!.tp1Rate).toBe(1)
+    expect(b1!.avgGross).toBeCloseTo(0.8, 12)
+    expect(b1!.avgNet).toBeCloseTo(0.7, 12)
+    expect(b1!.ci95![0]).toBeCloseTo(0.5, 12) // n=2: ortalamalar {0,5; 0,7; 0,9}
+    expect(b1!.ci95![1]).toBeCloseTo(0.9, 12)
+    expect(b4!.tp1Rate).toBeCloseTo(0.5, 12)
+    expect(b4!.avgGross).toBeCloseTo(0.3, 12)
+    expect(b4!.avgNet).toBeCloseTo(0.2, 12)
+    expect(b6!.tp1Rate).toBeCloseTo(0.5, 12)
+    expect(b6!.avgGross).toBeCloseTo(1.5, 12)
+    expect(b6!.avgNet).toBeCloseTo(1.4, 12)
+  })
+
+  it('ücret planlanan R\'yi düşürür; boş aralık da satır olur; riski 0 olan atlanır', () => {
+    const free = plannedRBreakdown(list, 0) // ücretsiz: 100,5 → 0,5 (0,5-1), 101 → 1,0 (1-1,5), 102 → 2,0 (2-3)
+    expect(free.map(r => r.n)).toEqual([0, 2, 2, 1, 2, 2])
+    const rows = plannedRBreakdown([rc({ tp1: 101, rGross: 1, rNet: 0.9, sl: 100 })], FEE) // giriş = SL → sonsuz
+    expect(rows.map(r => r.n)).toEqual([0, 0, 0, 0, 0, 0])
+    expect(rows[0]).toEqual({ label: '<0.5', n: 0, tp1Rate: null, avgGross: null, avgNet: null, ci95: null })
+  })
+})
+
+describe('minRSimulation', () => {
+  const list = [
+    rc({ tp1: 100.5, sent: true, rGross: -1, rNet: -1.1 }), // 0,4: hiçbir eşiği geçmez
+    rc({ tp1: 101, reasons: ['filtered'], tp1Hit: true, rGross: 1, rNet: 0.9 }), // 0,9
+    rc({ tp1: 101.1, reasons: ['dedup'], tp1Hit: true, rGross: 1.1, rNet: 1.0 }), // 1,0: kayan nokta payıyla eşiğe dahil
+    rc({ tp1: 101.3, reasons: ['conflict'], tp1Hit: true, rGross: 1.3, rNet: 1.2 }), // 1,2
+    rc({ tp1: 102.5, reasons: ['filtered', 'dedup'], rGross: -1, rNet: -1.1 }), // 2,4
+    rc({ tp1: 104, reasons: ['low_score'], tp1Hit: true, rGross: 4, rNet: 3.9 }), // dışlanır
+    rc({ tp1: 104, reasons: ['filtered', 'low_score'], tp1Hit: true, rGross: 4, rNet: 3.9 }), // dışlanır
+    rc({ tp1: 104, reasons: ['sl_too_wide'], tp1Hit: true, rGross: 4, rNet: 3.9 }), // dışlanır
+    rc({ tp1: 100, reasons: ['no_target'], rGross: null, rNet: null }),
+    rc({ tp1: 104, reasons: ['data_gap'], tp1Hit: true, rGross: 4, rNet: 3.9 }), // dışlanır
+    rc({ tp1: 104, reasons: ['filtered'], rGross: null, rNet: null }), // çözülmemiş
+  ]
+
+  it('varsayılan eşikler 0,5 / 1 / 1,5; elle hesaplanmış n, gün başına, TP1 %, brüt/net R', () => {
+    const rows = minRSimulation(list, FEE, 2)
+    expect(rows.map(r => [r.minR, r.n, r.perDay])).toEqual([[0.5, 4, 2], [1, 3, 1.5], [1.5, 1, 0.5]])
+    const [a, b, c] = rows
+    expect(a!.tp1Rate).toBeCloseTo(0.75, 12) // 0,9 / 1,0 / 1,2 / 2,4 → üç kazanan
+    expect(a!.avgGross).toBeCloseTo((1 + 1.1 + 1.3 - 1) / 4, 12)
+    expect(a!.avgNet).toBeCloseTo((0.9 + 1.0 + 1.2 - 1.1) / 4, 12)
+    expect(a!.ci95).not.toBeNull()
+    expect(b!.tp1Rate).toBeCloseTo(2 / 3, 12)
+    expect(b!.avgGross).toBeCloseTo((1.1 + 1.3 - 1) / 3, 12)
+    expect(b!.avgNet).toBeCloseTo((1.0 + 1.2 - 1.1) / 3, 12)
+    expect(c).toMatchObject({ n: 1, tp1Rate: 0, ci95: null })
+    expect(c!.avgGross).toBeCloseTo(-1, 12)
+    expect(c!.avgNet).toBeCloseTo(-1.1, 12)
+  })
+
+  it('özel eşik ve boş sonuç', () => {
+    expect(minRSimulation(list, FEE, 2, [2]).map(r => [r.minR, r.n])).toEqual([[2, 1]])
+    expect(minRSimulation(list, FEE, 2, [5])).toEqual([{ minR: 5, perDay: 0, n: 0, tp1Rate: null, avgGross: null, avgNet: null, ci95: null }])
+    expect(minRSimulation([], FEE, 2).map(r => r.n)).toEqual([0, 0, 0])
+  })
+})
+
 describe('replayWindow', () => {
   const D0 = Date.UTC(2026, 0, 1)
   const END = D0 + 10 * DAY
@@ -533,7 +714,7 @@ describe('replayWindow', () => {
 describe('deneme günlüğü', () => {
   const entry = (paramHash: string): TrialEntry => ({
     runAt: '2026-12-05T10:00:00.000Z', fromTs: 1, toTs: 2, days: 14, endDaysAgo: 30, commit: 'abc1234', dirty: false,
-    paramHash, sent: 5, resolved: 4, avgNet: 0.25, ci95: [-0.5, 0.9], breakEvenFeePct: 0.04, overrides: null,
+    paramHash, sent: 5, resolved: 4, avgNet: 0.25, ci95: [-0.5, 0.9], breakEvenFeePct: 0.04, overrides: null, controlShift: 0.01,
   })
 
   it('klasörü açar, satır ekler; aynı paramHash ve toplam satırı sayar', () => {

@@ -1,7 +1,9 @@
 import type { Level, LevelFamily } from './types.ts'
 
-export type SignalTf = '15m' | '1h' | '4h'
-export type Trigger = 'reaction' | 'crt' | 'breakout'
+export const SIGNAL_TFS = ['1m', '5m', '15m', '1h', '4h'] as const
+export const TRIGGERS = ['reaction', 'crt', 'breakout'] as const
+export type SignalTf = typeof SIGNAL_TFS[number]
+export type Trigger = typeof TRIGGERS[number]
 export type Direction = 'long' | 'short'
 export type Reason = 'no_target' | 'sl_too_wide' | 'conflict' | 'filtered' | 'dedup' | 'low_score' | 'data_gap'
 export type SignalState = 'open' | 'tp1' | 'tp2' | 'be' | 'sl' | 'timeout' | 'ambiguous'

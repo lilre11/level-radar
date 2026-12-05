@@ -11,7 +11,7 @@ import {
 describe('sinyal ayarları', () => {
   it('varsayılanlar', () => {
     expect(DEFAULT_SIGNAL_SETTINGS).toEqual({
-      timeframes: ['15m', '1h', '4h'], crtTimeframes: ['1h', '4h'], bufferAtr: 0.25, minSlAtr: 0.3, maxSlPct: 0.03,
+      triggers: ['reaction'], timeframes: ['15m', '1h', '4h'], crtTimeframes: ['1h', '4h'], bufferAtr: 0.25, minSlAtr: 0.3, maxSlPct: 0.03,
       minR: 1.5, minScore: 50, dedupHours: 4, timeoutBars: 48, breakoutAcceptBars: 2, breakoutRetestTo: 14,
       breakoutBufferPct: 0.001,
     })
@@ -58,6 +58,14 @@ describe('sinyal ayarları', () => {
     expect(v1b).toBe(v1)
     expect(v2).toBe(v1 + 1)
     expect(JSON.parse(getParamVersion(db, v2)!).signal.minR).toBe(2)
+  })
+
+  it('currentParamVersion: etkin tetikler (triggers) sürüme girer', () => {
+    const db = openDb(':memory:')
+    const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
+    const v2 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, { ...DEFAULT_SIGNAL_SETTINGS, triggers: ['reaction', 'crt', 'breakout'] }, 2000)
+    expect(v2).toBe(v1 + 1)
+    expect(JSON.parse(getParamVersion(db, v1)!).signal.triggers).toEqual(['reaction'])
   })
 
   it('currentParamVersion: ücret (feePct) ve net-R işareti sürüme girer; eşit ücret aynı sürüm', () => {

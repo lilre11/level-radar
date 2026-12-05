@@ -21,8 +21,8 @@ import type { Snapshot } from './snapshot.ts'
 import { crtHit, crtStep, detectReaction } from './triggers.ts'
 import type { CrtState, TriggerHit } from './triggers.ts'
 
-const TF_MS: Record<SignalTf, number> = { '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
-const TF_ORDER: SignalTf[] = ['15m', '1h', '4h']
+const TF_MS: Record<SignalTf, number> = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
+const TF_ORDER: SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
 const TRIGGER_TR: Record<Trigger, string> = { reaction: 'tepki', crt: 'CRT', breakout: 'kırılım' }
 const LIVE_MAX_DELAY_MS = 60_000
 const ATR_BARS = 100 // tetik dahil
@@ -47,10 +47,16 @@ interface BarCtx {
   feePct: number // taraf başına ücret %; minR filtresi net R'ye uygulanır
 }
 
-interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; now?: () => number }
+/** levelShift: yalnızca replay'in kontrol denemesi için (bkz. snapshotAt); canlıda verilmez. */
+interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; now?: () => number; levelShift?: number }
+
+/** Tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır; kapalı tetiklerin TF'leri değerlendirilmez. */
+const reactionOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('reaction') && ss.timeframes.includes(tf)
+const breakoutOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('breakout') && ss.timeframes.includes(tf)
+const crtOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('crt') && ss.crtTimeframes.includes(tf)
 
 const allTfs = (ss: SignalSettings): SignalTf[] =>
-  TF_ORDER.filter(tf => ss.timeframes.includes(tf) || ss.crtTimeframes.includes(tf))
+  TF_ORDER.filter(tf => reactionOn(ss, tf) || breakoutOn(ss, tf) || crtOn(ss, tf))
 
 /** Spec §10: TF kapanışlarında tetikleri değerlendirir, her adayı saklar ve 'signal:new' yayınlar. */
 export class SignalEngine {
@@ -58,6 +64,7 @@ export class SignalEngine {
   private readonly bus: Bus
   private readonly levels: LevelEngine
   private readonly now: () => number
+  private readonly levelShift: number
   private readonly instruments = new Map<string, InstrumentInfo>()
   private readonly states = new Map<string, TfState>()
   private unsubs: Array<() => void> = []
@@ -67,6 +74,7 @@ export class SignalEngine {
     this.bus = d.bus
     this.levels = d.levels
     this.now = d.now ?? Date.now
+    this.levelShift = d.levelShift ?? 0
     for (const inst of d.instruments) this.instruments.set(inst.instId, inst)
   }
 
@@ -79,7 +87,7 @@ export class SignalEngine {
       for (const tf of allTfs(ss)) {
         // son kapanmış TF mumunun bitişi (isBucketComplete ile aynı ölçüt)
         const boundary = tfStart(last + MIN, tf)
-        this.states.set(`${symbol}|${tf}`, this.rebuild(symbol, tf, boundary, ss.crtTimeframes.includes(tf)))
+        this.states.set(`${symbol}|${tf}`, this.rebuild(symbol, tf, boundary, crtOn(ss, tf)))
       }
     }
   }
@@ -131,7 +139,7 @@ export class SignalEngine {
     const bars = queryTfCandles(this.db, symbol, tf, end - ATR_BARS * tfMs, end)
     const bar = bars.at(-1)
     if (!bar || bar.ts !== openTs) return []
-    const withCrt = ss.crtTimeframes.includes(tf)
+    const withCrt = crtOn(ss, tf)
     // Süreksizlik (ilk mum ya da REST ile olay yayınlanmadan dolan aralık): CRT geçmişten yeniden kurulur, kurulumlar düşer.
     const base = !prev || openTs !== prev.lastOpen + tfMs ? this.rebuild(symbol, tf, openTs, withCrt) : prev
     let { crt, book } = base
@@ -139,19 +147,18 @@ export class SignalEngine {
     const atr = atrWilder(bars, 14)
     const tolTf = zoneTolerance(bar.c, atr, ls.confluencePct, ls.atrMult)
     const snap = snapshotAt({
-      db: this.db, symbol, inst, tracker: this.levels.trackerFor(symbol), deep: this.levels.deepFor(symbol), settings: ls,
+      db: this.db, symbol, inst, tracker: this.levels.trackerFor(symbol), deep: this.levels.deepFor(symbol), settings: ls, levelShift: this.levelShift,
     }, openTs, end)
-    const reactionTf = ss.timeframes.includes(tf)
 
     const hits: TriggerHit[] = []
-    if (reactionTf) hits.push(...detectReaction(bar, snap.zones, tolTf))
+    if (reactionOn(ss, tf)) hits.push(...detectReaction(bar, snap.zones, tolTf))
     if (withCrt) {
       const r = crtStep(crt, bar)
       crt = r.state
       const h = r.sweep ? crtHit(r.sweep, bar, snap.zones, tolTf) : null
       if (h) hits.push(h)
     }
-    if (reactionTf) {
+    if (breakoutOn(ss, tf)) {
       // spec §10.2(c): VWAP üyeleri hariç
       const r = breakoutStep(book, bar, snap.staticZones, tolTf)
       book = r.book

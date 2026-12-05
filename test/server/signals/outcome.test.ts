@@ -286,6 +286,20 @@ describe('OutcomeTracker — LONG', () => {
     expect(listSignalUpdates(t.db, id).at(-1)).toMatchObject({ ts: DEADLINE, state: 'timeout', price: 102 })
   })
 
+  it('1m sinyal: 48 bir dakikalık mum dolunca zaman aşımı', async () => {
+    const t = setup()
+    const id = t.add(mk({ tf: '1m' }))
+    t.flat(0, 47, 101)
+    await t.tracker.resolveAll()
+    expect(getSignal(t.db, id)).toMatchObject({ state: 'open', lastCheckedTs: at(46) })
+    t.put(47, { o: 101, h: 103, l: 101, c: 102 })
+    t.put(48, { l: 90 }) // süre dışı: taranmaz
+    await t.tracker.resolveAll()
+    const s = getSignal(t.db, id)!
+    expect(s).toMatchObject({ state: 'timeout', tp1Hit: false, resolvedAt: T0 + 48 * MIN, lastCheckedTs: at(47) })
+    expect(s.rGross).toBeCloseTo(0.4, 12)
+  })
+
   it('zaman aşımı TP1 sonrası: 0,5·R1 + 0,5·R(kapanış)', async () => {
     const t = setup()
     const id = t.add(mk())

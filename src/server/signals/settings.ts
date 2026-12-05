@@ -1,10 +1,12 @@
 import type { DatabaseSync } from 'node:sqlite'
-import type { SignalTf } from '../../shared/signals.ts'
+import type { SignalTf, Trigger } from '../../shared/signals.ts'
 import { kvGet, kvSet } from '../db/kv.ts'
 import { upsertParamVersion } from '../db/signals.ts'
 import type { LevelSettings } from '../levels/engine.ts'
 
 export interface SignalSettings {
+  /** Etkin tetikler; CRT ve kırılım varsayılanda kapalı (seçilebilir kalır). */
+  triggers: Trigger[]
   timeframes: SignalTf[]
   crtTimeframes: SignalTf[]
   bufferAtr: number
@@ -20,6 +22,7 @@ export interface SignalSettings {
 }
 
 export const DEFAULT_SIGNAL_SETTINGS: SignalSettings = {
+  triggers: ['reaction'],
   timeframes: ['15m', '1h', '4h'],
   crtTimeframes: ['1h', '4h'],
   bufferAtr: 0.25,

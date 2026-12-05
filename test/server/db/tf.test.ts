@@ -16,7 +16,7 @@ describe('queryTfCandles', () => {
   const from = start
   const to = start + days * DAY
 
-  for (const tf of ['15m', '1h', '4h', '6h', '1d', '1w', '1M'] as const) {
+  for (const tf of ['5m', '15m', '1h', '4h', '6h', '1d', '1w', '1M'] as const) {
     it(`${tf}: aggregate(getCandles) ile birebir aynı`, () => {
       expect(queryTfCandles(db, S, tf, from, to)).toEqual(aggregate(getCandles(db, S, from, to), tf))
     })

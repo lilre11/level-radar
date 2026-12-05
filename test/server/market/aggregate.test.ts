@@ -13,6 +13,14 @@ describe('aggregate', () => {
     ])
   })
 
+  it('1m mumları 5 dakikaya hizalı 5m kovalarına birleştirir (yarım ilk kova dahil)', () => {
+    const cs = makeCandles(t0 + 3 * MIN, 7, i => ({ o: 100 + i, h: 101 + i, l: 99 + i, c: 100.5 + i }))
+    const out = aggregate(cs, '5m')
+    expect(out.map(k => k.ts)).toEqual([t0, t0 + 5 * MIN])
+    expect(out[1]).toEqual({ ts: t0 + 5 * MIN, o: 102, h: 107, l: 101, c: 106.5, volCoin: 5, volQuote: 5, takerBuyCoin: null, takerCoverage: null })
+    expect(out[0]!.volCoin).toBe(2)
+  })
+
   it('yarım kovayı da dahil eder ve artan sıralar', () => {
     const out = aggregate(makeCandles(t0, 20), '15m')
     expect(out.map(k => k.ts)).toEqual([t0, t0 + 15 * MIN])

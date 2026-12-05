@@ -150,7 +150,7 @@ describe('GET /api/candles', () => {
   it.each([
     `symbol=XXX&tf=1h`,
     `symbol=${BTC}&tf=2h`,
-    `symbol=${BTC}&tf=1m`,
+    `symbol=${BTC}&tf=3m`,
     `symbol=${BTC}&tf=1h&limit=0`,
     `symbol=${BTC}&tf=1h&limit=1501`,
     `symbol=${BTC}&tf=1h&limit=abc`,

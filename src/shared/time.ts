@@ -6,6 +6,7 @@ export const DAY = 24 * HOUR
 
 const FIXED_SIZE: Record<Exclude<Tf, '1w' | '1M'>, number> = {
   '1m': MIN,
+  '5m': 5 * MIN,
   '15m': 15 * MIN,
   '1h': HOUR,
   '4h': 4 * HOUR,

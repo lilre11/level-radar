@@ -1,4 +1,4 @@
-// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--set bufferAtr=0.5,minSlAtr=0.4] [--all]
+// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--set bufferAtr=0.5,timeframes=1m/5m/15m] [--control-shift 0.01] [--all]
 // DB_PATH kaynağını SALT OKUNUR açar; geçmiş 1m mumları sırayla gerçek seviye/sinyal/sonuç motorlarından
 // geçirir (ayrı bellek DB'sinde, Telegram yok) ve üretilecek sinyalleri ve sonuçlarını listeler.
 import { createHash } from 'node:crypto'
@@ -19,11 +19,14 @@ import { deepCheckedKey } from '../src/server/levels/deep.ts'
 import { LevelEngine } from '../src/server/levels/engine.ts'
 import { SignalEngine } from '../src/server/signals/engine.ts'
 import { OutcomeTracker } from '../src/server/signals/outcome.ts'
-import { DEFAULT_SIGNAL_SETTINGS, currentParamVersion, loadSignalSettings } from '../src/server/signals/settings.ts'
+import { netR, rMultiple } from '../src/server/signals/plan.ts'
+import { gte } from '../src/server/signals/num.ts'
+import { DEFAULT_SIGNAL_SETTINGS, currentParamVersion, loadPositionSettings, loadSignalSettings } from '../src/server/signals/settings.ts'
 import type { SignalSettings } from '../src/server/signals/settings.ts'
 import { DAY, HOUR, MIN } from '../src/shared/time.ts'
 import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
-import type { Signal } from '../src/shared/signals.ts'
+import { SIGNAL_TFS, TRIGGERS } from '../src/shared/signals.ts'
+import type { Reason, Signal, SignalTf } from '../src/shared/signals.ts'
 
 export interface ReplayOptions {
   /** Salt okunur kullanılır; asla yazılmaz. */
@@ -38,6 +41,8 @@ export interface ReplayOptions {
   rest?: OkxRest
   /** Kaynaktaki `signalSettings` üzerine yalnızca geçici DB'de yazılır (ayar denemesi); kaynak değişmez. */
   signalOverrides?: Partial<SignalSettings>
+  /** Kontrol denemesi: her seviyenin fiyatı (1 + controlShift) ile çarpılır (bkz. snapshotAt); yoksa 0. */
+  controlShift?: number
 }
 
 const WARM_CHUNK_MS = 30 * DAY
@@ -150,7 +155,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     let now = o.fromTs
     const bus = new Bus()
     const levels = new ReplayLevelEngine({ db, bus, instruments: o.symbols, now: () => now })
-    const engine = new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now })
+    const engine = new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now, levelShift: o.controlShift })
     const outcome = new OutcomeTracker({ db, bus, rest: o.rest ?? noRest })
     levels.init() // canlı açılışla aynı: profiller + ilk seviye hesabı
     levels.start() // seviye motoru sinyal motorundan önce dinler
@@ -205,10 +210,30 @@ const counts = (xs: string[]) => {
 const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(3) : '-')
 
 const NUMERIC_SIGNAL_KEYS = Object.entries(DEFAULT_SIGNAL_SETTINGS).filter(([, v]) => typeof v === 'number').map(([k]) => k)
+/** Varsayılanı dizi olan ayarlar ve her birinin izin verilen öğeleri. */
+const LIST_SIGNAL_KEYS: Record<string, readonly string[]> = {
+  timeframes: SIGNAL_TFS, crtTimeframes: SIGNAL_TFS, triggers: TRIGGERS,
+}
 
-/** `--set` değeri: virgülle ayrılmış anahtar=sayı çiftleri; yalnızca sayısal sinyal ayarları (zaman dilimi listeleri değil). */
+/** Liste değeri: '/' ile ayrılmış öğeler (örn. 1m/5m/15m); boş değer boş liste. Bilinmeyen, boş ve tekrarlanan öğe hata verir. */
+function parseListValue(key: string, val: string): string[] {
+  if (val === '') return []
+  const allowed = LIST_SIGNAL_KEYS[key]!
+  const items = val.split('/').map(x => x.trim())
+  for (const [i, item] of items.entries()) {
+    if (item === '') throw new Error(`--set: "${key}" için boş öğe var (öğeleri / ile ayır, örn. ${allowed.slice(0, 2).join('/')}): "${val}"`)
+    if (!allowed.includes(item)) throw new Error(`--set: "${key}" için bilinmeyen öğe "${item}" (geçerli: ${allowed.join(', ')})`)
+    if (items.indexOf(item) !== i) throw new Error(`--set: "${key}" için "${item}" birden fazla kez verildi`)
+  }
+  return items
+}
+
+/**
+ * `--set` değeri: virgülle ayrılmış anahtar=değer çiftleri. Sayısal ayarlar sayı alır; liste ayarları (timeframes,
+ * crtTimeframes, triggers) '/' ile ayrılmış öğeler alır (örn. timeframes=1m/5m/15m/1h/4h; boş değer = boş liste).
+ */
 export function parseSetArg(raw: string): Partial<SignalSettings> {
-  const out: Record<string, number> = {}
+  const out: Record<string, number | string[]> = {}
   for (const part of raw.split(',')) {
     const p = part.trim()
     if (p === '') throw new Error(`--set: boş parça var (biçim: anahtar=değer,anahtar=değer): "${raw}"`)
@@ -216,8 +241,13 @@ export function parseSetArg(raw: string): Partial<SignalSettings> {
     const key = (eq < 0 ? p : p.slice(0, eq)).trim()
     const val = eq < 0 ? '' : p.slice(eq + 1).trim()
     if (eq < 0) throw new Error(`--set: "${p}" anahtar=değer biçiminde olmalı`)
-    if (!NUMERIC_SIGNAL_KEYS.includes(key)) throw new Error(`--set: bilinmeyen ya da sayısal olmayan ayar "${key}" (geçerli: ${NUMERIC_SIGNAL_KEYS.join(', ')})`)
+    const isList = Object.hasOwn(LIST_SIGNAL_KEYS, key)
+    if (!isList && !NUMERIC_SIGNAL_KEYS.includes(key)) throw new Error(`--set: bilinmeyen ayar "${key}" (geçerli: ${[...NUMERIC_SIGNAL_KEYS, ...Object.keys(LIST_SIGNAL_KEYS)].join(', ')})`)
     if (Object.hasOwn(out, key)) throw new Error(`--set: "${key}" birden fazla kez verildi`)
+    if (isList) {
+      out[key] = parseListValue(key, val)
+      continue
+    }
     const v = val === '' ? NaN : Number(val)
     if (!Number.isFinite(v)) throw new Error(`--set: "${key}" için değer sonlu bir sayı olmalı: "${val}"`)
     out[key] = v
@@ -231,7 +261,7 @@ function setArg(args: string[]): Partial<SignalSettings> | undefined {
   if (i < 0) return undefined
   if (args.indexOf('--set', i + 1) >= 0) throw new Error('--set yalnızca bir kez verilebilir (birden çok ayarı virgülle ayır)')
   const raw = args[i + 1]
-  if (raw === undefined) throw new Error('--set bir değer ister (örn. --set bufferAtr=0.5,minSlAtr=0.4)')
+  if (raw === undefined) throw new Error('--set bir değer ister (örn. --set bufferAtr=0.5,timeframes=1m/5m/15m)')
   return parseSetArg(raw)
 }
 
@@ -242,6 +272,17 @@ function numArg(args: string[], name: string, fallback: number, allowZero = fals
   const raw = args[i + 1]
   const v = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
   if (!Number.isFinite(v) || (allowZero ? v < 0 : v <= 0)) throw new Error(`${name} ${allowZero ? 'negatif olmayan' : 'pozitif'} bir sayı olmalı`)
+  return v
+}
+
+/** `--control-shift f`: kontrol denemesinde seviyelerin göreli kayması; sonlu ve |f| <= 0,2; verilmemişse 0. */
+export function controlShiftArg(args: string[]): number {
+  const i = args.indexOf('--control-shift')
+  if (i < 0) return 0
+  if (args.indexOf('--control-shift', i + 1) >= 0) throw new Error('--control-shift yalnızca bir kez verilebilir')
+  const raw = args[i + 1]
+  const v = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
+  if (!Number.isFinite(v) || Math.abs(v) > 0.2) throw new Error('--control-shift sonlu bir sayı olmalı ve |f| <= 0.2 (örn. --control-shift 0.01)')
   return v
 }
 
@@ -365,6 +406,90 @@ export function reasonBreakdown(signals: Signal[]): ReasonRow[] {
   return rows.sort((a, b) => rank(a) - rank(b) || b.n - a.n || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }
 
+/** Bir grubun çözülmüş adayları (rNet dolu) için ortak özet. */
+export interface GroupStats {
+  n: number
+  tp1Rate: number | null
+  avgGross: number | null
+  avgNet: number | null
+  ci95: [number, number] | null
+}
+
+function groupStats(resolved: Signal[]): GroupStats {
+  const n = resolved.length
+  if (n === 0) return { n, tp1Rate: null, avgGross: null, avgNet: null, ci95: null }
+  const nets = resolved.map(s => s.rNet!)
+  return {
+    n,
+    tp1Rate: resolved.filter(s => s.tp1Hit).length / n,
+    avgGross: mean(resolved.map(s => s.rGross!)),
+    avgNet: mean(nets),
+    ci95: n < 2 ? null : bootstrapCi95(nets),
+  }
+}
+
+export interface TfRow { tf: SignalTf; all: GroupStats; sent: GroupStats }
+
+/** Sinyal zaman dilimine göre: çözülmüş tüm adaylar ve yalnızca gönderilenler. Çözülmüş adayı olmayan TF atlanır; sıra 1m → 4h. */
+export function tfBreakdown(signals: Signal[]): TfRow[] {
+  const resolved = signals.filter(s => s.rNet !== null)
+  return SIGNAL_TFS
+    .map(tf => {
+      const g = resolved.filter(s => s.tf === tf)
+      return { tf, all: groupStats(g), sent: groupStats(g.filter(s => s.sent)) }
+    })
+    .filter(r => r.all.n > 0)
+}
+
+/** TP1'e planlanan net R (motorun minR filtresindeki değerle aynı: netR(rMultiple(...tp1), giriş, SL, ücret)). */
+const plannedNetR = (s: Signal, feePct: number): number => netR(rMultiple(s.direction, s.entry, s.sl, s.tp1), s.entry, s.sl, feePct)
+
+/** Alt sınır dahil, üst sınır hariç; null = açık uç. Karşılaştırma motorun minR süzgecindeki gte ile aynı kayan nokta payını kullanır. */
+const PLANNED_R_BUCKETS: Array<{ label: string; lo: number | null; hi: number | null }> = [
+  { label: '<0.5', lo: null, hi: 0.5 },
+  { label: '0.5-1', lo: 0.5, hi: 1 },
+  { label: '1-1.5', lo: 1, hi: 1.5 },
+  { label: '1.5-2', lo: 1.5, hi: 2 },
+  { label: '2-3', lo: 2, hi: 3 },
+  { label: '>=3', lo: 3, hi: null },
+]
+
+export interface PlannedRRow extends GroupStats { label: string }
+
+/**
+ * Çözülmüş tüm adayları (gönderilen/gönderilmeyen) TP1'e planlanan net R aralığına göre gruplar; boş aralıklar da satır olur.
+ * Riski 0 olan (planlanan R'si sonlu olmayan) adaylar atlanır.
+ */
+export function plannedRBreakdown(signals: Signal[], feePct: number): PlannedRRow[] {
+  const planned = signals.filter(s => s.rNet !== null).map(s => ({ s, r: plannedNetR(s, feePct) })).filter(x => Number.isFinite(x.r))
+  return PLANNED_R_BUCKETS.map(b => ({
+    label: b.label,
+    ...groupStats(planned.filter(x => (b.lo === null || gte(x.r, b.lo)) && (b.hi === null || !gte(x.r, b.hi))).map(x => x.s)),
+  }))
+}
+
+export const MIN_R_THRESHOLDS = [0.5, 1.0, 1.5]
+/** minR benzetiminde baştan elenen adaylar: bu nedenlerden biri varsa minR'den bağımsız gönderilemezdi. */
+const MIN_R_SIM_EXCLUDED: Reason[] = ['no_target', 'sl_too_wide', 'data_gap', 'low_score']
+
+export interface MinRRow extends GroupStats { minR: number; perDay: number }
+
+/**
+ * YAKLAŞIK minR benzetimi: uygun = çözülmüş ve nedenleri arasında no_target / sl_too_wide / data_gap / low_score olmayan adaylar;
+ * benzetimde gönderilen = uygun ve planlanan net R >= eşik. Çakışma ve tekrar (dedup) kuralları yok sayılır: o kurallar
+ * gönderilmiş sinyallere bağlı olduğundan farklı eşikte farklı sonuç verirdi; bu yüzden gerçek bir yeniden oynatma değildir.
+ */
+export function minRSimulation(signals: Signal[], feePct: number, days: number, thresholds: number[] = MIN_R_THRESHOLDS): MinRRow[] {
+  const eligible = signals
+    .filter(s => s.rNet !== null && !s.reasons.some(r => MIN_R_SIM_EXCLUDED.includes(r)))
+    .map(s => ({ s, r: plannedNetR(s, feePct) }))
+    .filter(x => Number.isFinite(x.r))
+  return thresholds.map(minR => {
+    const g = eligible.filter(x => gte(x.r, minR)).map(x => x.s)
+    return { minR, perDay: g.length / days, ...groupStats(g) }
+  })
+}
+
 // ---- Deneme günlüğü ----
 
 export const TRIALS_PATH_DEFAULT = 'data/logs/replay-trials.jsonl'
@@ -385,6 +510,8 @@ export interface TrialEntry {
   breakEvenFeePct: number | null
   /** `--set` ile verilen ayar geçersiz kılmaları; yoksa null. */
   overrides: Partial<SignalSettings> | null
+  /** `--control-shift` değeri (kontrol denemesi); yoksa 0. */
+  controlShift: number
 }
 
 /** Kullanılan ayar sürümü JSON'larının (sıralı, '\n' ile birleşik) sha256'sının ilk 12 hex karakteri. */
@@ -418,7 +545,19 @@ function gitOut(args: string[]): string | null {
 
 const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3).replace(/^-(0\.0+)$/, '$1')) // kayan nokta artığı '-0.000' basılmasın
 
-export function printReport(signals: Signal[], all: boolean, days: number): void {
+/** Başlık + satırlar; ilk sütun sola, diğerleri sağa hizalı. */
+function printTable(header: string[], body: string[][]): void {
+  const widths = header.map((h, i) => Math.max(h.length, ...body.map(row => row[i]!.length)))
+  const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join('  ')
+  console.log(line(header))
+  for (const row of body) console.log(line(row))
+}
+
+const ciText = (ci: [number, number] | null) => (ci ? `[${ci[0].toFixed(3)}, ${ci[1].toFixed(3)}]` : '-')
+const pctText = (x: number | null) => (x === null ? '-' : (x * 100).toFixed(1))
+const groupCells = (g: GroupStats) => [String(g.n), pctText(g.tp1Rate), f3(g.avgGross), f3(g.avgNet), ciText(g.ci95)]
+
+export function printReport(signals: Signal[], all: boolean, days: number, feePct: number): void {
   const sent = signals.filter(s => s.sent)
   const unsent = signals.filter(s => !s.sent)
   console.log('\nzaman (TSİ)       sembol          tf   tetik     yön    giriş      SL         TP1        TP2        puan  gönderildi  durum      netR')
@@ -443,16 +582,21 @@ export function printReport(signals: Signal[], all: boolean, days: number): void
   console.log(`ortalama net R %95 güven aralığı (bootstrap): ${st.ci95 ? `[${st.ci95[0].toFixed(3)}, ${st.ci95[1].toFixed(3)}]` : 'yok (n < 2)'}`)
   console.log(`başa baş ücret (işlem başına tek yön): ${st.breakEvenFeePct === null ? 'yok (brüt ortalama ≤ 0 ya da riski 0 olan sinyal var)' : `%${st.breakEvenFeePct.toFixed(4)}`}`)
   console.log('\nelenme nedenine göre sonuçlar (tüm adaylar; her aday bir kez, ilk nedeniyle)')
-  const header = ['neden', 'aday', 'çözülen', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık']
-  const body = reasonBreakdown(signals).map(r => [
-    r.key, String(r.n), String(r.resolved), r.tp1Rate === null ? '-' : (r.tp1Rate * 100).toFixed(1),
-    f3(r.avgGross), f3(r.avgNet), r.ci95 ? `[${r.ci95[0].toFixed(3)}, ${r.ci95[1].toFixed(3)}]` : '-',
-  ])
-  const widths = header.map((h, i) => Math.max(h.length, ...body.map(row => row[i]!.length)))
-  const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join('  ')
-  console.log(line(header))
-  for (const row of body) console.log(line(row))
+  printTable(
+    ['neden', 'aday', 'çözülen', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık'],
+    reasonBreakdown(signals).map(r => [r.key, String(r.n), String(r.resolved), pctText(r.tp1Rate), f3(r.avgGross), f3(r.avgNet), ciText(r.ci95)]),
+  )
   console.log('not: no_target ve data_gap adayları hiç çözülmez (çözülemez); çözülen sütunu 0 görünür.')
+  const groupHeader = ['n', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık']
+  console.log('\nsinyal zaman dilimine göre sonuçlar (yalnızca çözülmüş adaylar; "tümü" gönderilen ve gönderilmeyenleri kapsar)')
+  printTable(['tf / küme', ...groupHeader], tfBreakdown(signals).flatMap(r => [[`${r.tf} tümü`, ...groupCells(r.all)], [`${r.tf} gönderilen`, ...groupCells(r.sent)]]))
+  console.log(`\nTP1'e planlanan net R aralığına göre sonuçlar (çözülmüş tüm adaylar; planlanan = ücret %${feePct} taraf başına)`)
+  printTable(['planlanan net R', ...groupHeader], plannedRBreakdown(signals, feePct).map(r => [r.label, ...groupCells(r)]))
+  console.log('\nminR benzetimi (yaklaşık: çakışma ve tekrar kuralları yok sayılır; uygun = çözülmüş ve no_target/sl_too_wide/data_gap/low_score dışı)')
+  printTable(['minR', 'n', 'n/gün', ...groupHeader.slice(1)], minRSimulation(signals, feePct, days).map(r => {
+    const [n, ...rest] = groupCells(r)
+    return [r.minR.toFixed(1), n!, r.perDay.toFixed(2), ...rest]
+  }))
 }
 
 async function main(): Promise<void> {
@@ -461,6 +605,7 @@ async function main(): Promise<void> {
   const warmDays = numArg(args, '--warm-days', 400) // nPOC en çok 365 gün geriye bakar
   const endDaysAgo = numArg(args, '--end-days-ago', 0, true) // son N gün dışarıda kalır (ayar denemeleri için)
   const overrides = setArg(args)
+  const controlShift = controlShiftArg(args)
   const dbPath = process.env.DB_PATH ?? 'data/radar.db'
   const sourceDb = new DatabaseSync(dbPath, { readOnly: true })
   try {
@@ -475,13 +620,13 @@ async function main(): Promise<void> {
     if (lasts.includes(null) || firsts.includes(null)) throw new Error('kaynakta 1m mum yok')
     const { fromTs, toTs, coveredDays } = replayWindow({ lasts: lasts as number[], firsts: firsts as number[], days, endDaysAgo })
     if (coveredDays < days) console.log(`uyarı: ${days} gün istendi, kaynakta ${coveredDays.toFixed(1)} gün var`)
-    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}${overrides ? `  ayar: ${Object.entries(overrides).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
+    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}${overrides ? `  ayar: ${Object.entries(overrides).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`).join(' ')}` : ''}${controlShift !== 0 ? `  KONTROL: seviyeler ×${(1 + controlShift).toFixed(4)} kaydırıldı` : ''}`)
 
     const t0 = Date.now()
-    const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest, signalOverrides: overrides })
+    const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest, signalOverrides: overrides, controlShift })
     console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
     console.log(`1 sn profil: ${profiles1s} gün (kalanı 1m)`)
-    printReport(signals, args.includes('--all'), coveredDays)
+    printReport(signals, args.includes('--all'), coveredDays, loadPositionSettings(sourceDb).feePct)
 
     const st = reportStats(signals)
     const status = gitOut(['status', '--porcelain'])
@@ -490,7 +635,7 @@ async function main(): Promise<void> {
       commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '',
       paramHash: paramHashOf(paramSettings), sent: signals.filter(s => s.sent).length, resolved: st.n,
       avgNet: st.n ? st.totalNet! / st.n : null, ci95: st.ci95, breakEvenFeePct: st.breakEvenFeePct,
-      overrides: overrides ?? null,
+      overrides: overrides ?? null, controlShift,
     }
     const { sameParams, total } = appendTrial(process.env.REPLAY_TRIALS_PATH ?? TRIALS_PATH_DEFAULT, entry)
     console.log(`deneme: bu ayarlarla ${sameParams}. çalıştırma, kayıtta toplam ${total}`)

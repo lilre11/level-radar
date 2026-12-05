@@ -11,7 +11,7 @@ import { gte, lte } from './num.ts'
 import { netR, rMultiple } from './plan.ts'
 import { loadPositionSettings, loadSignalSettings } from './settings.ts'
 
-const TF_MS: Record<SignalTf, number> = { '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
+const TF_MS: Record<SignalTf, number> = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
 /** Anlamlı hedefi olmayan adaylar (no_target'ta tp1 = giriş yer tutucu): işlem gibi sonuçlandırılmaz. */
 const UNRESOLVABLE: Reason[] = ['data_gap', 'no_target']
 /** Bu kadar eski (en yeni kayıtlı muma göre) 1m deliği kalıcı sayılır; daha genç delik yakalamayı bekler. */

@@ -16,7 +16,7 @@ import { crtStep, detectReaction } from '../../../src/server/signals/triggers.ts
 import { makeCandles } from '../../helpers/candles.ts'
 import { DAY, HOUR, MIN } from '../../../src/shared/time.ts'
 import type { Candle } from '../../../src/shared/types.ts'
-import type { Signal } from '../../../src/shared/signals.ts'
+import type { Signal, Trigger } from '../../../src/shared/signals.ts'
 
 const SYM = 'BTC-USDT-SWAP'
 const inst = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
@@ -225,6 +225,45 @@ describe('SignalEngine: seviye tepkisi', () => {
   })
 })
 
+describe('SignalEngine: 1m ve 5m', () => {
+  it('timeframes [1m, 5m]: tepki adayı hem 1m hem 5m kapanışında üretilir', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'signalSettings', { timeframes: ['1m', '5m'], crtTimeframes: [] })
+    history(db)
+    addManualLevel(db, SYM, 95, 'destek')
+    // 1m: tek dakikalık mum 97'de açılır, 94,9'a fitil atar, 96'da kapanır
+    const m1 = T1 + 20 * MIN
+    fill(db, T1, m1, 97)
+    put(db, m1, { o: 97, h: 97.25, l: 94.9, c: 96, volCoin: 100 })
+    fill(db, m1 + MIN, T1 + HOUR, 96)
+    closeAt(m1 + MIN)
+    expect(all().map(s => [s.tf, s.trigger, s.direction, s.ts])).toEqual([['1m', 'reaction', 'long', m1 + MIN]])
+
+    // 5m: aynı fitil 5m kovasının (T1+20dk) ilk dakikasında; kova 96'da kapanır
+    closeAt(m1 + 5 * MIN)
+    expect(all().map(s => [s.tf, s.trigger, s.direction, s.ts])).toEqual([
+      ['1m', 'reaction', 'long', m1 + MIN],
+      ['5m', 'reaction', 'long', m1 + 5 * MIN],
+    ])
+    expect(all()[1]).toMatchObject({ entry: 96 })
+  })
+
+  it('5m kapanışı olmayan dakikada yalnızca 1m değerlendirilir; 15m kapalıyken 15m adayı yok', () => {
+    const { db, closeAt, all } = setup()
+    kvSet(db, 'signalSettings', { timeframes: ['5m'], crtTimeframes: [] })
+    history(db)
+    addManualLevel(db, SYM, 95, 'destek')
+    const m1 = T1 + 20 * MIN
+    fill(db, T1, m1, 97)
+    put(db, m1, { o: 97, h: 97.25, l: 94.9, c: 96, volCoin: 100 })
+    fill(db, m1 + MIN, T1 + HOUR, 96)
+    closeAt(m1 + MIN) // 1m seçili değil, 5m kapanışı değil
+    expect(all()).toHaveLength(0)
+    closeAt(m1 + 5 * MIN)
+    expect(all().map(s => s.tf)).toEqual(['5m'])
+  })
+})
+
 describe('SignalEngine: lookahead', () => {
   it('(8) 00:00 UTC\'de kapanan 1h mum kendi yükseğiyle PDH süpürmesi sayılmaz', () => {
     const { db, closeAt, all } = setup()
@@ -249,40 +288,49 @@ describe('SignalEngine: lookahead', () => {
   })
 })
 
+/** Kırılım + geri test senaryosu (15m); `triggers` verilmezse varsayılan tetikler. */
+function breakoutScenario(triggers?: Trigger[]) {
+  const { db, closeAt, all } = setup()
+  kvSet(db, 'signalSettings', { ...(triggers && { triggers }), timeframes: ['15m'], crtTimeframes: [] })
+  kvSet(db, 'levelSettings', {
+    ...DEFAULT_LEVEL_SETTINGS,
+    sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
+  })
+  const id = addManualLevel(db, SYM, 98, 'direnç') // tek statik bölge [98, 98]
+  const B = DEC7 + 6 * HOUR
+  fill(db, DEC7, B + 10 * MIN, 97)
+  // kırılım: 97'de açılır (98,098 eşiğinin altında), 98,5'te kapanır
+  put(db, B + 10 * MIN, { o: 97, h: 98.6, l: 96.75, c: 98.5 })
+  fill(db, B + 11 * MIN, B + 50 * MIN, 98.5) // kırılım mumunun kalanı + 2 kabul mumu (düşük 98,25)
+  // 3. mum geri test: 98,05'e iner (bölgeye değmez, tolTf içinde), 98,5'te kapanır
+  put(db, B + 50 * MIN, { o: 98.5, h: 98.6, l: 98.05, c: 98.5 })
+  fill(db, B + 51 * MIN, B + HOUR, 98.5)
+
+  closeAt(B + 15 * MIN, { live: false })
+  closeAt(B + 30 * MIN, { live: false })
+  closeAt(B + 45 * MIN, { live: false })
+  expect(all()).toHaveLength(0)
+  closeAt(B + HOUR)
+  return { id, closeTs: B + HOUR, rows: all() }
+}
+
 describe('SignalEngine: kırılım', () => {
   it('live: false mumlar kurulumu ilerletir; canlı geri test mumu kırılım adayı üretir', () => {
-    const { db, closeAt, all } = setup()
-    kvSet(db, 'signalSettings', { timeframes: ['15m'], crtTimeframes: [] })
-    kvSet(db, 'levelSettings', {
-      ...DEFAULT_LEVEL_SETTINGS,
-      sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
-    })
-    const id = addManualLevel(db, SYM, 98, 'direnç') // tek statik bölge [98, 98]
-    const B = DEC7 + 6 * HOUR
-    fill(db, DEC7, B + 10 * MIN, 97)
-    // kırılım: 97'de açılır (98,098 eşiğinin altında), 98,5'te kapanır
-    put(db, B + 10 * MIN, { o: 97, h: 98.6, l: 96.75, c: 98.5 })
-    fill(db, B + 11 * MIN, B + 50 * MIN, 98.5) // kırılım mumunun kalanı + 2 kabul mumu (düşük 98,25)
-    // 3. mum geri test: 98,05'e iner (bölgeye değmez, tolTf içinde), 98,5'te kapanır
-    put(db, B + 50 * MIN, { o: 98.5, h: 98.6, l: 98.05, c: 98.5 })
-    fill(db, B + 51 * MIN, B + HOUR, 98.5)
-
-    closeAt(B + 15 * MIN, { live: false })
-    closeAt(B + 30 * MIN, { live: false })
-    closeAt(B + 45 * MIN, { live: false })
-    expect(all()).toHaveLength(0)
-    closeAt(B + HOUR)
-    const rows = all()
+    const { id, closeTs, rows } = breakoutScenario(['reaction', 'breakout'])
     expect(rows).toHaveLength(1)
-    expect(rows[0]).toMatchObject({ ts: B + HOUR, tf: '15m', trigger: 'breakout', direction: 'long', entry: 98.5 })
+    expect(rows[0]).toMatchObject({ ts: closeTs, tf: '15m', trigger: 'breakout', direction: 'long', entry: 98.5 })
     expect(rows[0]!.zoneMembers).toEqual([`MANUAL:${id}`])
+  })
+
+  it('varsayılan ayarlarda (yalnızca tepki) aynı senaryoda kırılım adayı üretilmez', () => {
+    expect(breakoutScenario().rows).toEqual([])
   })
 })
 
 describe('SignalEngine: kırılım gün dönümü', () => {
   it('22:00 kırılımı, 00:00 sonrası geri test: dondurulmuş üyeler ve aileler korunur, gönderilir', () => {
     const { db, closeAt, all } = setup()
-    kvSet(db, 'signalSettings', { timeframes: ['1h'], crtTimeframes: [] })
+    kvSet(db, 'signalSettings', { triggers: ['reaction', 'breakout'], timeframes: ['1h'], crtTimeframes: [] })
     // 7 Ara (Pzt) yükseği 101 → 8 Ara'da PDH:7Ara = MONH = 101; manuel 101
     fill(db, DEC7, DEC7 + 6 * HOUR, 100)
     put(db, DEC7 + 6 * HOUR, { ...flat(100), h: 101 })
@@ -389,41 +437,52 @@ describe('SignalEngine: çakışmaya katılım', () => {
   })
 })
 
+/** (9) senaryosu: warmUp sonrası 1h tetik mumunda anne yüksekliğinin süpürülmesi; `ss` kv'ye yazılan sinyal ayarları. */
+function crtScenario(ss: object | null) {
+  const { db, engine, closeAt, all } = setup()
+  if (ss) kvSet(db, 'signalSettings', ss)
+  // 6 Ara: yüksek 102,1 (PDH = PWH), düşük 99 (PDL = PWL); manuel 102,1
+  fill(db, NOV30, DEC6 + 6 * HOUR, 100)
+  put(db, DEC6 + 6 * HOUR, { ...flat(100), h: 102.1 })
+  put(db, DEC6 + 6 * HOUR + MIN, { ...flat(100), l: 99 })
+  fill(db, DEC6 + 6 * HOUR + 2 * MIN, DEC7 + 5 * HOUR, 100)
+  addManualLevel(db, SYM, 102.1, 'direnç')
+  // 05:00 anne mumu 98–102; 06:00–09:00 içeride
+  const M = DEC7 + 5 * HOUR
+  fill(db, M, M + HOUR, 100)
+  put(db, M + 10 * MIN, { o: 100, h: 102, l: 99.75, c: 100 })
+  put(db, M + 40 * MIN, { o: 100, h: 100.25, l: 98, c: 100 })
+  fill(db, M + HOUR, T1, 100)
+
+  engine.warmUp()
+  expect(all()).toHaveLength(0)
+
+  // tetik: 102,05'e fitil (anne yükseğini süpürür, 102,1 bölgesine değmez), 101,7'de kapanır
+  fill(db, T1, T1 + 30 * MIN, 100)
+  put(db, T1 + 30 * MIN, { o: 100, h: 102.05, l: 99.75, c: 101.7 })
+  fill(db, T1 + 31 * MIN, END1, 101.7)
+
+  // karşı-olgu: bir önceki mum anne sayılsaydı süpürme olmazdı
+  const [prev, bar] = queryTfCandles(db, SYM, '1h', T1 - HOUR, END1)
+  expect(crtStep({ mother: prev! }, bar!).sweep).toBeNull()
+
+  closeAt(END1)
+  return { db, rows: all() }
+}
+
 describe('SignalEngine: CRT', () => {
   it('(9) warmUp sonrası CRT süpürmesi doğru anneyle sinyal üretir', () => {
-    const { db, engine, closeAt, all } = setup()
-    // 6 Ara: yüksek 102,1 (PDH = PWH), düşük 99 (PDL = PWL); manuel 102,1
-    fill(db, NOV30, DEC6 + 6 * HOUR, 100)
-    put(db, DEC6 + 6 * HOUR, { ...flat(100), h: 102.1 })
-    put(db, DEC6 + 6 * HOUR + MIN, { ...flat(100), l: 99 })
-    fill(db, DEC6 + 6 * HOUR + 2 * MIN, DEC7 + 5 * HOUR, 100)
-    addManualLevel(db, SYM, 102.1, 'direnç')
-    // 05:00 anne mumu 98–102; 06:00–09:00 içeride
-    const M = DEC7 + 5 * HOUR
-    fill(db, M, M + HOUR, 100)
-    put(db, M + 10 * MIN, { o: 100, h: 102, l: 99.75, c: 100 })
-    put(db, M + 40 * MIN, { o: 100, h: 100.25, l: 98, c: 100 })
-    fill(db, M + HOUR, T1, 100)
-
-    engine.warmUp()
-    expect(all()).toHaveLength(0)
-
-    // tetik: 102,05'e fitil (anne yükseğini süpürür, 102,1 bölgesine değmez), 101,7'de kapanır
-    fill(db, T1, T1 + 30 * MIN, 100)
-    put(db, T1 + 30 * MIN, { o: 100, h: 102.05, l: 99.75, c: 101.7 })
-    fill(db, T1 + 31 * MIN, END1, 101.7)
-
-    // karşı-olgu: bir önceki mum anne sayılsaydı süpürme olmazdı
-    const [prev, bar] = queryTfCandles(db, SYM, '1h', T1 - HOUR, END1)
-    expect(crtStep({ mother: prev! }, bar!).sweep).toBeNull()
-
-    closeAt(END1)
-    const rows = all()
+    const { db, rows } = crtScenario({ triggers: ['reaction', 'crt', 'breakout'] })
     expect(rows).toHaveLength(1)
     const atr = atrWilder(queryTfCandles(db, SYM, '1h', END1 - 100 * HOUR, END1), 14)!
     expect(rows[0]).toMatchObject({
       tf: '1h', trigger: 'crt', direction: 'short', entry: 101.7, tp1: 100, tp2: 98, sent: true, reasons: [],
     })
     expect(rows[0]!.sl).toBeCloseTo(102.05 + 0.25 * atr, 9)
+  })
+
+  it('(9b) varsayılan ayarlarda (yalnızca tepki) aynı senaryoda CRT adayı üretilmez', () => {
+    expect(crtScenario(null).rows).toEqual([])
+    expect(crtScenario({ triggers: ['reaction', 'breakout'] }).rows).toEqual([])
   })
 })

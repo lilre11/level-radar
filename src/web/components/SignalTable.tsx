@@ -7,7 +7,7 @@ import {
   dateToTs, formatR, rClass, reasonLabel, STATE_LABEL, symbolShort, TRIGGER_LABEL, zoneTags, type SignalFilter,
 } from '../signalFormat.ts'
 
-const TFS: SignalTf[] = ['15m', '1h', '4h']
+const TFS: SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
 const SYMBOL_OPTIONS = [{ v: '', label: 'Hepsi' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
 const STATES = Object.keys(STATE_LABEL) as SignalState[]
 

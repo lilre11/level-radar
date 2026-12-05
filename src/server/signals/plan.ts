@@ -39,7 +39,7 @@ export function netR(rGross: number, entry: number, sl: number, feePct: number):
   return rGross - (2 * feePct / 100 * entry) / Math.abs(entry - sl)
 }
 
-const TF_RANK: Record<SignalTf, number> = { '15m': 0, '1h': 1, '4h': 2 }
+const TF_RANK: Record<SignalTf, number> = { '1m': 0, '5m': 1, '15m': 2, '1h': 3, '4h': 4 }
 const rankOf = (c: { tf: SignalTf; trigger: Trigger }): number => TF_RANK[c.tf] * 2 + (c.trigger === 'crt' ? 1 : 0)
 
 /** Spec §10.4: yön başına tek aday (en yüksek TF, sonra CRT); zıt yönlerin kazananları conflict. */

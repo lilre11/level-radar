@@ -168,7 +168,7 @@ Veriler silinmez (BTC+ETH için 1m mumlar yılda ~1 milyon satır, yaklaşık 60
 
 ### 7.2 Zaman dilimleri
 
-- 15m, 1h, 4h, 6h, 1d, 1w ve 1M mumlar `candles_1m`'den UTC sınırlarıyla üretilir: 6h → 00/06/12/18 UTC; gün 00:00 UTC; hafta **pazartesi** 00:00 UTC; ay ayın 1'i.
+- 5m, 15m, 1h, 4h, 6h, 1d, 1w ve 1M mumlar `candles_1m`'den UTC sınırlarıyla üretilir: 6h → 00/06/12/18 UTC; gün 00:00 UTC; hafta **pazartesi** 00:00 UTC; ay ayın 1'i.
 - Bellekte her sembol × zaman dilimi için indikatörlere yetecek uzunlukta tampon tutulur. 1m kapanışında tamamlanan üst mumlar yayınlanır.
 
 ## 8. Başlangıç, geri doldurma ve kesintiler
@@ -249,7 +249,8 @@ Derin seviyeler kendi ailelerinin anahtarıyla açılıp kapanır, fiyatın ±%1
 
 ### 10.1 Temel kurallar
 
-- **Zaman dilimleri:** seviye tepkisi ve kırılım kabulü için 15m, 1h, 4h; CRT sinyali için yalnızca 1h ve 4h (öneri; ayarlanabilir). Kararlar **yalnızca kapanmış mumlarla** verilir.
+- **Zaman dilimleri:** seviye tepkisi ve kırılım kabulü için 15m, 1h, 4h; CRT sinyali için yalnızca 1h ve 4h (öneri; ayarlanabilir). 1m ve 5m de seçilebilir ama varsayılan değildir. Kararlar **yalnızca kapanmış mumlarla** verilir.
+- **Etkin tetikler (`triggers`):** varsayılan yalnızca seviye tepkisi (`['reaction']`); CRT ve kırılım seçilebilir kalır ama varsayılanda kapalıdır. Tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır; kapalı tetiğin zaman dilimi değerlendirilmez (CRT kapalıyken anne mum durumu da kurulmaz). `triggers` sinyal ayarlarının parçasıdır, bu yüzden parametre sürümünü değiştirir.
 - **Seviye anlık görüntüsü (lookahead önlemi):** Bir tetik mumu, **açılışındaki** sabit seviyelere (günlük/haftalık/aylık/yıllık OHLC, nPOC dokunulmamış durumu, değer alanı, manuel), o andaki bölge üyeliğine ve kapanıştaki VWAP değerine göre değerlendirilir. Bu tek anlık görüntü tetik, hedef seçimi ve `levels_snapshot` için kullanılır. Böylece 00:00 UTC'de kapanan bir mum, kendisini de içeren bir PDH'yi "süpürmüş" görünmez.
 - **Tetikler bölge üzerinde çalışır** (§9.4).
 - **Yakınlık toleransı tetik zaman dilimine göre:** `tol_tf = max(%0,15 × fiyat, 0,25 × ATR14(tetik TF))`. Bölge kurmak için 1h tabanlı `tol` kullanılmaya devam eder.
@@ -586,7 +587,7 @@ Her aşama tek başına kullanılabilir bir şey bırakır.
 9. İzlenen adres sayısı en çok 10.
 
 **Sinyal**
-10. Sinyal zaman dilimleri 15m/1h/4h; CRT yalnızca 1h/4h; giriş = tetik mumunun kapanışı.
+10. Sinyal zaman dilimleri 15m/1h/4h (1m/5m seçilebilir, varsayılan değil); varsayılan tetik yalnızca seviye tepkisi (CRT ve kırılım ayarla açılır); CRT yalnızca 1h/4h; giriş = tetik mumunun kapanışı.
 11. Tetikler confluence bölgeleri üzerinde; seviyeler tetik mumunun açılışında dondurulur.
 12. TP = hedef bölgenin yakın kenarı; TP1'de brüt R < 1,5 ise gönderilmez.
 13. Kırılım kabulü: 2 mum kabul + 3.–14. mumlarda geri test; VWAP hariç.

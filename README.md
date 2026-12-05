@@ -1,6 +1,6 @@
 # Seviye Radar
 
-OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. 15m/1h/4h kapanışlarında seviyelere tepki, CRT ve kırılım sinyalleri üretir, sonuçlarını takip eder ve isteğe bağlı olarak Telegram'a gönderir. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
+OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. 15m/1h/4h kapanışlarında seviyelere tepki sinyali üretir (CRT ve kırılım tetikleri varsayılanda kapalıdır), sonuçlarını takip eder ve isteğe bağlı olarak Telegram'a gönderir. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
 
 ## Gereksinimler
 
@@ -90,6 +90,8 @@ Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağl
 
 Sinyaller yalnızca uygulama uyanıkken, canlı mum kapanışında üretilir. Uyku ya da kapalı kalınan sürede REST ile tamamlanan mumlar yeni sinyal üretmez, ama açık sinyalleri sonuçlandırır.
 
+Hangi tetiklerin çalışacağını sinyal ayarlarındaki `triggers` listesi belirler (`reaction` = seviye tepkisi, `crt`, `breakout` = kırılım); varsayılan `['reaction']`, yani yalnızca seviye tepkisi. CRT ve kırılım seçilebilir kalır, ama `signalSettings` içinde `triggers: ["reaction", "crt", "breakout"]` verilerek açılır; tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır, kapalı bir tetiğin zaman dilimi hiç değerlendirilmez. Zaman dilimi olarak 1m ve 5m de seçilebilir (`timeframes: ["1m", "5m"]`) ama varsayılan 15m/1h/4h'tir; zaman aşımı mum sayısıyla ölçülür (1m sinyal 48 dakikada, 4h sinyal 8 günde zaman aşımına uğrar). `triggers` parametre sürümüne girer: değişince yeni sürüm oluşur.
+
 - Liste: sembol, tetik, zaman dilimi, aile, durum ve tarih süzgeçleri; "Gönderilmeyen adayları göster" ile eşik altında kalan ya da filtrelenen adaylar da (soluk, nedenleriyle) görünür. "Girdiklerim" kapsamı yalnızca "Girdim" ile işaretlenenleri gösterir.
 - Özet şeridi: yalnızca gönderilen sinyallerin sonuç dağılımı ve R değerleri; parametre sürümüne göre süzülebilir.
 - Bir satır seçilince sinyal anının grafiği, seviyeleri, puan bileşenleri ve sonuç geçmişi açılır; "Girdim / Geçtim" buradan da değiştirilebilir. Panel grafiğinde sinyaller işaretçi olarak görünür.
@@ -132,13 +134,25 @@ npm run replay:signals -- --days 30 --end-days-ago 30
 
 ```sh
 npm run replay:signals -- --days 30 --set bufferAtr=0.5,minSlAtr=0.4
+npm run replay:signals -- --days 30 --set timeframes=1m/5m/15m/1h/4h,triggers=reaction/crt
 ```
 
-`--set anahtar=değer,...` kaynak veritabanındaki sinyal ayarlarının üzerine yalnızca tekrar oynatmada geçerli olacak değerler yazar (SL varyantlarını karşılaştırmak için); kaynak değişmez. Yalnızca sayısal ayarlar (`bufferAtr`, `minSlAtr`, `maxSlPct`, `minR`, `minScore`, `dedupHours`, `timeoutBars`, `breakoutAcceptBars`, `breakoutRetestTo`, `breakoutBufferPct`) verilebilir; bilinmeyen anahtar, sayı olmayan değer ve tekrarlanan anahtar hata verir, bayrak bir kez verilir. Geçersiz kılmalar başlık satırında ve deneme günlüğünde (`overrides`) görünür, paramHash'e de yansır.
+`--set anahtar=değer,...` kaynak veritabanındaki sinyal ayarlarının üzerine yalnızca tekrar oynatmada geçerli olacak değerler yazar (SL varyantlarını karşılaştırmak için); kaynak değişmez. Sayısal ayarlar (`bufferAtr`, `minSlAtr`, `maxSlPct`, `minR`, `minScore`, `dedupHours`, `timeoutBars`, `breakoutAcceptBars`, `breakoutRetestTo`, `breakoutBufferPct`) sayı alır; liste ayarları (`timeframes`, `crtTimeframes`: `1m`, `5m`, `15m`, `1h`, `4h`; `triggers`: `reaction`, `crt`, `breakout`) öğeleri `/` ile ayrılmış olarak alır (örn. `timeframes=1m/5m/15m/1h/4h`; boş değer, örn. `crtTimeframes=`, boş liste demektir). Bilinmeyen anahtar, sayı olmayan değer, bilinmeyen/boş/tekrarlanan liste öğesi ve tekrarlanan anahtar hata verir, bayrak bir kez verilir. Geçersiz kılmalar başlık satırında ve deneme günlüğünde (`overrides`) görünür, paramHash'e de yansır.
+
+```sh
+npm run replay:signals -- --days 30 --control-shift 0.01
+```
+
+`--control-shift f` (sonlu, |f| <= 0,2, varsayılan 0) kontrol denemesidir: sinyal motoru her seviyenin fiyatını (tüm aileler: günlük/haftalık/aylık, VWAP, değer alanı, nPOC, derin, manuel) bölgeler kurulmadan önce `(1 + f)` ile çarpar; mum verisi, ATR ve toleranslar aynı kalır. Seviyelerin gerçek bir anlamı varsa kaymış seviyelerde sonuçlar belirgin biçimde kötüleşmelidir; kayma ile sonuç değişmiyorsa avantaj seviyelerden gelmiyordur. 0 iken canlı yol aynen eskisi gibidir. Başlık satırında (`KONTROL`) ve deneme günlüğünde (`controlShift`) görünür; paramHash'e girmez. Kayma yalnızca replay'de vardır (`SignalEngine` bağımlılığı `levelShift`, canlıda verilmez).
 
 Rapor, mevcut "ortalama R" satırının ardından aynı küme (gönderilmiş ve netR'si çözülmüş sinyaller) üzerinden şunları basar: isabet oranı, ortalama kazanç/kayıp, beklenti (= ortalama net R), toplam net R ve en iyi işlem hariç toplam, ortalama net R için %95 bootstrap güven aralığı (2000 yeniden örnekleme, sabit tohum; n < 2 ise "yok"), ve başa baş ücret (ortalama brüt R'nin sıfırlandığı işlem başına tek yön ücret %; brüt ortalama ≤ 0 ya da riski 0 olan sinyal varsa "yok"). Ardından "elenme nedenine göre sonuçlar" tablosu tüm adayları (gönderilen ve gönderilmeyen) ilk elenme nedenine göre gruplayıp aday, çözülen, TP1 oranı, ortalama brüt/net R ve net R %95 aralığını verir; bir filtrenin kaybedenleri mi kazananları mı elediğini kontrol etmenin yolu budur (no_target ve data_gap adayları hiç çözülmez).
 
-Deneme günlüğü: her çalıştırma `data/logs/replay-trials.jsonl` dosyasına (yol `REPLAY_TRIALS_PATH` ile değişir; klasör yoksa açılır, `data/logs/` git'te yoktur) tek JSON satırı ekler: runAt, fromTs, toTs, days, endDaysAgo, commit, dirty, paramHash (kullanılan ayar sürümü JSON'larının sha256'sının ilk 12 hex'i), sent, resolved, avgNet, ci95, breakEvenFeePct. Çıktının son satırı `deneme: bu ayarlarla N. çalıştırma, kayıtta toplam M` olur; yani aynı ayarlarla kaç kez, toplamda kaç kez denendiği görünür. Çok sayıda ayar denenirse en iyi sonuç şansla da çıkabilir; bu sayı onu hesaba katmak içindir.
+Elenme tablosunun ardından üç tablo daha basılır:
+- **Sinyal zaman dilimine göre sonuçlar:** her sinyal TF'si (1m → 4h) için çözülmüş tüm adaylar (`tümü`) ve yalnızca gönderilenler (`gönderilen`): n, TP1 %, ortalama brüt/net R, net R %95 aralığı (aynı sabit tohumlu bootstrap).
+- **TP1'e planlanan net R aralığına göre sonuçlar:** çözülmüş tüm adaylar, planlanan net R = `netR(rMultiple(giriş, SL, TP1), ücret)` (motorun minR süzgecindeki değerle aynı; ücret kaynaktaki `positionSettings.feePct`) aralıklarına göre: `<0.5`, `0.5-1`, `1-1.5`, `1.5-2`, `2-3`, `>=3` (alt sınır dahil, üst hariç; boş aralıklar da görünür). Aynı sütunlar.
+- **minR benzetimi (yaklaşık):** eşikler 0,5 / 1,0 / 1,5. Uygun adaylar = çözülmüş ve nedenleri arasında `no_target`, `sl_too_wide`, `data_gap`, `low_score` olmayanlar; benzetimde gönderilen = uygun ve planlanan net R >= eşik. n, gün başına n, TP1 %, ortalama brüt/net R ve %95 aralık verilir. **Yaklaşık:** çakışma (`conflict`) ve tekrar (`dedup`) kuralları yok sayılır; bu kurallar gönderilmiş sinyallere bağlı olduğundan farklı eşikte farklı sonuç verirdi. Gerçek bir yeniden oynatma değildir; kesin sayı için `--set minR=...` ile çalıştırın.
+
+Deneme günlüğü: her çalıştırma `data/logs/replay-trials.jsonl` dosyasına (yol `REPLAY_TRIALS_PATH` ile değişir; klasör yoksa açılır, `data/logs/` git'te yoktur) tek JSON satırı ekler: runAt, fromTs, toTs, days, endDaysAgo, commit, dirty, paramHash (kullanılan ayar sürümü JSON'larının sha256'sının ilk 12 hex'i), sent, resolved, avgNet, ci95, breakEvenFeePct, overrides, controlShift. Çıktının son satırı `deneme: bu ayarlarla N. çalıştırma, kayıtta toplam M` olur; yani aynı ayarlarla kaç kez, toplamda kaç kez denendiği görünür. Çok sayıda ayar denenirse en iyi sonuç şansla da çıkabilir; bu sayı onu hesaba katmak içindir.
 
 Protokol: ayar denemeleri `--end-days-ago 30` ile yapılır; son 30 gün yalnızca son kontrolde açılır (`--end-days-ago` olmadan veya 0 ile). Araç bunu kilitlemez, kural yazılıdır. Manuel seviyelerden yalnızca pencere bitişinden önce eklenenler kopyalanır; böylece saklı dönemde eklenen seviyeler denemelere sızmaz. Hiç aday çıkmayan çalıştırmalarda da paramHash etkin ayarları yansıtır.
 

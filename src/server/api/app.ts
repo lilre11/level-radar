@@ -30,11 +30,11 @@ interface Deps {
   allowedHosts: string[]
 }
 
-const API_TFS: readonly Tf[] = ['15m', '1h', '4h', '1d', '1w', '1M']
+const API_TFS: readonly Tf[] = ['1m', '5m', '15m', '1h', '4h', '1d', '1w', '1M']
 const DEFAULT_LIMIT = 500
 const MAX_LIMIT = 1500
 const MAX_LABEL = 40
-const SIGNAL_TFS: readonly string[] = ['15m', '1h', '4h']
+const SIGNAL_TFS: readonly string[] = ['1m', '5m', '15m', '1h', '4h']
 const SIGNAL_TRIGGERS: readonly string[] = ['reaction', 'crt', 'breakout']
 const SIGNAL_DEFAULT_LIMIT = 50
 const SIGNAL_MAX_LIMIT = 200

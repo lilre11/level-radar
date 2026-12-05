@@ -133,7 +133,7 @@ export function zoneTags(s: Signal): Array<{ label: string; family: LevelFamily 
   })
 }
 
-const TF_ORDER: readonly SignalTf[] = ['15m', '1h', '4h']
+const TF_ORDER: readonly SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
 const FAMILY_ORDER: readonly LevelFamily[] = FAMILIES.map(f => f.id)
 
 /** Dağılım tablosu: zaman dilimi, tetik (alfabetik), aile (taslak sırası). */

@@ -176,3 +176,44 @@ describe('snapshotAt: derin seviyeler', () => {
     expect(price(later.levels, nmlAug)).toBe(49000)
   })
 })
+
+describe('snapshotAt: levelShift (kontrol denemesi)', () => {
+  const d3 = Date.UTC(2026, 11, 3)
+  const openTs = d3 + 10 * 60 * MIN
+  const closeTs = openTs + 15 * MIN
+  function seed() {
+    const db = openDb(':memory:')
+    upsertCandles(db, SYM, makeCandles(d3 - DAY, 1440, i => ({ o: 100, h: 100 + (i % 11), l: 95, c: 100, volCoin: 1 + (i % 4) })))
+    upsertCandles(db, SYM, makeCandles(d3, 700, i => ({ o: 100, h: 100 + (i % 7), l: 99, c: 100 + (i % 3), volCoin: 1 + (i % 5) })))
+    addManualLevel(db, SYM, 101, 'm')
+    return db
+  }
+
+  it('0 ve verilmemiş: aynı sonuç; f: her seviyenin fiyatı (1 + f) ile çarpılır, kimlikler ve aileler aynı kalır', () => {
+    const db = seed()
+    const plain = snapshotAt(deps(db), openTs, closeTs)
+    expect(snapshotAt({ ...deps(db), levelShift: 0 }, openTs, closeTs)).toEqual(plain)
+    expect(plain.levels.length).toBeGreaterThan(5)
+    expect(new Set(plain.levels.map(l => l.family)).size).toBeGreaterThan(2) // günlük/haftalık/vwap/manuel...
+    const up = snapshotAt({ ...deps(db), levelShift: 0.02 }, openTs, closeTs)
+    expect(up.levels.map(l => l.id)).toEqual(plain.levels.map(l => l.id))
+    for (const [i, l] of plain.levels.entries()) expect(up.levels[i]!.price).toBeCloseTo(l.price * 1.02, 9)
+    const down = snapshotAt({ ...deps(db), levelShift: -0.05 }, openTs, closeTs)
+    for (const [i, l] of plain.levels.entries()) expect(down.levels[i]!.price).toBeCloseTo(l.price * 0.95, 9)
+  })
+
+  it('bölgeler kaymış seviyelerden kurulur; tol1h açılışa göre, kaymaz', () => {
+    const db = seed()
+    const plain = snapshotAt(deps(db), openTs, closeTs)
+    const up = snapshotAt({ ...deps(db), levelShift: 0.02 }, openTs, closeTs)
+    expect(up.tol1h).toBe(plain.tol1h)
+    expect(up.zones.length).toBe(plain.zones.length)
+    expect(up.staticZones.length).toBe(plain.staticZones.length)
+    for (const [i, z] of plain.zones.entries()) {
+      expect(up.zones[i]!.low).toBeCloseTo(z.low * 1.02, 9)
+      expect(up.zones[i]!.high).toBeCloseTo(z.high * 1.02, 9)
+      expect(up.zones[i]!.members.map(m => m.id)).toEqual(z.members.map(m => m.id))
+      for (const [j, m] of z.members.entries()) expect(up.zones[i]!.members[j]!.price).toBeCloseTo(m.price * 1.02, 9)
+    }
+  })
+})
