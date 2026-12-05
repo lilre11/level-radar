@@ -1,0 +1,25 @@
+// Strateji kaydı: CLI --strategy adını buradan çözer.
+import type { Strategy } from '../strategy.ts'
+import { alwaysLong } from './alwaysLong.ts'
+import { breakout1h, breakout4h } from './breakout.ts'
+import { seasonalityD, seasonalityH } from './seasonality.ts'
+import { ethbtcM, ethbtcR } from './ethbtc.ts'
+import { reversal } from './reversal.ts'
+import { xsMomentum } from './xsmomentum.ts'
+import { s1_1d, s1_4h } from './trend.ts'
+import { s7Funding } from './funding.ts'
+
+export const STRATEGIES: Record<string, Strategy> = {
+  [alwaysLong.name]: alwaysLong,
+  [seasonalityH.name]: seasonalityH,
+  [seasonalityD.name]: seasonalityD,
+  [ethbtcM.name]: ethbtcM,
+  [ethbtcR.name]: ethbtcR,
+  [breakout1h.name]: breakout1h,
+  [breakout4h.name]: breakout4h,
+  [reversal.name]: reversal,
+  [xsMomentum.name]: xsMomentum,
+  [s1_4h.name]: s1_4h,
+  [s1_1d.name]: s1_1d,
+  [s7Funding.name]: s7Funding,
+}

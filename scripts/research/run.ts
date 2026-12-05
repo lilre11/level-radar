@@ -1,0 +1,132 @@
+// Kullanım: node scripts/research/run.ts --strategy <ad> --split train|validate|trainval [--delay 1] [--holdout]
+//   [--placebo 200] [--seed 1] [--research-db ..] [--radar-db ..] [--funding-db ..] [--out data/research]
+// Veri DB'leri SALT OKUNUR açılır. Her varyant: data/research/results/<strateji>/<varyant>.<split>.d<delay>.json
+// ve data/research/trials.jsonl satırı. Son olarak bu çalıştırmanın varyantları üzerinde Reality Check.
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
+import { join } from 'node:path'
+import { pathToFileURL } from 'node:url'
+import { evaluateVariant } from './backtest.ts'
+import type { VariantResult } from './backtest.ts'
+import { DAY_MS, HOUR_MS, SPLITS, buildPanel, loadFunding, loadHourly, resample } from './data.ts'
+import type { Bar, FundingEvent, LoadOptions, SplitName } from './data.ts'
+import { DEFAULT_COSTS } from './pnl.ts'
+import { realityCheck } from './stats.ts'
+import type { RealityCheckResult } from './stats.ts'
+import type { Strategy } from './strategy.ts'
+import { STRATEGIES } from './strategies/index.ts'
+
+export interface RunOptions extends LoadOptions {
+  strategy: Strategy
+  split: SplitName
+  delay: 0 | 1
+  seed: number
+  placeboDraws: number
+  /** Sonuçlar ve deneme günlüğü kökü (varsayılan data/research). */
+  outDir: string
+  log?: (line: string) => void
+}
+
+export interface RunOutput {
+  results: VariantResult[]
+  realityCheck: RealityCheckResult | null
+  from: number
+  to: number
+}
+
+function gitOut(args: string[]): string | null {
+  try {
+    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return null
+  }
+}
+
+export function runResearch(o: RunOptions): RunOutput {
+  if (o.split === 'holdout' && o.holdout !== true) throw new Error('--split holdout için --holdout gerekir')
+  const log = o.log ?? ((l: string) => console.log(l))
+  const st = o.strategy
+  const split = SPLITS[o.split]
+  const loadFrom = split.from - st.warmupDays * DAY_MS
+  const loadOpts: LoadOptions = { researchDbPath: o.researchDbPath, radarDbPath: o.radarDbPath, fundingDbPath: o.fundingDbPath, holdout: o.holdout }
+
+  const bars: Record<string, Bar[]> = {}
+  const funding: Record<string, FundingEvent[]> = {}
+  let maxTs = -Infinity
+  for (const s of st.symbols) {
+    const hourly = loadHourly(s, loadFrom, split.to, loadOpts)
+    if (hourly.length > 0) maxTs = Math.max(maxTs, hourly[hourly.length - 1].ts)
+    bars[s] = resample(hourly, st.tf)
+    funding[s] = loadFunding(s, loadFrom, split.to, loadOpts)
+    if (funding[s].length === 0) log(`! ${s}: gerçek fonlama yok, kötümser varsayılan (${DEFAULT_COSTS.fallbackFunding8h * 100}%/8s uzunlar)`)
+  }
+  if (!Number.isFinite(maxTs)) throw new Error('hiç mum yüklenmedi')
+  // Pencere sonu: ayrım sonu ya da verinin bittiği son tam gün.
+  const to = Math.min(split.to, Math.floor((maxTs + HOUR_MS) / DAY_MS) * DAY_MS)
+  const panel = buildPanel(bars, st.tf)
+
+  const commit = gitOut(['rev-parse', '--short', 'HEAD'])
+  const status = gitOut(['status', '--porcelain'])
+  const resultsDir = join(o.outDir, 'results', st.name)
+  mkdirSync(resultsDir, { recursive: true })
+  const trialsPath = join(o.outDir, 'trials.jsonl')
+
+  const results: VariantResult[] = []
+  for (const v of st.variants()) {
+    const r = evaluateVariant(st, panel, v, {
+      delay: o.delay, from: split.from, to, funding, seed: o.seed,
+      placeboDraws: o.placeboDraws, bootstrapReps: 1000, meanBlock: 10, lookaheadCuts: 5,
+    })
+    results.push(r)
+    const meta = { strategy: st.name, variantId: v.id, params: v.params, split: o.split, delay: o.delay, holdout: o.holdout === true, seed: o.seed, commit, dirty: status === null ? null : status !== '' }
+    writeFileSync(join(resultsDir, `${v.id}.${o.split}.d${o.delay}.json`), JSON.stringify({ ...meta, ...r }))
+    appendFileSync(trialsPath, JSON.stringify({
+      time: new Date().toISOString(), ...meta,
+      metrics: { ...r.metrics.summary, sharpeCI: r.metrics.sharpeCI, ...r.metrics.positions, placeboPct: r.placebo.percentile, bhSharpe: r.benchmarks.buyHold.summary.sharpe },
+    }) + '\n')
+    const m = r.metrics
+    log(
+      `${v.id}: Sharpe ${m.summary.sharpe.toFixed(2)} [${m.sharpeCI.lo.toFixed(2)}, ${m.sharpeCI.hi.toFixed(2)}]` +
+        ` CAGR ${(m.summary.cagr * 100).toFixed(1)}% MaxDD ${(m.summary.maxDrawdown * 100).toFixed(1)}%` +
+        ` işlem ${m.positions.trades} maruziyet ${(m.positions.exposure * 100).toFixed(0)}%` +
+        ` | AL-TUT Sharpe ${r.benchmarks.buyHold.summary.sharpe.toFixed(2)} oyn-eş ${r.benchmarks.volMatched.summary.sharpe.toFixed(2)}` +
+        ` | plasebo yüzdelik ${r.placebo.percentile.toFixed(0)}`,
+    )
+  }
+  let rc: RealityCheckResult | null = null
+  if (results.length > 0) {
+    rc = realityCheck(results.map((r) => r.daily), { stat: 'mean', reps: 2000, meanBlock: 10, seed: o.seed })
+    log(`Reality Check (${results.length} varyant, ort.): p=${rc.pValue.toFixed(3)} en iyi=${results[rc.best].variantId}`)
+  }
+  return { results, realityCheck: rc, from: split.from, to }
+}
+
+function argOf(args: string[], name: string): string | undefined {
+  const i = args.indexOf(name)
+  return i >= 0 ? args[i + 1] : undefined
+}
+
+function main(): void {
+  const args = process.argv.slice(2)
+  const name = argOf(args, '--strategy')
+  const strategy = name ? STRATEGIES[name] : undefined
+  if (!strategy) throw new Error(`--strategy gerekli: ${Object.keys(STRATEGIES).join(', ')}`)
+  const split = (argOf(args, '--split') ?? '') as SplitName
+  if (!(split in SPLITS)) throw new Error('--split train|validate|trainval (holdout yalnızca --holdout ile)')
+  const delay = Number(argOf(args, '--delay') ?? 0)
+  if (delay !== 0 && delay !== 1) throw new Error('--delay 0|1')
+  runResearch({
+    strategy,
+    split,
+    delay,
+    holdout: args.includes('--holdout'),
+    seed: Number(argOf(args, '--seed') ?? 1),
+    placeboDraws: Number(argOf(args, '--placebo') ?? 200),
+    outDir: argOf(args, '--out') ?? 'data/research',
+    researchDbPath: argOf(args, '--research-db'),
+    radarDbPath: argOf(args, '--radar-db'),
+    fundingDbPath: argOf(args, '--funding-db'),
+  })
+}
+
+if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()
