@@ -4,7 +4,7 @@ import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, reasonBreakdown, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
+import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, parseSetArg, reasonBreakdown, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
 import type { TrialEntry } from '../../scripts/replay-signals.ts'
 import { Bus } from '../../src/server/bus.ts'
 import type { BusEvents } from '../../src/server/bus.ts'
@@ -193,6 +193,61 @@ describe('replaySignals', () => {
     sourceDb.close()
     expect(profiles1s).toBe(0)
     expect(signals).toHaveLength(1)
+  })
+})
+
+describe('replaySignals: --set ayar geçersiz kılma', () => {
+  it('geçersiz kılma yalnızca geçici DB ayarını ve param JSON/paramHash değerini değiştirir; kaynak aynı kalır', async () => {
+    const src = makeSource(winTail)
+    const before = sha(src.path)
+    const sourceDb = src.open()
+    const plain = await replaySignals({ sourceDb, ...base })
+    const over = await replaySignals({ sourceDb, ...base, signalOverrides: { bufferAtr: 0.5, minSlAtr: 0.4 } })
+    sourceDb.close()
+
+    const sig = (r: { paramSettings: string[] }) => (JSON.parse(r.paramSettings[0]!) as { signal: Record<string, unknown> }).signal
+    expect(sig(plain)).toMatchObject({ timeframes: ['1h', '4h'], bufferAtr: 0.25, minSlAtr: 0.3 })
+    // Kaynaktaki kv değeri (timeframes) korunur, yalnızca verilen anahtarlar ezilir.
+    expect(sig(over)).toMatchObject({ timeframes: ['1h', '4h'], bufferAtr: 0.5, minSlAtr: 0.4, minR: 1.5 })
+    expect(paramHashOf(over.paramSettings)).not.toBe(paramHashOf(plain.paramSettings))
+    // Daha geniş tampon SL'yi daha aşağı iter: motor ayarı gerçekten kullandı.
+    expect(over.signals).toHaveLength(1)
+    expect(over.signals[0]!.sl).toBeLessThan(plain.signals[0]!.sl)
+    expect(sha(src.path)).toBe(before)
+  })
+
+  it('kaynakta signalSettings yoksa varsayılanlar üzerine yazılır', async () => {
+    const src = makeSource(winTail)
+    const rw = new DatabaseSync(src.path)
+    rw.prepare("DELETE FROM settings WHERE key = 'signalSettings'").run()
+    rw.close()
+    const ro = src.open()
+    const { paramSettings } = await replaySignals({ sourceDb: ro, ...base, toTs: base.fromTs + MIN, signalOverrides: { minScore: 70 } })
+    ro.close()
+    expect(JSON.parse(paramSettings[0]!).signal).toMatchObject({ minScore: 70, bufferAtr: 0.25, timeframes: ['15m', '1h', '4h'] })
+  })
+})
+
+describe('parseSetArg', () => {
+  it('geçerli çiftleri sayıya çevirir', () => {
+    expect(parseSetArg('bufferAtr=0.5,minSlAtr=0.4')).toEqual({ bufferAtr: 0.5, minSlAtr: 0.4 })
+    expect(parseSetArg('minScore=60')).toEqual({ minScore: 60 })
+    expect(parseSetArg(' minR = 2 , dedupHours=0 ')).toEqual({ minR: 2, dedupHours: 0 })
+    expect(parseSetArg('breakoutBufferPct=1e-3')).toEqual({ breakoutBufferPct: 0.001 })
+  })
+
+  it('geçersiz girdiyi Türkçe hata ile reddeder', () => {
+    expect(() => parseSetArg('foo=1')).toThrow(/bilinmeyen.*foo/)
+    expect(() => parseSetArg('timeframes=1h')).toThrow(/bilinmeyen/)
+    expect(() => parseSetArg('crtTimeframes=1h')).toThrow(/bilinmeyen/)
+    expect(() => parseSetArg('constructor=1')).toThrow(/bilinmeyen/)
+    expect(() => parseSetArg('bufferAtr=abc')).toThrow(/sonlu bir sayı/)
+    expect(() => parseSetArg('bufferAtr=')).toThrow(/sonlu bir sayı/)
+    expect(() => parseSetArg('bufferAtr=Infinity')).toThrow(/sonlu bir sayı/)
+    expect(() => parseSetArg('bufferAtr=0.1,bufferAtr=0.2')).toThrow(/birden fazla/)
+    expect(() => parseSetArg('')).toThrow(/boş parça/)
+    expect(() => parseSetArg('bufferAtr=0.1,')).toThrow(/boş parça/)
+    expect(() => parseSetArg('bufferAtr')).toThrow(/anahtar=değer/)
   })
 })
 
@@ -463,7 +518,7 @@ describe('replayWindow', () => {
 describe('deneme günlüğü', () => {
   const entry = (paramHash: string): TrialEntry => ({
     runAt: '2026-12-05T10:00:00.000Z', fromTs: 1, toTs: 2, days: 14, endDaysAgo: 30, commit: 'abc1234', dirty: false,
-    paramHash, sent: 5, resolved: 4, avgNet: 0.25, ci95: [-0.5, 0.9], breakEvenFeePct: 0.04,
+    paramHash, sent: 5, resolved: 4, avgNet: 0.25, ci95: [-0.5, 0.9], breakEvenFeePct: 0.04, overrides: null,
   })
 
   it('klasörü açar, satır ekler; aynı paramHash ve toplam satırı sayar', () => {

@@ -1,4 +1,4 @@
-// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--all]
+// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--set bufferAtr=0.5,minSlAtr=0.4] [--all]
 // DB_PATH kaynağını SALT OKUNUR açar; geçmiş 1m mumları sırayla gerçek seviye/sinyal/sonuç motorlarından
 // geçirir (ayrı bellek DB'sinde, Telegram yok) ve üretilecek sinyalleri ve sonuçlarını listeler.
 import { createHash } from 'node:crypto'
@@ -12,14 +12,15 @@ import { Bus } from '../src/server/bus.ts'
 import { firstCandleTs, getCandles, lastCandleTs, upsertCandles } from '../src/server/db/candles.ts'
 import { fillHourlyGaps } from '../src/server/db/candles1h.ts'
 import { openDb } from '../src/server/db/db.ts'
-import { kvGet } from '../src/server/db/kv.ts'
+import { kvGet, kvSet } from '../src/server/db/kv.ts'
 import { listSignals } from '../src/server/db/signals.ts'
 import { OkxRest, fetchInstrument } from '../src/server/feeds/okx/rest.ts'
 import { deepCheckedKey } from '../src/server/levels/deep.ts'
 import { LevelEngine } from '../src/server/levels/engine.ts'
 import { SignalEngine } from '../src/server/signals/engine.ts'
 import { OutcomeTracker } from '../src/server/signals/outcome.ts'
-import { currentParamVersion, loadSignalSettings } from '../src/server/signals/settings.ts'
+import { DEFAULT_SIGNAL_SETTINGS, currentParamVersion, loadSignalSettings } from '../src/server/signals/settings.ts'
+import type { SignalSettings } from '../src/server/signals/settings.ts'
 import { DAY, HOUR, MIN } from '../src/shared/time.ts'
 import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
 import type { Signal } from '../src/shared/signals.ts'
@@ -35,6 +36,8 @@ export interface ReplayOptions {
   warmDays: number
   /** Yalnızca TP1 ile SL'nin aynı 1m mumda olduğu dakikalarda 1 sn mumları için; yoksa o dakikalar 'ambiguous'. */
   rest?: OkxRest
+  /** Kaynaktaki `signalSettings` üzerine yalnızca geçici DB'de yazılır (ayar denemesi); kaynak değişmez. */
+  signalOverrides?: Partial<SignalSettings>
 }
 
 const WARM_CHUNK_MS = 30 * DAY
@@ -114,6 +117,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
       }
     }
     copyRows(o.sourceDb, db, 'settings', '', [])
+    if (o.signalOverrides) kvSet(db, 'signalSettings', { ...kvGet<Partial<SignalSettings>>(db, 'signalSettings'), ...o.signalOverrides })
     for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
     copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // pencere sonundan sonra eklenenler ileri bakış olur
     for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
@@ -177,6 +181,37 @@ const counts = (xs: string[]) => {
   return [...m].sort((a, b) => b[1] - a[1]).map(([k, n]) => `${k}=${n}`).join('  ') || '-'
 }
 const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(3) : '-')
+
+const NUMERIC_SIGNAL_KEYS = Object.entries(DEFAULT_SIGNAL_SETTINGS).filter(([, v]) => typeof v === 'number').map(([k]) => k)
+
+/** `--set` değeri: virgülle ayrılmış anahtar=sayı çiftleri; yalnızca sayısal sinyal ayarları (zaman dilimi listeleri değil). */
+export function parseSetArg(raw: string): Partial<SignalSettings> {
+  const out: Record<string, number> = {}
+  for (const part of raw.split(',')) {
+    const p = part.trim()
+    if (p === '') throw new Error(`--set: boş parça var (biçim: anahtar=değer,anahtar=değer): "${raw}"`)
+    const eq = p.indexOf('=')
+    const key = (eq < 0 ? p : p.slice(0, eq)).trim()
+    const val = eq < 0 ? '' : p.slice(eq + 1).trim()
+    if (eq < 0) throw new Error(`--set: "${p}" anahtar=değer biçiminde olmalı`)
+    if (!NUMERIC_SIGNAL_KEYS.includes(key)) throw new Error(`--set: bilinmeyen ya da sayısal olmayan ayar "${key}" (geçerli: ${NUMERIC_SIGNAL_KEYS.join(', ')})`)
+    if (Object.hasOwn(out, key)) throw new Error(`--set: "${key}" birden fazla kez verildi`)
+    const v = val === '' ? NaN : Number(val)
+    if (!Number.isFinite(v)) throw new Error(`--set: "${key}" için değer sonlu bir sayı olmalı: "${val}"`)
+    out[key] = v
+  }
+  return out as Partial<SignalSettings>
+}
+
+/** `--set` bayrağının değeri; verilmemişse undefined. Bayrak yalnızca bir kez verilebilir. */
+function setArg(args: string[]): Partial<SignalSettings> | undefined {
+  const i = args.indexOf('--set')
+  if (i < 0) return undefined
+  if (args.indexOf('--set', i + 1) >= 0) throw new Error('--set yalnızca bir kez verilebilir (birden çok ayarı virgülle ayır)')
+  const raw = args[i + 1]
+  if (raw === undefined) throw new Error('--set bir değer ister (örn. --set bufferAtr=0.5,minSlAtr=0.4)')
+  return parseSetArg(raw)
+}
 
 /** `allowZero` yalnızca 0'ın anlamlı olduğu bayraklar için (--end-days-ago); diğerleri pozitif ister. */
 function numArg(args: string[], name: string, fallback: number, allowZero = false): number {
@@ -326,6 +361,8 @@ export interface TrialEntry {
   avgNet: number | null
   ci95: [number, number] | null
   breakEvenFeePct: number | null
+  /** `--set` ile verilen ayar geçersiz kılmaları; yoksa null. */
+  overrides: Partial<SignalSettings> | null
 }
 
 /** Kullanılan ayar sürümü JSON'larının (sıralı, '\n' ile birleşik) sha256'sının ilk 12 hex karakteri. */
@@ -401,6 +438,7 @@ async function main(): Promise<void> {
   const days = numArg(args, '--days', 14)
   const warmDays = numArg(args, '--warm-days', 400) // nPOC en çok 365 gün geriye bakar
   const endDaysAgo = numArg(args, '--end-days-ago', 0, true) // son N gün dışarıda kalır (ayar denemeleri için)
+  const overrides = setArg(args)
   const dbPath = process.env.DB_PATH ?? 'data/radar.db'
   const sourceDb = new DatabaseSync(dbPath, { readOnly: true })
   try {
@@ -415,10 +453,10 @@ async function main(): Promise<void> {
     if (lasts.includes(null) || firsts.includes(null)) throw new Error('kaynakta 1m mum yok')
     const { fromTs, toTs, coveredDays } = replayWindow({ lasts: lasts as number[], firsts: firsts as number[], days, endDaysAgo })
     if (coveredDays < days) console.log(`uyarı: ${days} gün istendi, kaynakta ${coveredDays.toFixed(1)} gün var`)
-    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}`)
+    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}${overrides ? `  ayar: ${Object.entries(overrides).map(([k, v]) => `${k}=${v}`).join(' ')}` : ''}`)
 
     const t0 = Date.now()
-    const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
+    const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest, signalOverrides: overrides })
     console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
     console.log(`1 sn profil: ${profiles1s} gün (kalanı 1m)`)
     printReport(signals, args.includes('--all'), coveredDays)
@@ -430,6 +468,7 @@ async function main(): Promise<void> {
       commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '',
       paramHash: paramHashOf(paramSettings), sent: signals.filter(s => s.sent).length, resolved: st.n,
       avgNet: st.n ? st.totalNet! / st.n : null, ci95: st.ci95, breakEvenFeePct: st.breakEvenFeePct,
+      overrides: overrides ?? null,
     }
     const { sameParams, total } = appendTrial(process.env.REPLAY_TRIALS_PATH ?? TRIALS_PATH_DEFAULT, entry)
     console.log(`deneme: bu ayarlarla ${sameParams}. çalıştırma, kayıtta toplam ${total}`)
