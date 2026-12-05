@@ -1,6 +1,10 @@
-// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--all]
+// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--all]
 // DB_PATH kaynağını SALT OKUNUR açar; geçmiş 1m mumları sırayla gerçek seviye/sinyal/sonuç motorlarından
 // geçirir (ayrı bellek DB'sinde, Telegram yok) ve üretilecek sinyalleri ve sonuçlarını listeler.
+import { createHash } from 'node:crypto'
+import { execFileSync } from 'node:child_process'
+import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
+import { dirname } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
@@ -15,6 +19,7 @@ import { deepCheckedKey } from '../src/server/levels/deep.ts'
 import { LevelEngine } from '../src/server/levels/engine.ts'
 import { SignalEngine } from '../src/server/signals/engine.ts'
 import { OutcomeTracker } from '../src/server/signals/outcome.ts'
+import { currentParamVersion, loadSignalSettings } from '../src/server/signals/settings.ts'
 import { DAY, HOUR, MIN } from '../src/shared/time.ts'
 import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
 import type { Signal } from '../src/shared/signals.ts'
@@ -99,7 +104,7 @@ export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: 
  * "denetlendi" işareti (deepCheckedKey) gelecekten haber taşıdığı için silinir; dokunuşlar geçici DB'deki 1H+1m mumlardan gelir.
  * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
  */
-export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number }> {
+export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number; paramSettings: string[] }> {
   const db = openDb(':memory:')
   try {
     const warmFrom = o.fromTs - o.warmDays * DAY
@@ -110,7 +115,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     }
     copyRows(o.sourceDb, db, 'settings', '', [])
     for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
-    copyRows(o.sourceDb, db, 'levels_manual', '', [])
+    copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // pencere sonundan sonra eklenenler ileri bakış olur
     for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
     const profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
     let hourlyCopied = o.fromTs - (o.fromTs % HOUR) // 1H mumlar bu saat başına kadar kopyalı (fromTs saat ortasındaysa içinde bulunulan saat hariç)
@@ -152,7 +157,11 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     // Sonuçlar yalnızca mumlardan türetilir ve sinyal kararları sonuç durumuna bakmaz (tekrar kuralı yalnızca `sent`
     // satırlarını okur): her dakika çözmek yerine tüm mumlar yazıldıktan sonra tek geçişte çözülür (aynı sonuç, çok daha hızlı).
     await outcome.resolveAll()
-    return { signals: listSignals(db, { limit: 1_000_000 }).reverse(), profiles1s }
+    // Geçici DB yalnızca replay sırasında açılan ayar sürümlerini içerir (kaynaktan param_versions kopyalanmaz). Hiç aday
+    // çıkmasa da etkin ayarlar bir kez yazılır: deneme kaydındaki paramHash ayarları her zaman yansıtsın.
+    currentParamVersion(db, levels.settings(), loadSignalSettings(db), now)
+    const paramSettings = (db.prepare('SELECT settings FROM param_versions').all() as Array<{ settings: string }>).map(r => r.settings)
+    return { signals: listSignals(db, { limit: 1_000_000 }).reverse(), profiles1s, paramSettings }
   } finally {
     db.close()
   }
@@ -169,13 +178,146 @@ const counts = (xs: string[]) => {
 }
 const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(3) : '-')
 
-function numArg(args: string[], name: string, fallback: number): number {
+/** `allowZero` yalnızca 0'ın anlamlı olduğu bayraklar için (--end-days-ago); diğerleri pozitif ister. */
+function numArg(args: string[], name: string, fallback: number, allowZero = false): number {
   const i = args.indexOf(name)
   if (i < 0) return fallback
-  const v = Number(args[i + 1])
-  if (!Number.isFinite(v) || v <= 0) throw new Error(`${name} pozitif bir sayı olmalı`)
+  const raw = args[i + 1]
+  const v = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
+  if (!Number.isFinite(v) || (allowZero ? v < 0 : v <= 0)) throw new Error(`${name} ${allowZero ? 'negatif olmayan' : 'pozitif'} bir sayı olmalı`)
   return v
 }
+
+/**
+ * Yeniden oynatılacak pencere: toTs = en erken son mumun kapanışı − endDaysAgo gün (dakikaya aşağı hizalı),
+ * fromTs = toTs − days, en geç ortak ilk mumdan. Son endDaysAgo gün dışarıda kalır (ayar denemesi için "kör" son dilim).
+ */
+export function replayWindow(o: { lasts: number[]; firsts: number[]; days: number; endDaysAgo: number }): { fromTs: number; toTs: number; coveredDays: number } {
+  const rawTo = Math.min(...o.lasts) + MIN - o.endDaysAgo * DAY
+  const toTs = Math.floor(rawTo / MIN) * MIN
+  const fromTs = Math.max(toTs - o.days * DAY, Math.max(...o.firsts))
+  if (toTs <= fromTs) throw new Error(`pencere boş: bitiş ${tr(toTs)} TSİ ilk ortak mumdan (${tr(fromTs)}) önce; --end-days-ago değerini küçült`)
+  return { fromTs, toTs, coveredDays: (toTs - fromTs) / DAY }
+}
+
+export interface ReportStats {
+  n: number
+  winRate: number | null
+  avgWin: number | null
+  avgLoss: number | null
+  expectancy: number | null
+  totalNet: number | null
+  totalNetWithoutBest: number | null
+  ci95: [number, number] | null
+  breakEvenFeePct: number | null
+}
+
+const BOOT_RESAMPLES = 2000
+
+/** Küçük, tohumlu PRNG: aynı girdi her zaman aynı güven aralığını verir. */
+function mulberry32(seed: number): () => number {
+  let a = seed >>> 0
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0
+    let t = a
+    t = Math.imul(t ^ (t >>> 15), t | 1)
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61)
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296
+  }
+}
+
+const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
+
+/** Net R ortalaması için %95 bootstrap aralığı (2000 yeniden örnekleme, yüzdelik 2,5 / 97,5). */
+function bootstrapCi95(xs: number[]): [number, number] {
+  const rnd = mulberry32(1)
+  const means: number[] = []
+  for (let b = 0; b < BOOT_RESAMPLES; b++) {
+    let sum = 0
+    for (let k = 0; k < xs.length; k++) sum += xs[Math.floor(rnd() * xs.length)]!
+    means.push(sum / xs.length)
+  }
+  means.sort((a, b) => a - b)
+  return [means[Math.floor(0.025 * BOOT_RESAMPLES)]!, means[Math.ceil(0.975 * BOOT_RESAMPLES) - 1]!]
+}
+
+/**
+ * Sonucun ne kadar sağlam olduğunu gösteren istatistikler; "ortalama R" satırıyla aynı küme: gönderilmiş ve
+ * rNet'i çözülmüş sinyaller. breakEvenFeePct: işlem başına tek yön ücret % değeri f için ortalama(rGross − 2·f/100·giriş/|giriş−SL|) = 0.
+ */
+export function reportStats(signals: Signal[]): ReportStats {
+  const set = signals.filter(s => s.sent && s.rNet !== null)
+  const n = set.length
+  if (n === 0) return { n, winRate: null, avgWin: null, avgLoss: null, expectancy: null, totalNet: null, totalNetWithoutBest: null, ci95: null, breakEvenFeePct: null }
+  const nets = set.map(s => s.rNet!)
+  const wins = nets.filter(r => r > 0)
+  const losses = nets.filter(r => r <= 0)
+  const winRate = wins.length / n
+  const avgWin = wins.length ? mean(wins) : null
+  const avgLoss = losses.length ? mean(losses) : null
+  const totalNet = nets.reduce((a, b) => a + b, 0)
+  const grossMean = mean(set.map(s => s.rGross!))
+  const feeUnit = mean(set.map(s => (2 * s.entry) / (100 * Math.abs(s.entry - s.sl)))) // %1 ücretin R maliyeti
+  return {
+    n, winRate, avgWin, avgLoss,
+    expectancy: winRate * (avgWin ?? 0) + (1 - winRate) * (avgLoss ?? 0),
+    totalNet,
+    totalNetWithoutBest: totalNet - Math.max(...nets),
+    ci95: n < 2 ? null : bootstrapCi95(nets),
+    breakEvenFeePct: grossMean > 0 && Number.isFinite(feeUnit) && feeUnit > 0 ? grossMean / feeUnit : null,
+  }
+}
+
+// ---- Deneme günlüğü ----
+
+export const TRIALS_PATH_DEFAULT = 'data/logs/replay-trials.jsonl'
+
+export interface TrialEntry {
+  runAt: string
+  fromTs: number
+  toTs: number
+  days: number
+  endDaysAgo: number
+  commit: string | null
+  dirty: boolean | null
+  paramHash: string
+  sent: number
+  resolved: number
+  avgNet: number | null
+  ci95: [number, number] | null
+  breakEvenFeePct: number | null
+}
+
+/** Kullanılan ayar sürümü JSON'larının (sıralı, '\n' ile birleşik) sha256'sının ilk 12 hex karakteri. */
+export function paramHashOf(paramSettings: string[]): string {
+  return createHash('sha256').update([...paramSettings].sort().join('\n')).digest('hex').slice(0, 12)
+}
+
+/** Günlüğe tek JSON satırı ekler (klasörü açar) ve ekleneni de sayarak aynı paramHash'li / toplam satır sayısını döner. */
+export function appendTrial(path: string, entry: TrialEntry): { sameParams: number; total: number } {
+  mkdirSync(dirname(path), { recursive: true })
+  appendFileSync(path, `${JSON.stringify(entry)}\n`)
+  let sameParams = 0
+  let total = 0
+  for (const line of readFileSync(path, 'utf8').split('\n')) {
+    if (!line.trim()) continue
+    total++
+    try {
+      if ((JSON.parse(line) as { paramHash?: string }).paramHash === entry.paramHash) sameParams++
+    } catch { /* bozuk satır yalnızca toplamda sayılır */ }
+  }
+  return { sameParams, total }
+}
+
+function gitOut(args: string[]): string | null {
+  try {
+    return execFileSync('git', args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return null
+  }
+}
+
+const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3))
 
 export function printReport(signals: Signal[], all: boolean, days: number): void {
   const sent = signals.filter(s => s.sent)
@@ -196,12 +338,18 @@ export function printReport(signals: Signal[], all: boolean, days: number): void
   console.log(`tüm adayların durum dağılımı: ${counts(signals.map(s => s.state))}`)
   console.log(`gönderilen tetik dağılımı: ${counts(sent.map(s => `${s.tf}/${s.trigger}`))}`)
   console.log(`ortalama R (gönderilen, çözülmüş ${resolved.length}): brüt ${avg(resolved.map(s => s.rGross!))}  net ${avg(resolved.map(s => s.rNet!))}`)
+  const st = reportStats(signals)
+  console.log(`isabet oranı: ${st.winRate === null ? '-' : `%${(st.winRate * 100).toFixed(1)}`}  ort. kazanç: ${f3(st.avgWin)}R  ort. kayıp: ${f3(st.avgLoss)}R  beklenti: ${f3(st.expectancy)}R`)
+  console.log(`toplam net R: ${f3(st.totalNet)}  en iyi işlem hariç: ${f3(st.totalNetWithoutBest)}`)
+  console.log(`ortalama net R %95 güven aralığı (bootstrap): ${st.ci95 ? `[${st.ci95[0].toFixed(3)}, ${st.ci95[1].toFixed(3)}]` : 'yok (n < 2)'}`)
+  console.log(`başa baş ücret (işlem başına tek yön): ${st.breakEvenFeePct === null ? 'yok (brüt ortalama ≤ 0 ya da riski 0 olan sinyal var)' : `%${st.breakEvenFeePct.toFixed(4)}`}`)
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const days = numArg(args, '--days', 14)
   const warmDays = numArg(args, '--warm-days', 400) // nPOC en çok 365 gün geriye bakar
+  const endDaysAgo = numArg(args, '--end-days-ago', 0, true) // son N gün dışarıda kalır (ayar denemeleri için)
   const dbPath = process.env.DB_PATH ?? 'data/radar.db'
   const sourceDb = new DatabaseSync(dbPath, { readOnly: true })
   try {
@@ -214,18 +362,26 @@ async function main(): Promise<void> {
     const lasts = symbols.map(s => lastCandleTs(sourceDb, s.instId))
     const firsts = symbols.map(s => firstCandleTs(sourceDb, s.instId))
     if (lasts.includes(null) || firsts.includes(null)) throw new Error('kaynakta 1m mum yok')
-    const toTs = Math.min(...(lasts as number[])) + MIN
-    const firstTs = Math.max(...(firsts as number[]))
-    const fromTs = Math.max(toTs - days * DAY, firstTs)
-    const coveredDays = (toTs - fromTs) / DAY
+    const { fromTs, toTs, coveredDays } = replayWindow({ lasts: lasts as number[], firsts: firsts as number[], days, endDaysAgo })
     if (coveredDays < days) console.log(`uyarı: ${days} gün istendi, kaynakta ${coveredDays.toFixed(1)} gün var`)
-    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün`)
+    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}`)
 
     const t0 = Date.now()
-    const { signals, profiles1s } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
+    const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest })
     console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
     console.log(`1 sn profil: ${profiles1s} gün (kalanı 1m)`)
     printReport(signals, args.includes('--all'), coveredDays)
+
+    const st = reportStats(signals)
+    const status = gitOut(['status', '--porcelain'])
+    const entry: TrialEntry = {
+      runAt: new Date().toISOString(), fromTs, toTs, days, endDaysAgo,
+      commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '',
+      paramHash: paramHashOf(paramSettings), sent: signals.filter(s => s.sent).length, resolved: st.n,
+      avgNet: st.n ? st.totalNet! / st.n : null, ci95: st.ci95, breakEvenFeePct: st.breakEvenFeePct,
+    }
+    const { sameParams, total } = appendTrial(process.env.REPLAY_TRIALS_PATH ?? TRIALS_PATH_DEFAULT, entry)
+    console.log(`deneme: bu ayarlarla ${sameParams}. çalıştırma, kayıtta toplam ${total}`)
   } finally {
     sourceDb.close()
   }

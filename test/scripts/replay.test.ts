@@ -1,10 +1,11 @@
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { createHash } from 'node:crypto'
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs'
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
-import { copyHourlyCandles, copySecondsProfiles, replaySignals } from '../../scripts/replay-signals.ts'
+import { appendTrial, copyHourlyCandles, copySecondsProfiles, paramHashOf, replaySignals, replayWindow, reportStats } from '../../scripts/replay-signals.ts'
+import type { TrialEntry } from '../../scripts/replay-signals.ts'
 import { Bus } from '../../src/server/bus.ts'
 import type { BusEvents } from '../../src/server/bus.ts'
 import { getCandles, upsertCandles } from '../../src/server/db/candles.ts'
@@ -18,6 +19,7 @@ import { DeepTracker, deepReadyKey } from '../../src/server/levels/deep.ts'
 import { DEFAULT_LEVEL_SETTINGS } from '../../src/server/levels/engine.ts'
 import { NpocTracker } from '../../src/server/levels/npoc.ts'
 import { DAY, HOUR, MIN } from '../../src/shared/time.ts'
+import type { Signal } from '../../src/shared/signals.ts'
 import type { Candle } from '../../src/shared/types.ts'
 import { makeCandles } from '../helpers/candles.ts'
 import { hourlyFlat } from '../helpers/deep.ts'
@@ -312,5 +314,121 @@ describe('replaySignals: derin seviyeler', () => {
     sourceDb.close()
     // 7 Ara: önceki ay Kasım; Ekim artık "eski ay" ve kapanışı pencerede olduğu için yalnızca kancayla kurulur.
     expect(snapshotIds(signals)).toContain(NML_ID(OCT))
+  })
+})
+
+/** Yalnızca reportStats'ın okuduğu alanlar. */
+const sig = (p: { entry: number; sl: number; rGross: number | null; rNet: number | null; sent?: boolean }): Signal =>
+  ({ sent: true, ...p }) as unknown as Signal
+
+describe('reportStats', () => {
+  // Giriş/SL riski: A 1, B 2, C 2. netR: 1.9, -1.1, 0.8; brüt: 2, -1, 1.
+  const A = sig({ entry: 100, sl: 99, rGross: 2, rNet: 1.9 })
+  const B = sig({ entry: 100, sl: 98, rGross: -1, rNet: -1.1 })
+  const C = sig({ entry: 200, sl: 198, rGross: 1, rNet: 0.8 })
+
+  it('elle hesaplanmış alanlar; gönderilmeyen ve çözülmemiş sinyaller kümeye girmez', () => {
+    const st = reportStats([A, B, C, sig({ entry: 100, sl: 99, rGross: 9, rNet: 5, sent: false }), sig({ entry: 100, sl: 99, rGross: null, rNet: null })])
+    expect(st.n).toBe(3)
+    expect(st.winRate).toBeCloseTo(2 / 3, 12)
+    expect(st.avgWin).toBeCloseTo(1.35, 12)
+    expect(st.avgLoss).toBeCloseTo(-1.1, 12)
+    expect(st.expectancy).toBeCloseTo(1.6 / 3, 12) // ortalama net R'ye eşit
+    expect(st.totalNet).toBeCloseTo(1.6, 12)
+    expect(st.totalNetWithoutBest).toBeCloseTo(-0.3, 12)
+    // ücret birimi: ortalama(2·giriş/(100·risk)) = (2 + 1 + 2) / 3; brüt ortalama 2/3 → 0,4 (f=0,4 ile ortalama maliyet = ortalama brüt R).
+    expect(st.breakEvenFeePct).toBeCloseTo(0.4, 12)
+    const [lo, hi] = st.ci95!
+    expect(lo).toBeLessThanOrEqual(1.6 / 3)
+    expect(hi).toBeGreaterThanOrEqual(1.6 / 3)
+    expect(lo).toBeGreaterThanOrEqual(-1.1)
+    expect(hi).toBeLessThanOrEqual(1.9)
+    expect(reportStats([A, B, C]).ci95).toEqual(st.ci95) // tohumlu: aynı girdi, aynı aralık
+  })
+
+  it('n=10: aralık uçların içinde ve tohuma bağlı sabit değerler (Math.random ya da başka tohum bunu bozar)', () => {
+    const xs = [-1, -1, -1, -1, -1, 2, 2.5, 1.8, -0.4, 3.1]
+    const [lo, hi] = reportStats(xs.map(r => sig({ entry: 100, sl: 99, rGross: r + 0.1, rNet: r }))).ci95!
+    expect(lo).toBeGreaterThan(-1)
+    expect(hi).toBeLessThan(3.1)
+    expect(lo).toBeCloseTo(-0.58, 9)
+    expect(hi).toBeCloseTo(1.49, 9)
+  })
+
+  it('n=2, ±1: bootstrap ortalamaları {-1, 0, 1}; %95 aralığı [-1, 1]', () => {
+    const st = reportStats([sig({ entry: 100, sl: 99, rGross: 1, rNet: 1 }), sig({ entry: 100, sl: 99, rGross: -1, rNet: -1 })])
+    expect(st.ci95).toEqual([-1, 1])
+    expect(st.breakEvenFeePct).toBeNull() // brüt ortalama 0
+  })
+
+  it('n=1: ci95 yok, kazanç/kayıt tanımlı olanlar dolu', () => {
+    const st = reportStats([sig({ entry: 100, sl: 99, rGross: 1, rNet: 0.5 })])
+    expect(st).toEqual({
+      n: 1, winRate: 1, avgWin: 0.5, avgLoss: null, expectancy: 0.5, totalNet: 0.5, totalNetWithoutBest: 0, ci95: null, breakEvenFeePct: 0.5,
+    })
+  })
+
+  it('n=0: hepsi null', () => {
+    expect(reportStats([])).toEqual({
+      n: 0, winRate: null, avgWin: null, avgLoss: null, expectancy: null, totalNet: null, totalNetWithoutBest: null, ci95: null, breakEvenFeePct: null,
+    })
+  })
+
+  it('yalnızca kayıplar: avgWin null, beklenti ortalama net R, başa baş yok', () => {
+    const st = reportStats([sig({ entry: 100, sl: 99, rGross: -1, rNet: -1.1 }), sig({ entry: 100, sl: 99, rGross: 0, rNet: -0.1 })])
+    expect(st.winRate).toBe(0)
+    expect(st.avgWin).toBeNull()
+    expect(st.avgLoss).toBeCloseTo(-0.6, 12)
+    expect(st.expectancy).toBeCloseTo(-0.6, 12)
+    expect(st.breakEvenFeePct).toBeNull()
+  })
+})
+
+describe('replayWindow', () => {
+  const D0 = Date.UTC(2026, 0, 1)
+  const END = D0 + 10 * DAY
+  const w = { lasts: [END - MIN, END], firsts: [D0, D0 + DAY] }
+
+  it('endDaysAgo 0: bitiş en erken son mumun kapanışı', () => {
+    expect(replayWindow({ ...w, days: 3, endDaysAgo: 0 })).toEqual({ fromTs: END - 3 * DAY, toTs: END, coveredDays: 3 })
+  })
+
+  it('endDaysAgo > 0 (ondalık dahil): pencere o kadar geri kayar', () => {
+    expect(replayWindow({ ...w, days: 3, endDaysAgo: 2 })).toEqual({ fromTs: END - 5 * DAY, toTs: END - 2 * DAY, coveredDays: 3 })
+    expect(replayWindow({ ...w, days: 1, endDaysAgo: 0.5 })).toEqual({ fromTs: END - 1.5 * DAY, toTs: END - 0.5 * DAY, coveredDays: 1 })
+  })
+
+  it('kaynak yetmezse başlangıç en geç ortak ilk mum; kapsanan gün azalır', () => {
+    expect(replayWindow({ ...w, days: 100, endDaysAgo: 2 })).toEqual({ fromTs: D0 + DAY, toTs: END - 2 * DAY, coveredDays: 7 })
+  })
+
+  it('bitiş ilk mumdan önce/eşitse hata', () => {
+    expect(() => replayWindow({ ...w, days: 3, endDaysAgo: 9 })).toThrow('pencere boş')
+    expect(() => replayWindow({ ...w, days: 3, endDaysAgo: 9.5 })).toThrow('pencere boş')
+  })
+})
+
+describe('deneme günlüğü', () => {
+  const entry = (paramHash: string): TrialEntry => ({
+    runAt: '2026-12-05T10:00:00.000Z', fromTs: 1, toTs: 2, days: 14, endDaysAgo: 30, commit: 'abc1234', dirty: false,
+    paramHash, sent: 5, resolved: 4, avgNet: 0.25, ci95: [-0.5, 0.9], breakEvenFeePct: 0.04,
+  })
+
+  it('klasörü açar, satır ekler; aynı paramHash ve toplam satırı sayar', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'replay-trials-'))
+    dirs.push(dir)
+    const path = join(dir, 'alt', 'trials.jsonl')
+    expect(appendTrial(path, entry('aaa'))).toEqual({ sameParams: 1, total: 1 })
+    expect(appendTrial(path, entry('bbb'))).toEqual({ sameParams: 1, total: 2 })
+    writeFileSync(path, `${readFileSync(path, 'utf8')}bozuk satır\n`)
+    expect(appendTrial(path, entry('aaa'))).toEqual({ sameParams: 2, total: 4 })
+    const lines = readFileSync(path, 'utf8').trim().split('\n')
+    expect(JSON.parse(lines[0]!)).toEqual(entry('aaa'))
+  })
+
+  it('paramHashOf: 12 hex, sıradan bağımsız, içerikten bağımlı', () => {
+    expect(paramHashOf(['{"a":1}', '{"b":2}'])).toMatch(/^[0-9a-f]{12}$/)
+    expect(paramHashOf(['{"a":1}', '{"b":2}'])).toBe(paramHashOf(['{"b":2}', '{"a":1}']))
+    expect(paramHashOf(['{"a":1}'])).not.toBe(paramHashOf(['{"a":2}']))
   })
 })
