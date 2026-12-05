@@ -312,7 +312,7 @@ Her bileşen `score_parts` içinde ayrı saklanır.
 
 - Gönderme eşiği **50**.
 - Tetik mumunun alıcı hacmi kapsamı eksikse (açılış/uyanma sonrası) bu bileşen "bilinmiyor" olarak saklanır ve puana katılmaz (0 sayılmaz).
-- **Parametre sürümü** şunlardan biri değişince artar: sinyal ayarları, seviye kaynaklarının açık/kapalı durumu, nPOC sınırları, confluence toleransı, profil satır boyu. Manuel seviye düzenlemeleri (anlık görüntüde zaten var), bakiye/risk, olay ve bildirim ayarları sürüm artırmaz. Her sürümün tüm ayarları `param_versions`'ta saklanır.
+- **Parametre sürümü** şunlardan biri değişince artar: sinyal ayarları, seviye kaynaklarının açık/kapalı durumu, nPOC sınırları, confluence toleransı, profil satır boyu. Manuel seviye düzenlemeleri (anlık görüntüde zaten var), bakiye/risk, olay ve bildirim ayarları sürüm artırmaz. Her sürümün tüm ayarları `param_versions`'ta saklanır. Sürümü etkileyen ayarlara ücret (`feePct`) ve filtre yöntemi işareti (`gate: 'net'`) da eklenir; bakiye ve risk % hâlâ sürüme girmez.
 
 ### 10.6 Pozisyon büyüklüğü
 
@@ -328,7 +328,7 @@ Ayarlar: bakiye (USDT) ve işlem başına risk (%). `kontrat = floor(risk_usd / 
   - Sinyal zaman diliminde **48 mum** içinde sonuçlanmazsa → **zaman aşımı**: TP1 öncesiyse o anki kapanışla R; TP1 sonrasıysa `0,5·R1 + 0,5·R(kapanış)`. Zaman aşımları isabet oranına katılmaz.
 - **Belirsiz mum** (TP1 öncesi aynı 1m mumda hem hedef hem stop): o dakikanın 1 sn mumları çekilir (tek istek, ~3 ay geriye) ve ilk dokunana göre karar verilir. Aynı saniyede ikisi de varsa **belirsiz**: kazanç sayılmaz, karar verilmiş sayıya ve isabet oranı paydasına girmez, ortalama R'de −1R sayılır.
 - **R hesabı** (öneri): yarısı TP1'de, yarısı TP2'ye ya da BE'ye. TP2 = `0,5·R1 + 0,5·R2`; BE = `0,5·R1`; SL = −1; tek hedefli sinyalde TP1 = R1.
-- **Net R:** taraf başına işlem ücreti ayarı (varsayılan **%0,05** taker; kullanıcı kendi oranını girer). Ücretin R cinsinden maliyeti `2 × ücret × giriş / |giriş − SL|`. İstatistiklerde brüt ve net R yan yana. 1,5R filtresi brüt R'ye uygulanır.
+- **Net R:** taraf başına işlem ücreti ayarı (varsayılan **%0,05** taker; kullanıcı kendi oranını girer). Ücretin R cinsinden maliyeti `2 × ücret × giriş / |giriş − SL|`. İstatistiklerde brüt ve net R yan yana. minR (1,5R) filtresi NET R'ye uygulanır: TP1'e brüt R'den gidiş-dönüş ücreti düşülür (netR = R − 2·ücret%/100·giriş / |giriş − SL|; ücret = Pozisyon ayarlarındaki feePct, varsayılan %0,05 taraf başına). Net R < minR ise aday 'filtered' olur. Telegram mesajındaki TP R değerleri brüt kalır. Ücret net-R filtresini etkilediği için param sürümüne girer (`feePct`); filtrenin brüt/net olduğu `gate: 'net'` işaretiyle sürüme yazılır, böylece istatistikler öncesini/sonrasını ayırır.
 - TP1 % = TP1'e ulaşan tüm sinyaller (son durumları ne olursa olsun).
 - Her sinyal için MFE ve MAE (R cinsinden) saklanır.
 - "Girdim / Geçtim" Telegram'dan ya da arayüzdeki sinyal detayından işaretlenir (düzeltilebilir).
@@ -389,13 +389,16 @@ Kaynak: kullanıcının yapıştırdığı liste. Kalın eşikler kullanıcını
 
 ### 12.1 Kurulum
 
-Kullanıcı BotFather'dan bir bot oluşturur, token'ı `.env` dosyasına kendisi yazar, sonra bota `/start` gönderir. `TELEGRAM_CHAT_ID` boşsa arayüzde "bu sohbeti bağla" onayı gösterilir. Token ve sohbet kimliği kodda ya da veritabanında saklanmaz, depoya girmez.
+Kullanıcı BotFather'dan bir bot oluşturur, token'ı `.env` dosyasına kendisi yazar, sonra bota `/start` gönderir. `TELEGRAM_CHAT_ID` doluyken `/start`'a yalnızca o sohbetten yanıt verilir. `TELEGRAM_CHAT_ID` boşsa arayüzde "bu sohbeti bağla" onayı gösterilir. Token ve sohbet kimliği kodda ya da veritabanında saklanmaz, depoya girmez.
 
 ### 12.2 Kanallar ve gürültü kontrolü
 
 - Her olay için kanal: **Sesli / Sessiz / Sadece panel / Kapalı**. Sessiz = `disable_notification`.
 - **Sessiz saatler** (varsayılan kapalı): bu saatlerde sesli olanlar sessize düşer.
-- **Öncelikli kuyruk:** önce sinyaller, sonra sesli, sonra sessiz bildirimler. Sohbet başına saniyede en fazla 1 mesaj; 429'da `retry_after`'a uyulur. Sinyaller asla birleştirilmez ve başka mesajların arkasında beklemez.
+- **/sessiz [dk] ve /ac** (yalnızca bağlı sohbet): sinyaller verilen süre (1-1440 dk, varsayılan 60) `disable_notification` ile gelir, bırakılmaz; bitiş zamanı `settings` tablosunda `telegramMuteUntil` (ms) olarak saklanır. `/ac` temizler.
+- **Taşma sigortası:** 30 dk'lık kayan pencerede 7. sinyal gönderilecekse sessiz süre şimdi + 30 dk yapılır, o sinyal sessiz gider ve tek bir sesli uyarı gönderilir. Sayaç bellektedir.
+- **Gönderim anı denetimi:** kuyruktayken sonuçlanan ya da TP1'i gelen sinyal gönderilmez (takip mesajları da); mum kapanışından 5 dk'dan geç gidende ilk satır "⚠️ N dk gecikmeli".
+- **Öncelikli kuyruk:** önce sinyaller, sonra sesli, sonra sessiz bildirimler. Sohbet başına saniyede en fazla 1 mesaj; 429'da `retry_after`'a uyulur. Sinyaller asla birleştirilmez ve başka mesajların arkasında beklemez. Kuyrukta beklerken sonuçlanan sinyal ise hiç gönderilmez.
 - Biçim HTML (`< > &` kaçışlanır). Mesajlar 4096 karakteri geçmez.
 
 ### 12.3 Mesaj örnekleri

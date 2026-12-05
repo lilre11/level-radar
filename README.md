@@ -76,9 +76,13 @@ Token yoksa bildirimler kapalıdır ve uygulama normal çalışır. Token ve soh
 5. Gelen kimliği `.env` dosyasına `TELEGRAM_CHAT_ID=...` olarak yazın.
 6. Uygulamayı yeniden başlatın. Sistem sayfasındaki Telegram durumu "Çalışıyor" olur.
 
-Kurulumu denemek için bota `/test` yazın: son kaydedilen sinyalin (yoksa sabit bir örneğin) mesajı "TEST" etiketiyle gelir. Uygulama yalnızca `TELEGRAM_CHAT_ID`'deki sohbete yazar ve yalnızca oradan gelen komut ve düğmeleri işler.
+Kurulumu denemek için bota `/test` yazın: son kaydedilen sinyalin (yoksa sabit bir örneğin) mesajı "TEST" etiketiyle gelir. Uygulama yalnızca `TELEGRAM_CHAT_ID`'deki sohbete yazar ve yalnızca oradan gelen komut ve düğmeleri işler. `/start`'a, sohbet bağlı değilken her sohbetten, bağlıyken yalnızca kendi sohbetinizden yanıt verilir; başka sohbetler yanıt almaz.
 
 Gönderilen her sinyal mesajında "✅ Girdim" ve "❌ Geçtim" düğmeleri vardır; seçim Sinyaller sayfasına yansır. Sinyalin durumu değiştiğinde (TP1, TP2, BE, SL, zaman aşımı) mesaja sessiz bir takip yanıtı gelir.
+
+Sinyalleri sessize almak için `/sessiz [dk]` yazın (1-1440 dk, verilmezse 60): bu sürede sinyaller yine gelir ama bildirim sesi çalmaz; yanıt "Sinyaller HH:MM TSİ'ye kadar sessiz gelecek" der. `/ac` sesi hemen geri açar. Sessiz süre veritabanında tutulur, yeniden başlatmada korunur. Son 30 dk'da 6'dan fazla sinyal gelirse taşma sigortası devreye girer: 7. sinyal ve sonraki 30 dk'dakiler sessiz gelir, bunu bildiren tek bir uyarı gönderilir (`/ac` ile açılır).
+
+Sinyal mesajı gönderim anında denetlenir: Telegram'a ulaşılamadığı için kuyrukta beklerken sonuçlanan (ya da TP1'i gelen) sinyal gönderilmez, günlüğe yazılır; takip mesajları da gitmez. Mum kapanışından 5 dk'dan geç giden sinyalin ilk satırı "⚠️ N dk gecikmeli" olur.
 
 Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağlı değil", "Çalışıyor", "Hata" (ör. geçersiz token ya da Telegram'a ulaşılamıyor; uygulama çalışmaya devam eder ve bağlantıyı yeniden dener).
 
@@ -119,6 +123,18 @@ npm run replay:signals -- --days 30
 ```
 
 Kayıtlı geçmiş 1 dakikalık mumları sırayla seviye, sinyal ve sonuç motorlarından geçirir ve son `--days` günde üretilecek sinyalleri, sonuçlarını ve sinyal sıklığını listeler. Veritabanını salt okunur açar (ayrı bir bellek veritabanında çalışır) ve Telegram'a bir şey göndermez. `--warm-days` (varsayılan 400) ısınma için kopyalanan geçmişi belirler; `--all` gönderilmeyen adayları da listeler.
+
+```sh
+npm run replay:signals -- --days 30 --end-days-ago 30
+```
+
+`--end-days-ago N` (N >= 0, ondalık olabilir, varsayılan 0): kaynağın son N gününü dışarıda bırakır. Pencere `bitiş = en erken son mumun kapanışı − N gün`, `başlangıç = bitiş − --days` (en geç ortak ilk mumdan önce olamaz) olur. Bitiş ilk mumdan önceye düşerse araç hata verir.
+
+Rapor, mevcut "ortalama R" satırının ardından aynı küme (gönderilmiş ve netR'si çözülmüş sinyaller) üzerinden şunları basar: isabet oranı, ortalama kazanç/kayıp, beklenti (= ortalama net R), toplam net R ve en iyi işlem hariç toplam, ortalama net R için %95 bootstrap güven aralığı (2000 yeniden örnekleme, sabit tohum; n < 2 ise "yok"), ve başa baş ücret (ortalama brüt R'nin sıfırlandığı işlem başına tek yön ücret %; brüt ortalama ≤ 0 ya da riski 0 olan sinyal varsa "yok").
+
+Deneme günlüğü: her çalıştırma `data/logs/replay-trials.jsonl` dosyasına (yol `REPLAY_TRIALS_PATH` ile değişir; klasör yoksa açılır, `data/logs/` git'te yoktur) tek JSON satırı ekler: runAt, fromTs, toTs, days, endDaysAgo, commit, dirty, paramHash (kullanılan ayar sürümü JSON'larının sha256'sının ilk 12 hex'i), sent, resolved, avgNet, ci95, breakEvenFeePct. Çıktının son satırı `deneme: bu ayarlarla N. çalıştırma, kayıtta toplam M` olur; yani aynı ayarlarla kaç kez, toplamda kaç kez denendiği görünür. Çok sayıda ayar denenirse en iyi sonuç şansla da çıkabilir; bu sayı onu hesaba katmak içindir.
+
+Protokol: ayar denemeleri `--end-days-ago 30` ile yapılır; son 30 gün yalnızca son kontrolde açılır (`--end-days-ago` olmadan veya 0 ile). Araç bunu kilitlemez, kural yazılıdır. Manuel seviyelerden yalnızca pencere bitişinden önce eklenenler kopyalanır; böylece saklı dönemde eklenen seviyeler denemelere sızmaz. Hiç aday çıkmayan çalıştırmalarda da paramHash etkin ayarları yansıtır.
 
 ## Hacim profili kontrolü
 
