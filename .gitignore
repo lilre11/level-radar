@@ -5,3 +5,8 @@ data/logs/
 .env
 .playwright-mcp/
 .impeccable/
+.env.*
+!.env.example
+*.pem
+*.key
+secrets/
