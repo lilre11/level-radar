@@ -43,6 +43,8 @@ export interface LoadOptions {
   fundingDbPath?: string
   /** 1 dakikalık araştırma mum DB'si (candles_1m_research); yoksa loadMinute hata verir. */
   minuteDbPath?: string
+  /** OKX SPOT 1H araştırma mum DB'si (candles_1h_spot; scripts/research/fetch-spot.ts); yoksa loadSpot1h hata verir. */
+  spotDbPath?: string
   /** Binance USD-M akış DB'si (binance_1m, binance_oi_5m; scripts/research/fetch-flow.ts); yoksa akış yükleyicileri hata verir. */
   flowDbPath?: string
   /** true değilse ts >= HOLDOUT_TS hiçbir koşulda okunmaz. */
@@ -54,6 +56,7 @@ export const DEFAULT_PATHS = {
   radarDbPath: 'data/radar.db',
   fundingDbPath: 'data/research/funding.db',
   minuteDbPath: 'data/research/candles1m.db',
+  spotDbPath: 'data/research/spot1h.db',
   flowDbPath: 'data/research/flow.db',
 }
 
@@ -132,6 +135,33 @@ export function loadMinute(symbol: string, fromTs: number, toTs: number, opts: L
       out.push({ ts: Number(r.ts), o: Number(r.o), h: Number(r.h), l: Number(r.l), c: Number(r.c), vol: Number(r.vol) })
     }
     return out
+  } finally {
+    db.close()
+  }
+}
+
+/** Perp instId'sinin OKX spot çifti: 'BTC-USDT-SWAP' -> 'BTC-USDT'. Spot instId verilirse aynen döner. */
+export function spotInstId(perpOrSpot: string): string {
+  if (!/^[A-Z0-9]+-USDT(-SWAP)?$/.test(perpOrSpot)) throw new Error(`${perpOrSpot}: spot çifti eşlenemiyor (X-USDT-SWAP bekleniyor)`)
+  return perpOrSpot.replace(/-SWAP$/, '')
+}
+
+/**
+ * Bir sembolün [fromTs, toTs) OKX SPOT 1H mumları (data/research/spot1h.db, scripts/research/fetch-spot.ts); perp 1H yükleyici gibi
+ * hold-out'a mühürlü. Sembol perp ('BTC-USDT-SWAP') ya da spot ('BTC-USDT') instId olabilir. Veri yoksa hata verir (yedek yok).
+ * vol = taban coin cinsinden hacim.
+ */
+export function loadSpot1h(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): Bar[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const spot = spotInstId(symbol)
+  const db = openReadOnly(opts.spotDbPath ?? DEFAULT_PATHS.spotDbPath)
+  if (!db) throw new Error(`${symbol}: spot 1H araştırma DB'si yok (node scripts/research/fetch-spot.ts)`)
+  try {
+    if (!hasTable(db, 'candles_1h_spot')) throw new Error(`${symbol}: spot DB'sinde candles_1h_spot tablosu yok`)
+    const rows = db
+      .prepare('SELECT ts, o, h, l, c, vol FROM candles_1h_spot WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
+      .all(spot, fromTs, upper) as Record<string, unknown>[]
+    return rowsToBars(rows)
   } finally {
     db.close()
   }
