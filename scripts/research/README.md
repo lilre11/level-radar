@@ -9,6 +9,7 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
 
 - **Veri**: `data/research/candles1h.db` (`candles_1h_research`), yoksa BTC/ETH için `data/radar.db` `candles_1h`.
   1m: `data/research/candles1m.db` (`candles_1m_research`, BTC/ETH, `node scripts/research/fetch-1m.ts [run|report] [--max-minutes N]`, kaldığı yerden devam eder, sonunda boşluk raporu); okuma `loadMinute` ile, 1H gibi hold-out'a mühürlü.
+  Akış (Binance USD-M, BTCUSDT/ETHUSDT): `data/research/flow.db` — `binance_1m` (1m mum + taker hacimleri, 2020-01..) ve `binance_oi_5m` (açık faiz + oran serileri, 5 dk; BTC 2020-09'dan, ETH 2021-12'den — öncesi kaynakta yok); `node scripts/research/fetch-flow.ts [run|report] [--max-minutes N]` (data.binance.vision, kaldığı yerden devam eder, sonunda kapsama + Binance↔OKX 1m kapanış farkı raporu); okuma `loadBinance1m` / `loadOi5m` ile, hold-out'a mühürlü.
   Fonlama: `data/research/funding.db` (`funding_research`). 1H → 4H/1D UTC hizalı; eksik kovalar atlanır.
 - **Ayrımlar**: train 2020–2023, validate 2024–2025, trainval 2020–2025. **Hold-out (ts ≥ 2026-01-01) mühürlü**:
   yükleyiciler `--holdout` olmadan hata verir ve SQL'de de keser (`--split holdout` yalnızca `--holdout` ile).

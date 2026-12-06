@@ -31,12 +31,12 @@ async function throttle(key: string, gapMs: number): Promise<void> {
   if (wait > 0) await sleep(wait)
 }
 
-async function http(url: string, gapKey: string, gapMs: number): Promise<Response> {
+export async function http(url: string, gapKey: string, gapMs: number): Promise<Response> {
   let delay = 1000
   for (let attempt = 0; ; attempt++) {
     await throttle(gapKey, gapMs)
     try {
-      const res = await fetch(url)
+      const res = await fetch(url, { signal: AbortSignal.timeout(120_000) }) // takılı bağlantı süresiz beklemesin
       if (res.status === 429 || res.status >= 500) {
         await res.arrayBuffer()
         throw new Error(`HTTP ${res.status}`)
@@ -191,7 +191,7 @@ function openFundingDb(): DatabaseSync {
 }
 
 // Asgari zip okuyucu: yalnızca bellekte, stored(0)/deflate(8); dosyaya çıkarma yok. Merkezi dizini kullanır.
-function readZipEntries(buf: Buffer): Array<{ name: string; data: Buffer }> {
+export function readZipEntries(buf: Buffer): Array<{ name: string; data: Buffer }> {
   const MAX_ENTRY = 64 * 1024 * 1024
   let eocd = -1
   for (let i = buf.length - 22; i >= Math.max(0, buf.length - 22 - 65535); i--) {
@@ -240,15 +240,15 @@ function parseFundingCsv(text: string, tsCols: string[], rateCols: string[]): Ar
   return out
 }
 
-// Güvenilir ana makineden zip indirir (yoksa); 404 → null
-async function downloadZip(url: string, file: string, gapKey: string, gapMs: number): Promise<Buffer | null> {
+// Güvenilir ana makineden zip indirir (yoksa); 404 → null. file=null → diske yazılmaz/okunmaz (yalnızca bellek).
+export async function downloadZip(url: string, file: string | null, gapKey: string, gapMs: number): Promise<Buffer | null> {
   if (!ALLOWED_HOSTS.has(new URL(url).hostname)) throw new Error(`izinli olmayan ana makine: ${url}`)
-  if (existsSync(file)) return readFileSync(file)
+  if (file !== null && existsSync(file)) return readFileSync(file)
   const res = await http(url, gapKey, gapMs)
   if (res.status === 404) { await res.arrayBuffer(); return null }
   if (!res.ok) throw new Error(`${url}: HTTP ${res.status}`)
   const buf = Buffer.from(await res.arrayBuffer())
-  writeFileSync(file, buf)
+  if (file !== null) writeFileSync(file, buf)
   return buf
 }
 
@@ -399,10 +399,12 @@ async function check(): Promise<boolean> {
 }
 
 // ---- Giriş ----
-const cmd = process.argv[2] ?? 'all'
-const refresh = process.argv.includes('--refresh-universe')
-const u = await loadUniverse(refresh)
-if (cmd === 'candles' || cmd === 'all') await fetchCandles(u)
-if (cmd === 'funding' || cmd === 'all') await fetchFunding(u)
-if (cmd === 'check' || cmd === 'all') { if (!(await check())) process.exitCode = 1 }
-if (cmd === 'report' || cmd === 'all') report(u)
+if (import.meta.main) {
+  const cmd = process.argv[2] ?? 'all'
+  const refresh = process.argv.includes('--refresh-universe')
+  const u = await loadUniverse(refresh)
+  if (cmd === 'candles' || cmd === 'all') await fetchCandles(u)
+  if (cmd === 'funding' || cmd === 'all') await fetchFunding(u)
+  if (cmd === 'check' || cmd === 'all') { if (!(await check())) process.exitCode = 1 }
+  if (cmd === 'report' || cmd === 'all') report(u)
+}

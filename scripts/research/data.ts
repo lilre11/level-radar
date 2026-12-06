@@ -43,6 +43,8 @@ export interface LoadOptions {
   fundingDbPath?: string
   /** 1 dakikalık araştırma mum DB'si (candles_1m_research); yoksa loadMinute hata verir. */
   minuteDbPath?: string
+  /** Binance USD-M akış DB'si (binance_1m, binance_oi_5m; scripts/research/fetch-flow.ts); yoksa akış yükleyicileri hata verir. */
+  flowDbPath?: string
   /** true değilse ts >= HOLDOUT_TS hiçbir koşulda okunmaz. */
   holdout?: boolean
 }
@@ -52,6 +54,7 @@ export const DEFAULT_PATHS = {
   radarDbPath: 'data/radar.db',
   fundingDbPath: 'data/research/funding.db',
   minuteDbPath: 'data/research/candles1m.db',
+  flowDbPath: 'data/research/flow.db',
 }
 
 /** [fromTs, toTs) isteğini doğrular ve SQL için hold-out'a kırpılmış üst sınırı döndürür. */
@@ -129,6 +132,73 @@ export function loadMinute(symbol: string, fromTs: number, toTs: number, opts: L
       out.push({ ts: Number(r.ts), o: Number(r.o), h: Number(r.h), l: Number(r.l), c: Number(r.c), vol: Number(r.vol) })
     }
     return out
+  } finally {
+    db.close()
+  }
+}
+
+/** Binance USD-M 1m mumu: Bar (vol = taban varlık hacmi) + akış alanları. Sembol Binance biçiminde (BTCUSDT). */
+export interface FlowBar extends Bar {
+  closeTime: number
+  quoteVol: number
+  trades: number
+  takerBuyVol: number
+  takerBuyQuoteVol: number
+}
+
+/** Binance 5 dakikalık metrik satırı (açık faiz + oran serileri); ts = dosyadaki create_time (UTC ms). Boş değer NaN. */
+export interface OiPoint {
+  ts: number
+  sumOi: number
+  sumOiValue: number
+  countTopLongShort: number
+  sumTopLongShort: number
+  countLongShort: number
+  sumTakerLongShortVol: number
+}
+
+const num = (v: unknown): number => (v === null || v === undefined ? NaN : Number(v))
+
+function openFlowDb(opts: LoadOptions, symbol: string): DatabaseSync {
+  const db = openReadOnly(opts.flowDbPath ?? DEFAULT_PATHS.flowDbPath)
+  if (!db) throw new Error(`${symbol}: akış DB'si yok (node scripts/research/fetch-flow.ts)`)
+  return db
+}
+
+/** Bir sembolün [fromTs, toTs) Binance 1m mumları (flow.db binance_1m); hold-out'a mühürlü, satır satır okunur. */
+export function loadBinance1m(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): FlowBar[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openFlowDb(opts, symbol)
+  try {
+    if (!hasTable(db, 'binance_1m')) throw new Error(`${symbol}: akış DB'sinde binance_1m tablosu yok`)
+    const out: FlowBar[] = []
+    const q = db.prepare('SELECT ts, o, h, l, c, vol, close_time, quote_vol, trades, taker_buy_vol, taker_buy_quote_vol FROM binance_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
+    for (const r of q.iterate(symbol, fromTs, upper) as Iterable<Record<string, unknown>>) {
+      out.push({
+        ts: Number(r.ts), o: Number(r.o), h: Number(r.h), l: Number(r.l), c: Number(r.c), vol: Number(r.vol),
+        closeTime: Number(r.close_time), quoteVol: Number(r.quote_vol), trades: Number(r.trades),
+        takerBuyVol: Number(r.taker_buy_vol), takerBuyQuoteVol: Number(r.taker_buy_quote_vol),
+      })
+    }
+    return out
+  } finally {
+    db.close()
+  }
+}
+
+/** Bir sembolün [fromTs, toTs) 5 dakikalık açık faiz/oran satırları (flow.db binance_oi_5m); hold-out'a mühürlü. */
+export function loadOi5m(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): OiPoint[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openFlowDb(opts, symbol)
+  try {
+    if (!hasTable(db, 'binance_oi_5m')) throw new Error(`${symbol}: akış DB'sinde binance_oi_5m tablosu yok`)
+    const rows = db
+      .prepare('SELECT ts, sum_oi, sum_oi_value, count_toptrader_ls, sum_toptrader_ls, count_ls, sum_taker_ls_vol FROM binance_oi_5m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
+      .all(symbol, fromTs, upper) as Record<string, unknown>[]
+    return rows.map((r) => ({
+      ts: Number(r.ts), sumOi: num(r.sum_oi), sumOiValue: num(r.sum_oi_value), countTopLongShort: num(r.count_toptrader_ls),
+      sumTopLongShort: num(r.sum_toptrader_ls), countLongShort: num(r.count_ls), sumTakerLongShortVol: num(r.sum_taker_ls_vol),
+    }))
   } finally {
     db.close()
   }
