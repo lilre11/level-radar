@@ -18,6 +18,8 @@ export interface CostConfig {
   slippageBps: Record<string, number>
   /** Gerçek oran yokken 8 saatlik yuva başına uzunların ödediği kötümser fonlama; kısalar 0. */
   fallbackFunding8h: number
+  /** Maker ücreti (taraf başına, kayma 0); yalnızca maker sayılan limit girişlerinde (S9 E2). Yoksa 0.0002. */
+  makerFee?: number
 }
 
 export const DEFAULT_COSTS: CostConfig = {
@@ -26,11 +28,17 @@ export const DEFAULT_COSTS: CostConfig = {
   otherSlippageBps: 5,
   slippageBps: {},
   fallbackFunding8h: 0.0003,
+  makerFee: 0.0002,
 }
 
 export function costPerSide(symbol: string, cfg: CostConfig): number {
   const bps = cfg.slippageBps[symbol] ?? (isMajor(symbol) ? cfg.majorSlippageBps : cfg.otherSlippageBps)
   return cfg.takerFee + bps / 10_000
+}
+
+/** Maker taraf başı maliyet: ücret, kayma 0 (S9 ön kaydı §6). */
+export function makerCostPerSide(cfg: CostConfig): number {
+  return cfg.makerFee ?? 0.0002
 }
 
 export interface SimOptions {

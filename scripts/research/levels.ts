@@ -74,3 +74,36 @@ export function previousPeriodLevels(bars: Bar[], kind: LevelKind, shift = 0): (
   }
   return out
 }
+
+/**
+ * previousPeriodLevels ile aynı kural (ısınma, %95 kapsama, kaydırma), ama herhangi bir an için: ts'nin dönemindeki
+ * önceki dönem seviyeleri; yoksa null. Daha küçük zaman dilimi mumlarında (S9) seviyeleri 1H mumlardan almak için.
+ * Yalnızca önceki dönemin mumları kullanılır: içinde bulunulan dönemde hiç 1H mum olmasa da sonuç aynıdır.
+ */
+export function periodLevelLookup(bars: Bar[], kind: LevelKind, shift = 0): (ts: number) => PeriodLevels | null {
+  const agg = new Map<number, { hi: number; lo: number; n: number }>()
+  for (const b of bars) {
+    const p = periodStart(b.ts, kind)
+    const a = agg.get(p)
+    if (a === undefined) agg.set(p, { hi: b.h, lo: b.l, n: 1 })
+    else {
+      if (b.h > a.hi) a.hi = b.h
+      if (b.l < a.lo) a.lo = b.l
+      a.n++
+    }
+  }
+  const firstTs = bars.length > 0 ? bars[0].ts : Infinity
+  const f = 1 + shift
+  const cache = new Map<number, PeriodLevels | null>()
+  return (ts) => {
+    const p = periodStart(ts, kind)
+    const hit = cache.get(p)
+    if (hit !== undefined) return hit
+    const prev = periodStart(p - 1, kind)
+    const a = agg.get(prev)
+    const expected = (p - prev) / HOUR_MS
+    const v = a !== undefined && prev >= firstTs && a.n >= MIN_COVERAGE * expected ? { period: p, hi: a.hi * f, lo: a.lo * f } : null
+    cache.set(p, v)
+    return v
+  }
+}

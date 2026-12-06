@@ -4,6 +4,7 @@ import { existsSync } from 'node:fs'
 import { DatabaseSync } from 'node:sqlite'
 
 export const HOUR_MS = 3_600_000
+export const MINUTE_MS = 60_000
 export const DAY_MS = 24 * HOUR_MS
 /** Mühürlü hold-out sınırı (dahil değil): bu ve sonrası yalnızca holdout bayrağıyla okunur. */
 export const HOLDOUT_TS = Date.UTC(2026, 0, 1)
@@ -40,6 +41,8 @@ export interface LoadOptions {
   /** Yedek: radar.db candles_1h (yalnızca BTC/ETH, SALT OKUNUR). */
   radarDbPath?: string
   fundingDbPath?: string
+  /** 1 dakikalık araştırma mum DB'si (candles_1m_research); yoksa loadMinute hata verir. */
+  minuteDbPath?: string
   /** true değilse ts >= HOLDOUT_TS hiçbir koşulda okunmaz. */
   holdout?: boolean
 }
@@ -48,6 +51,7 @@ export const DEFAULT_PATHS = {
   researchDbPath: 'data/research/candles1h.db',
   radarDbPath: 'data/radar.db',
   fundingDbPath: 'data/research/funding.db',
+  minuteDbPath: 'data/research/candles1m.db',
 }
 
 /** [fromTs, toTs) isteğini doğrular ve SQL için hold-out'a kırpılmış üst sınırı döndürür. */
@@ -102,6 +106,54 @@ export function loadHourly(symbol: string, fromTs: number, toTs: number, opts: L
   } finally {
     radar.close()
   }
+}
+
+/**
+ * Bir sembolün [fromTs, toTs) 1 dakikalık mumları (data/research/candles1m.db, scripts/research/fetch-1m.ts); 1H yükleyici
+ * gibi hold-out'a mühürlü. Veri yoksa hata verir (yedek yok). Satırlar tek tek okunur (iterate): 3M+ satırda bellek ikiye
+ * katlanmaz. Yalnızca açıkça radar.db verildiğinde (--minute-db data/radar.db, duman koşuları) radar şeması candles_1m okunur.
+ */
+export function loadMinute(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): Bar[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openReadOnly(opts.minuteDbPath ?? DEFAULT_PATHS.minuteDbPath)
+  if (!db) throw new Error(`${symbol}: 1m araştırma DB'si yok (node scripts/research/fetch-1m.ts)`)
+  try {
+    const sql = hasTable(db, 'candles_1m_research')
+      ? 'SELECT ts, o, h, l, c, vol FROM candles_1m_research WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts'
+      : hasTable(db, 'candles_1m')
+        ? 'SELECT ts, o, h, l, c, vol_coin AS vol FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts'
+        : null
+    if (sql === null) throw new Error(`${symbol}: 1m araştırma DB'sinde candles_1m_research tablosu yok`)
+    const out: Bar[] = []
+    for (const r of db.prepare(sql).iterate(symbol, fromTs, upper) as Iterable<Record<string, unknown>>) {
+      out.push({ ts: Number(r.ts), o: Number(r.o), h: Number(r.h), l: Number(r.l), c: Number(r.c), vol: Number(r.vol) })
+    }
+    return out
+  } finally {
+    db.close()
+  }
+}
+
+/** 1m mumlarından kurulan (60 dakikası tam) 1H yüksek/düşük ile 1H mumların karşılaştırması (S9 §2 tutarlılık tanısı). */
+export function minuteHourlyConsistency(minute: Bar[], hourly: Bar[]): { compared: number; mismatched: number; maxRelDiff: number } {
+  const byTs = new Map<number, Bar>(hourly.map((b) => [b.ts, b]))
+  let compared = 0, mismatched = 0, maxRelDiff = 0
+  let i = 0
+  while (i < minute.length) {
+    const start = minute[i].ts - (minute[i].ts % HOUR_MS)
+    let h = -Infinity, l = Infinity, n = 0
+    for (; i < minute.length && minute[i].ts < start + HOUR_MS; i++, n++) {
+      if (minute[i].h > h) h = minute[i].h
+      if (minute[i].l < l) l = minute[i].l
+    }
+    const ref = byTs.get(start)
+    if (n !== 60 || !ref) continue
+    compared++
+    const d = Math.max(Math.abs(h - ref.h) / ref.h, Math.abs(l - ref.l) / ref.l)
+    if (d > 1e-12) mismatched++
+    if (d > maxRelDiff) maxRelDiff = d
+  }
+  return { compared, mismatched, maxRelDiff }
 }
 
 /** [fromTs, toTs) fonlama olayları; DB/tablo yoksa boş (motor kötümser varsayılana düşer). */

@@ -8,6 +8,7 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
 ```
 
 - **Veri**: `data/research/candles1h.db` (`candles_1h_research`), yoksa BTC/ETH için `data/radar.db` `candles_1h`.
+  1m: `data/research/candles1m.db` (`candles_1m_research`, BTC/ETH, `node scripts/research/fetch-1m.ts [run|report] [--max-minutes N]`, kaldığı yerden devam eder, sonunda boşluk raporu); okuma `loadMinute` ile, 1H gibi hold-out'a mühürlü.
   Fonlama: `data/research/funding.db` (`funding_research`). 1H → 4H/1D UTC hizalı; eksik kovalar atlanır.
 - **Ayrımlar**: train 2020–2023, validate 2024–2025, trainval 2020–2025. **Hold-out (ts ≥ 2026-01-01) mühürlü**:
   yükleyiciler `--holdout` olmadan hata verir ve SQL'de de keser (`--split holdout` yalnızca `--holdout` ile).
@@ -32,5 +33,11 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
   `run.ts --strategy s8-breakout --split train [--variant S8-01] [--level-shift -0.01] [--print-trades 10]`;
   kaydırılmış kontroller `<varyant>.<split>.d<delay>.shift<f>.json` adını ve `trial: false` alır. Seviyeler:
   `levels.ts`. 1m çapraz kontrol: `node scripts/research/s8-crosscheck-1m.ts [--variant ..]` (`data/radar.db` salt okunur).
+- **S9, 1m çözünürlük** (`strategies/s9-small-tf.ts`; ön kayıt `docs/research/2026-12-06-s9-on-kayit.md`): aynı motor
+  `resolution: '1m'` ve `engine` kurallarıyla (1m mumlar, E1 dolumu en çok 5 dk geç, başarısız dolum, R paydası E_plan,
+  verisiz gün pasif) 1m mumlarda koşar; sinyal 1m'den kurulan UTC hizalı TF (1/3/5/15m) kapanışlarında, seviyeler 1H'tan
+  (`periodLevelLookup`, S8 ile aynı). E2 limitleri ε geçişiyle dolar, maker (`CostConfig.makerFee`) sayılır.
+  `run.ts --strategy s9-small-tf --split validate --variant S9-05 [--delay 1] [--minute-db ..]`. Duman koşusu
+  (`data/radar.db` 1m, 2025-10-29 sonrası): `--minute-db data/radar.db --out <geçici dizin>` (sonuçlar Reality Check ailesine karışmasın).
 
 Testler: `npx vitest run test/research`.

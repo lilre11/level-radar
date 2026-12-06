@@ -1,6 +1,8 @@
 // Kullanım: node scripts/research/run.ts --strategy <ad> --split train|validate|trainval [--delay 1] [--holdout]
 //   [--placebo 200] [--seed 1] [--research-db ..] [--radar-db ..] [--funding-db ..] [--out data/research]
-// İşlem listesi stratejileri (s8-breakout): ek olarak [--variant S8-01[,S8-02]] [--level-shift f] [--print-trades n].
+// İşlem listesi stratejileri (s8-breakout, s9-small-tf): ek olarak [--variant S8-01[,S8-02]] [--level-shift f] [--print-trades n].
+// 1m stratejileri (s9-small-tf): [--minute-db data/research/candles1m.db]; duman koşusu için --minute-db data/radar.db
+// (candles_1m, salt okunur) ve --out <geçici dizin> (sonuç ve trials.jsonl Reality Check ailesine karışmasın).
 // Veri DB'leri SALT OKUNUR açılır. Her varyant: data/research/results/<strateji>/<varyant>.<split>.d<delay>.json
 // ve data/research/trials.jsonl satırı. Son olarak bu çalıştırmanın varyantları üzerinde Reality Check.
 import { execFileSync } from 'node:child_process'
@@ -133,6 +135,7 @@ function main(): void {
       researchDbPath: argOf(args, '--research-db'),
       radarDbPath: argOf(args, '--radar-db'),
       fundingDbPath: argOf(args, '--funding-db'),
+      minuteDbPath: argOf(args, '--minute-db'),
     }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
     return
   }

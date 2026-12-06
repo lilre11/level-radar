@@ -10,6 +10,7 @@ import { xsMomentum } from './xsmomentum.ts'
 import { s1_1d, s1_4h } from './trend.ts'
 import { s7Funding } from './funding.ts'
 import { s8Breakout } from './s8-breakout.ts'
+import { s9SmallTf } from './s9-small-tf.ts'
 
 export const STRATEGIES: Record<string, Strategy> = {
   [alwaysLong.name]: alwaysLong,
@@ -29,4 +30,5 @@ export const STRATEGIES: Record<string, Strategy> = {
 /** İşlem listesi stratejileri (trades.ts motoru). */
 export const TRADE_STRATEGIES: Record<string, TradeStrategy> = {
   [s8Breakout.name]: s8Breakout,
+  [s9SmallTf.name]: s9SmallTf,
 }

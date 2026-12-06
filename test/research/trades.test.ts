@@ -96,7 +96,7 @@ describe('işlem motoru: piyasa girişi', () => {
     expect(r.trades.map((t) => [t.signalTs, t.reason])).toEqual([[H(0), 'stop'], [H(3), 'end']])
     expect(r.trades[1].entryTs).toBe(H(4))
     const st = tradeStats(r.trades, r.orders, r.busySkips)
-    expect(st.exits).toEqual({ stop: 1, target: 0, time: 0, end: 1 })
+    expect(st.exits).toEqual({ stop: 1, target: 0, time: 0, end: 1, fail: 0 })
     expect(st.skips).toEqual({ busy: 1 })
   })
 })

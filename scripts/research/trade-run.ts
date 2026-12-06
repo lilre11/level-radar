@@ -2,14 +2,15 @@
 // mühürlü döneme kadar), sonra --split yalnızca raporlanan/yazılan dilimi seçer (S8 ön kaydı §1).
 // Günlük getiriler takvim gününe, işlem istatistikleri giriş dolum zamanına, emir/atlama kayıtları sinyal zamanına göre
 // bölüme atanır. Her koşuda sembol başına 5 kesimle kırpma değişmezliği denetlenir; ihlal varsa koşu durur.
+// 1m stratejileri (S9): sinyal ve motor 1m mumlarla, seviyeler 1H mumlardan (ctx.hourly, karar anında kapanmış olanlar).
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { lookaheadCuts } from './backtest.ts'
-import { DAY_MS, HOUR_MS, SPLITS, buildPanel, isMajor, loadFunding, loadHourly } from './data.ts'
+import { DAY_MS, HOUR_MS, SPLITS, buildPanel, isMajor, loadFunding, loadHourly, loadMinute, minuteHourlyConsistency } from './data.ts'
 import type { Bar, FundingEvent, LoadOptions, SplitName } from './data.ts'
 import { perYear, summarize } from './metrics.ts'
 import type { Summary } from './metrics.ts'
-import { DEFAULT_COSTS, costPerSide, simulate, toDaily } from './pnl.ts'
+import { DEFAULT_COSTS, costPerSide, makerCostPerSide, simulate, toDaily } from './pnl.ts'
 import type { CostConfig } from './pnl.ts'
 import { sharpeCI } from './stats.ts'
 import type { Params } from './strategy.ts'
@@ -32,6 +33,19 @@ export interface SimulateOptions {
   resolver?: IntrabarResolver
   /** Kırpma değişmezliği kesim sayısı (0 = denetleme yok). */
   lookaheadCuts: number
+  /** 1m stratejileri: sembol başına 1H mumlar (seviyeler); bars 1m mumlardır. */
+  hourly?: Record<string, Bar[]>
+}
+
+/** ts'den önce kapanmış (b.ts + 1h <= ts) 1H mumlar. */
+function closedHourly(hourly: Bar[], ts: number): Bar[] {
+  let lo = 0, hi = hourly.length
+  while (lo < hi) {
+    const m = (lo + hi) >> 1
+    if (hourly[m].ts + HOUR_MS <= ts) lo = m + 1
+    else hi = m
+  }
+  return lo === hourly.length ? hourly : hourly.slice(0, lo)
 }
 
 /** Bir varyantın tüm kollarını simüle eder; ileriye bakma ihlalinde hata fırlatır. */
@@ -44,22 +58,28 @@ export function simulateTradeVariant(
   o: SimulateOptions,
 ): Sleeve[] {
   const cfg = o.costs ?? DEFAULT_COSTS
+  const barMs = strategy.engine?.barMs ?? HOUR_MS
   const out: Sleeve[] = []
   for (const symbol of Object.keys(bars)) {
     const bs = bars[symbol]
-    const ctx = { symbol, costPerSide: costPerSide(symbol, cfg), levelShift: o.levelShift }
-    const sig = (x: Bar[]): SignalOutput => strategy.signals(x, params, ctx)
+    const ctx = { symbol, costPerSide: costPerSide(symbol, cfg), makerCostPerSide: makerCostPerSide(cfg), levelShift: o.levelShift }
+    const hourly = o.hourly?.[symbol]
+    if (strategy.resolution === '1m' && !hourly) throw new Error(`${strategy.name}/${symbol}: 1H mumlar (seviyeler) verilmedi`)
+    // 1m stratejilerinde kırpılmış koşu yalnızca son mumun kapanışında kapanmış 1H mumları görür.
+    const sig = (x: Bar[]): SignalOutput => strategy.signals(x, params, hourly
+      ? { ...ctx, hourly: closedHourly(hourly, x.length > 0 ? x[x.length - 1].ts + barMs : -Infinity) }
+      : ctx)
     if (o.lookaheadCuts > 0) {
       let lo = 0
       while (lo < bs.length && bs[lo].ts < o.from) lo++
       let hi = lo - 1
-      while (hi + 1 < bs.length && bs[hi + 1].ts + HOUR_MS <= o.to) hi++
+      while (hi + 1 < bs.length && bs[hi + 1].ts + barMs <= o.to) hi++
       const bad = checkTradeLookahead(sig, bs, lookaheadCuts(lo, hi, o.lookaheadCuts))
       if (bad.length > 0) throw new Error(`${strategy.name}/${variantId}/${symbol}: ileriye bakma tespit edildi\n${bad.slice(0, 5).join('\n')}`)
     }
     const signals = sig(bs)
     const res = runSleeve(bs, signals.intents, {
-      symbol, from: o.from, to: o.to, delay: o.delay, costs: cfg, funding: funding[symbol],
+      ...strategy.engine, symbol, from: o.from, to: o.to, delay: o.delay, costs: cfg, funding: funding[symbol],
       activeFrom: signals.activeFrom, resolver: o.resolver,
     })
     out.push({ symbol, signals, res, activeFrom: signals.activeFrom })
@@ -92,6 +112,8 @@ export interface TradeVariantResult {
   subBtcEth: Summary
   /** Dilimdeki işlemler (giriş dolum zamanına göre). */
   tradeList: Trade[]
+  /** Sembol başına sinyal tanıları (tüm simülasyon, ör. geçersiz TF mumu). */
+  diag?: Record<string, Record<string, number>>
 }
 
 const inRange = (ts: number, from: number, to: number): boolean => ts >= from && ts < to
@@ -139,6 +161,7 @@ export function reportSlice(sleeves: Sleeve[], variantId: string, params: Params
     benchmarks: { buyHold: { factor: 1, summary: buyHold } },
     subBtcEth: summarize(sub.net),
     tradeList: trades,
+    diag: Object.fromEntries(sleeves.filter((s) => s.signals.diag).map((s) => [s.symbol, s.signals.diag as Record<string, number>])),
   }
 }
 
@@ -177,6 +200,18 @@ export function loadUniverse(symbols: string[], from: number, to: number, opts: 
   return { bars, funding, to: Math.min(to, Math.floor((maxTs + HOUR_MS) / DAY_MS) * DAY_MS) }
 }
 
+/** 1m stratejileri: sembollerin [from, to) 1m mumları (mühürlü yükleyici); pencere sonu verinin bittiği son tam güne kırpılır. */
+export function loadMinuteUniverse(symbols: string[], from: number, to: number, opts: LoadOptions): { bars: Record<string, Bar[]>; to: number } {
+  const bars: Record<string, Bar[]> = {}
+  let maxTs = -Infinity
+  for (const s of symbols) {
+    bars[s] = loadMinute(s, from, to, opts)
+    if (bars[s].length === 0) throw new Error(`${s}: [${new Date(from).toISOString().slice(0, 10)}, ${new Date(to).toISOString().slice(0, 10)}) aralığında 1m mum yok`)
+    maxTs = Math.max(maxTs, bars[s][bars[s].length - 1].ts)
+  }
+  return { bars, to: Math.min(to, Math.floor((maxTs + 60_000) / DAY_MS) * DAY_MS) }
+}
+
 export interface TradeRunOptions extends LoadOptions {
   strategy: TradeStrategy
   split: SplitName
@@ -202,8 +237,24 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
   const variants = st.variants().filter((v) => !o.variantIds || o.variantIds.length === 0 || o.variantIds.includes(v.id))
   if (variants.length === 0) throw new Error(`varyant yok: ${o.variantIds?.join(', ')} (mevcut: ${st.variants().map((v) => v.id).join(', ')})`)
   const win = simWindow(o.split, o.holdout)
-  const loadOpts: LoadOptions = { researchDbPath: o.researchDbPath, radarDbPath: o.radarDbPath, fundingDbPath: o.fundingDbPath, holdout: o.holdout }
-  const { bars, funding, to } = loadUniverse(st.symbols, win.from, win.to, loadOpts, log)
+  const loadOpts: LoadOptions = {
+    researchDbPath: o.researchDbPath, radarDbPath: o.radarDbPath, fundingDbPath: o.fundingDbPath, minuteDbPath: o.minuteDbPath, holdout: o.holdout,
+  }
+  const u = loadUniverse(st.symbols, win.from, win.to, loadOpts, log)
+  const { bars, funding } = u
+  let to = u.to
+  let minute: Record<string, Bar[]> | undefined
+  if (st.resolution === '1m') {
+    const m = loadMinuteUniverse(st.symbols, win.from, to, loadOpts)
+    minute = m.bars
+    to = Math.min(to, m.to)
+    for (const s of st.symbols) {
+      const mb = minute[s]
+      const k = minuteHourlyConsistency(mb, bars[s])
+      log(`${s}: 1m ${mb.length} mum ${new Date(mb[0].ts).toISOString().slice(0, 16)}..${new Date(mb[mb.length - 1].ts).toISOString().slice(0, 16)}` +
+        ` | 1m->1H tutarlılık: karşılaştırılan ${k.compared}, uyuşmayan ${k.mismatched}, en büyük fark ${(k.maxRelDiff * 1e4).toFixed(2)} bps`)
+    }
+  }
   const split = SPLITS[o.split]
   const rFrom = split.from, rTo = Math.min(split.to, to)
   if (rTo <= rFrom) throw new Error(`${o.split}: pencerede veri yok`)
@@ -216,8 +267,8 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
   const suffix = o.levelShift !== 0 ? `.shift${o.levelShift}` : ''
   const out: TradeVariantResult[] = []
   for (const v of variants) {
-    const sleeves = simulateTradeVariant(st, bars, funding, v.id, v.params, {
-      from: win.from, to, delay: o.delay, levelShift: o.levelShift, lookaheadCuts: 5,
+    const sleeves = simulateTradeVariant(st, minute ?? bars, funding, v.id, v.params, {
+      from: win.from, to, delay: o.delay, levelShift: o.levelShift, lookaheadCuts: 5, hourly: minute ? bars : undefined,
     })
     const r = reportSlice(sleeves, v.id, v.params, rFrom, rTo, bh, o.seed)
     out.push(r)
@@ -242,14 +293,17 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
       `  işlem ${t.n} E[R] net ${fmtR(t.expectancyNet)} brüt ${fmtR(t.expectancyGross)} isabet ${(t.hitRate * 100).toFixed(1)}%` +
         ` ort.kazanç ${fmtR(t.avgWinR)}R ort.kayıp ${fmtR(t.avgLossR)}R | çıkış ${JSON.stringify(t.exits)}` +
         ` | tavan ${t.capped} | atlama ${JSON.stringify(t.skips)}` +
-        (t.limitOrders.placed > 0 ? ` | limit ${JSON.stringify(t.limitOrders)}` : ''),
+        (t.limitOrders.placed > 0 ? ` | limit ${JSON.stringify(t.limitOrders)} maker/taker ${t.liquidity.maker}/${t.liquidity.taker}` : '') +
+        (st.resolution === '1m' ? ` | stop+hedef aynı mum ${t.stopTargetBars} | başarısız dolum ort. ${(t.failedAvgPct * 100).toFixed(3)}%` : ''),
     )
+    if (r.diag && Object.keys(r.diag).length > 0) log(`  tanı ${JSON.stringify(r.diag)}`)
     for (const tr of r.tradeList.slice(0, o.printTrades ?? 0)) {
       log(
         `  ${tr.symbol} ${tr.side > 0 ? 'L' : 'S'} sinyal ${new Date(tr.signalTs).toISOString().slice(0, 16)}` +
           ` giriş ${new Date(tr.entryTs).toISOString().slice(0, 16)} @${tr.entryPrice.toPrecision(6)}` +
           ` çıkış ${new Date(tr.exitTs).toISOString().slice(0, 16)} @${tr.exitPrice.toPrecision(6)} ${tr.reason}` +
-          ` S ${tr.stop.toPrecision(6)} T ${tr.target.toPrecision(6)} R brüt ${tr.rGross.toFixed(2)} net ${tr.rNet.toFixed(2)}`,
+          ` S ${tr.stop.toPrecision(6)} T ${tr.target.toPrecision(6)} R brüt ${tr.rGross.toFixed(2)} net ${tr.rNet.toFixed(2)}` +
+          (tr.entry === 'limit' ? ` ${tr.liquidity}` : ''),
       )
     }
   }
