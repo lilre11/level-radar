@@ -25,5 +25,12 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
 - **Reality Check** (`stats.ts realityCheck`): durağan blok bootstrap (ort. blok 10 gün, 2000 tekrar) ile varyant
   matrisinin max ortalama/Sharpe istatistiği için p-değeri. `run.ts` bu çalıştırmanın varyantları için yazdırır;
   tüm sonuçlar üzerinde çalıştırmak için JSON dosyalarındaki `daily` dizileri (aynı split/delay) kullanılır.
+- **İşlem listesi modu** (`trades.ts`, `trade-run.ts`; S8 ön kaydı `docs/research/2026-12-06-s8-on-kayit.md`):
+  `TradeStrategy.signals(bars)` 1H mumlardan niyet edilen işlemleri (yön, giriş türü, stop, hedef, azami tutma)
+  döndürür; motor mum içi dolum/stop-önce/iptal, maliyet, fonlama, %0,5 risk + 2× notional tavanı ile kol başına
+  simüle eder. Her varyant tek koşuda 2020–2025 simüle edilir, `--split` yalnızca raporlanan dilimi seçer.
+  `run.ts --strategy s8-breakout --split train [--variant S8-01] [--level-shift -0.01] [--print-trades 10]`;
+  kaydırılmış kontroller `<varyant>.<split>.d<delay>.shift<f>.json` adını ve `trial: false` alır. Seviyeler:
+  `levels.ts`. 1m çapraz kontrol: `node scripts/research/s8-crosscheck-1m.ts [--variant ..]` (`data/radar.db` salt okunur).
 
 Testler: `npx vitest run test/research`.

@@ -1,5 +1,6 @@
 // Kullanım: node scripts/research/run.ts --strategy <ad> --split train|validate|trainval [--delay 1] [--holdout]
 //   [--placebo 200] [--seed 1] [--research-db ..] [--radar-db ..] [--funding-db ..] [--out data/research]
+// İşlem listesi stratejileri (s8-breakout): ek olarak [--variant S8-01[,S8-02]] [--level-shift f] [--print-trades n].
 // Veri DB'leri SALT OKUNUR açılır. Her varyant: data/research/results/<strateji>/<varyant>.<split>.d<delay>.json
 // ve data/research/trials.jsonl satırı. Son olarak bu çalıştırmanın varyantları üzerinde Reality Check.
 import { execFileSync } from 'node:child_process'
@@ -14,7 +15,8 @@ import { DEFAULT_COSTS } from './pnl.ts'
 import { realityCheck } from './stats.ts'
 import type { RealityCheckResult } from './stats.ts'
 import type { Strategy } from './strategy.ts'
-import { STRATEGIES } from './strategies/index.ts'
+import { STRATEGIES, TRADE_STRATEGIES } from './strategies/index.ts'
+import { runTradeResearch } from './trade-run.ts'
 
 export interface RunOptions extends LoadOptions {
   strategy: Strategy
@@ -109,12 +111,33 @@ function argOf(args: string[], name: string): string | undefined {
 function main(): void {
   const args = process.argv.slice(2)
   const name = argOf(args, '--strategy')
-  const strategy = name ? STRATEGIES[name] : undefined
-  if (!strategy) throw new Error(`--strategy gerekli: ${Object.keys(STRATEGIES).join(', ')}`)
   const split = (argOf(args, '--split') ?? '') as SplitName
   if (!(split in SPLITS)) throw new Error('--split train|validate|trainval (holdout yalnızca --holdout ile)')
   const delay = Number(argOf(args, '--delay') ?? 0)
   if (delay !== 0 && delay !== 1) throw new Error('--delay 0|1')
+  const tradeStrategy = name ? TRADE_STRATEGIES[name] : undefined
+  if (tradeStrategy) {
+    const levelShift = Number(argOf(args, '--level-shift') ?? 0)
+    if (!Number.isFinite(levelShift) || Math.abs(levelShift) >= 0.5) throw new Error('--level-shift f (ör. -0.02, 0.01)')
+    const status = gitOut(['status', '--porcelain'])
+    runTradeResearch({
+      strategy: tradeStrategy,
+      split,
+      delay,
+      levelShift,
+      variantIds: argOf(args, '--variant')?.split(',').filter((x) => x !== ''),
+      holdout: args.includes('--holdout'),
+      seed: Number(argOf(args, '--seed') ?? 1),
+      outDir: argOf(args, '--out') ?? 'data/research',
+      printTrades: Number(argOf(args, '--print-trades') ?? 0),
+      researchDbPath: argOf(args, '--research-db'),
+      radarDbPath: argOf(args, '--radar-db'),
+      fundingDbPath: argOf(args, '--funding-db'),
+    }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
+    return
+  }
+  const strategy = name ? STRATEGIES[name] : undefined
+  if (!strategy) throw new Error(`--strategy gerekli: ${[...Object.keys(STRATEGIES), ...Object.keys(TRADE_STRATEGIES)].join(', ')}`)
   runResearch({
     strategy,
     split,

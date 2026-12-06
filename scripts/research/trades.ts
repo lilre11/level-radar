@@ -1,0 +1,542 @@
+// İşlem listesi motoru: niyet edilen işlemler (sinyal fonksiyonu, yalnızca t'ye kadarki mumlarla) -> dolum, çıkış,
+// maliyet, fonlama, sabit-oranlı boyutlandırma, sembol başına tek pozisyon, kol bazlı günlük piyasa değerlemesi.
+// Kurallar S8 ön kaydı (docs/research/2026-12-06-s8-on-kayit.md) §3–§8 ve §13'tür.
+//
+// Mum içi sıra (her 1H mum için): 1) bekleyen emir (dolum / iptal / süre dolumu), 2) açık pozisyon (stop / hedef,
+// sonra azami tutma ya da pencere sonu, sonra fonlama), 3) piyasa değerlemesi, 4) t kapanışındaki sinyal.
+// Böylece t mumunda kapanan pozisyon, t kapanışındaki sinyale yer açar.
+import { DAY_MS, HOUR_MS } from './data.ts'
+import type { Bar, FundingEvent } from './data.ts'
+import { DEFAULT_COSTS, costPerSide } from './pnl.ts'
+import type { CostConfig } from './pnl.ts'
+import type { Params, Variant } from './strategy.ts'
+
+const SLOT_MS = 8 * HOUR_MS
+const MIN_MS = 60_000
+
+export type Side = 1 | -1
+
+export interface TradeIntent {
+  side: Side
+  /** Sinyal mumu t'nin açılış zamanı; karar t kapanışında verilir. */
+  signalTs: number
+  /** market: t+1 açılışı (gecikmeyle t+2). limit: limitPrice'ta, t+1..t+N mumlarında (gecikmeyle t+2..t+N+1). */
+  entry: 'market' | 'limit'
+  /** Limit fiyatı; market'te NaN. */
+  limitPrice: number
+  /** Limit emrinin geçerli olduğu mum sayısı N (saat). */
+  limitBars: number
+  stop: number
+  target: number
+  /** Azami tutma (saat): dolumdan sonraki tam mumlar sayılır. */
+  maxHoldHours: number
+  /** Boyutlandırma için giriş vekili E (S8: E1'de C_t, E2'de L*). */
+  planEntry: number
+  info?: Record<string, number | string>
+}
+
+export interface SkipRecord {
+  signalTs: number
+  side: Side
+  reason: string
+}
+
+export interface SignalOutput {
+  intents: TradeIntent[]
+  /** Sinyal anında verilen atlama kararları (pozisyon dolu hariç; o motorda sayılır). */
+  skips: SkipRecord[]
+  /** Kolun aktif olduğu ilk an (UTC gün başı); Infinity = hiç aktif değil. */
+  activeFrom: number
+}
+
+export interface SignalContext {
+  symbol: string
+  /** Taraf başı maliyet c (taker + kayma). */
+  costPerSide: number
+  /** Tüm seviye fiyatları (1 + levelShift) ile çarpılır (kontroller). */
+  levelShift: number
+}
+
+/** İşlem listesi stratejisi: sembol başına saf sinyal fonksiyonu (1H mumlar). */
+export interface TradeStrategy {
+  kind: 'trades'
+  name: string
+  symbols: string[]
+  variants(): Variant[]
+  signals(bars: Bar[], params: Params, ctx: SignalContext): SignalOutput
+}
+
+export type ExitReason = 'stop' | 'target' | 'time' | 'end'
+
+export interface Trade {
+  symbol: string
+  side: Side
+  signalTs: number
+  entry: 'market' | 'limit'
+  /** Dolum mumunun açılış zamanı (bölüm ataması bununla yapılır). */
+  entryTs: number
+  entryPrice: number
+  /** Çıkış mumunun açılış zamanı. */
+  exitTs: number
+  exitPrice: number
+  reason: ExitReason
+  stop: number
+  target: number
+  notional: number
+  /** notional × |E_dolum − S| / E_dolum. */
+  plannedRisk: number
+  /** 2× notional tavanı bağladı mı. */
+  capped: boolean
+  grossPnl: number
+  fees: number
+  funding: number
+  netPnl: number
+  rGross: number
+  rNet: number
+  /** 1H kuralının belirsiz kaldığı mum sayısı (stop+hedef aynı mumda, E2 dolum mumu). */
+  ambiguousBars: number
+  /** Çözücü verildiği halde çözülemeyen belirsiz mum sayısı. */
+  unresolvedBars: number
+  info?: Record<string, number | string>
+}
+
+export type OrderOutcome = 'filled' | 'cancel' | 'expire' | 'end'
+
+export interface OrderRecord {
+  symbol: string
+  side: Side
+  signalTs: number
+  entry: 'market' | 'limit'
+  outcome: OrderOutcome
+}
+
+/** Belirsiz bir mumun daha ince veriyle (ör. 1m) çözümü; null = çözülemedi, 1H kötümser kuralı geçerli. */
+export interface IntrabarResolver {
+  /** Açık pozisyonda aynı mumda hem stop hem hedef: hangisi önce. */
+  position(symbol: string, barTs: number, side: Side, stop: number, target: number): 'stop' | 'target' | null
+  /** Bekleyen limit emrinde hedef ve L* aynı mumda, ya da dolum mumunda stop: olay sırası. */
+  pending(symbol: string, barTs: number, side: Side, limit: number, stop: number, target: number):
+    | { kind: 'cancel' | 'none' }
+    | { kind: 'fill'; exit: 'none' | 'stop' | 'target' }
+    | null
+}
+
+export interface EngineOptions {
+  symbol: string
+  /** Simülasyon penceresi [from, to), UTC gün hizalı: ts >= from && ts + 1h <= to olan mumlar. */
+  from: number
+  to: number
+  /** 1: piyasa dolumu t+2 açılışı, limit t+2..t+N+1 (geçitler yine t'de). */
+  delay: 0 | 1
+  costs?: CostConfig
+  funding?: FundingEvent[]
+  /** İşlem başına hedef risk (kol özsermayesinin oranı). */
+  riskFraction?: number
+  /** Notional tavanı (kol özsermayesinin katı). */
+  notionalCap?: number
+  /** Aktif olunan mumlar (maruziyet paydası). */
+  activeFrom?: number
+  resolver?: IntrabarResolver
+}
+
+export interface SleeveResult {
+  symbol: string
+  trades: Trade[]
+  orders: OrderRecord[]
+  /** Pozisyon ya da bekleyen emir varken gelen (atlanan) sinyaller. */
+  busySkips: SkipRecord[]
+  /** [from, to) UTC günleri; gün sonu (23:00 kapanışı) piyasa değerlemesiyle. */
+  dayTs: number[]
+  equity: number[]
+  net: number[]
+  /** Aynı notional'larla maliyetsiz (ücret, kayma, fonlama hariç) getiri. */
+  gross: number[]
+  long: number[]
+  short: number[]
+  /** Gün başına aktif mum sayısı ve bunlardan pozisyon tutulanlar (maruziyet). */
+  activeBars: number[]
+  heldBars: number[]
+  costPaid: number
+  fundingPaid: number
+}
+
+/** Fonlama defteri: (a, b] aralığındaki gerçek oran toplamı ve gerçek oranı olmayan 8 saatlik yuva sayısı. */
+function makeFunding(events: FundingEvent[]): (a: number, b: number) => { real: number; slots: number } {
+  // Borsa zaman damgaları yuva anından birkaç ms sapabiliyor: en yakın dakikaya yuvarla (pnl.ts ile aynı).
+  const ev = events.map((e) => ({ ts: Math.round(e.ts / MIN_MS) * MIN_MS, rate: e.rate })).sort((x, y) => x.ts - y.ts)
+  const ts = ev.map((e) => e.ts)
+  const prefix = [0]
+  for (const e of ev) prefix.push(prefix[prefix.length - 1] + e.rate)
+  const covered = new Set(ev.map((e) => Math.ceil(e.ts / SLOT_MS) * SLOT_MS))
+  const upper = (x: number): number => {
+    let lo = 0, hi = ts.length
+    while (lo < hi) {
+      const m = (lo + hi) >> 1
+      if (ts[m] <= x) lo = m + 1
+      else hi = m
+    }
+    return lo
+  }
+  return (a, b) => {
+    if (b <= a) return { real: 0, slots: 0 }
+    let slots = 0
+    for (let f = Math.floor(a / SLOT_MS) * SLOT_MS + SLOT_MS; f <= b; f += SLOT_MS) if (!covered.has(f)) slots++
+    return { real: prefix[upper(b)] - prefix[upper(a)], slots }
+  }
+}
+
+interface OpenPos {
+  intent: TradeIntent
+  entryTs: number
+  entryPrice: number
+  qty: number
+  notional: number
+  plannedRisk: number
+  capped: boolean
+  /** Azami tutma sayacının başladığı an: piyasa dolumunda dolum mumu açılışı, limitte dolum mumunun kapanışı. */
+  holdStart: number
+  /** Fonlama bu ana kadar (dahil) alındı. */
+  fundedTo: number
+  fees: number
+  funding: number
+  ambiguousBars: number
+  unresolvedBars: number
+}
+
+interface Pending {
+  intent: TradeIntent
+  firstTs: number
+  lastTs: number
+  notional: number
+  capped: boolean
+}
+
+/** Tek kolun (sembol) simülasyonu. Kol özsermayesi 1 ile başlar. */
+export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions): SleeveResult {
+  const cfg = o.costs ?? DEFAULT_COSTS
+  const c = costPerSide(o.symbol, cfg)
+  const riskFrac = o.riskFraction ?? 0.005
+  const cap = o.notionalCap ?? 2
+  const activeFrom = o.activeFrom ?? -Infinity
+  const fund = makeFunding(o.funding ?? [])
+  const byTs = new Map<number, TradeIntent>()
+  for (const it of intents) {
+    if (byTs.has(it.signalTs)) throw new Error(`${o.symbol}: aynı mumda iki niyet (${new Date(it.signalTs).toISOString()})`)
+    byTs.set(it.signalTs, it)
+  }
+  const d0 = Math.floor(o.from / DAY_MS)
+  const nDays = Math.max(0, Math.ceil(o.to / DAY_MS) - d0)
+  const eqEnd = new Array<number>(nDays).fill(NaN)
+  const costDay = new Array<number>(nDays).fill(0)
+  const longDay = new Array<number>(nDays).fill(0)
+  const shortDay = new Array<number>(nDays).fill(0)
+  const res: SleeveResult = {
+    symbol: o.symbol, trades: [], orders: [], busySkips: [], dayTs: [], equity: [], net: [], gross: [], long: [], short: [],
+    activeBars: new Array<number>(nDays).fill(0), heldBars: new Array<number>(nDays).fill(0), costPaid: 0, fundingPaid: 0,
+  }
+
+  let lo = 0
+  while (lo < bars.length && bars[lo].ts < o.from) lo++
+  let hi = lo - 1
+  while (hi + 1 < bars.length && bars[hi + 1].ts + HOUR_MS <= o.to) hi++
+
+  let cash = 1
+  let prevEq = 1
+  let pos: OpenPos | null = null
+  let pending: Pending | null = null
+  let barCost = 0
+
+  const chargeFunding = (p: OpenPos, upTo: number): void => {
+    const { real, slots } = fund(p.fundedTo, upTo)
+    const f = p.intent.side * p.notional * real + (p.intent.side > 0 ? p.notional * cfg.fallbackFunding8h * slots : 0)
+    p.funding += f
+    p.fundedTo = Math.max(p.fundedTo, upTo)
+    cash -= f
+    barCost += f
+    res.fundingPaid += f
+  }
+  const open = (pd: Pending, price: number, b: Bar, holdStart: number): OpenPos => {
+    const s = pd.intent.side
+    const fee = c * pd.notional
+    cash -= fee
+    barCost += fee
+    res.costPaid += fee
+    res.orders.push({ symbol: o.symbol, side: s, signalTs: pd.intent.signalTs, entry: pd.intent.entry, outcome: 'filled' })
+    return {
+      intent: pd.intent, entryTs: b.ts, entryPrice: price, qty: pd.notional / price, notional: pd.notional,
+      plannedRisk: (pd.notional * Math.abs(price - pd.intent.stop)) / price, capped: pd.capped,
+      holdStart, fundedTo: b.ts, fees: fee, funding: 0, ambiguousBars: 0, unresolvedBars: 0,
+    }
+  }
+  const close = (p: OpenPos, price: number, b: Bar, reason: ExitReason, intrabar: boolean): void => {
+    chargeFunding(p, intrabar ? b.ts : b.ts + HOUR_MS)
+    const s = p.intent.side
+    const gross = s * p.qty * (price - p.entryPrice)
+    const fee = c * p.qty * price
+    cash += gross - fee
+    barCost += fee
+    res.costPaid += fee
+    p.fees += fee
+    const net = gross - p.fees - p.funding
+    res.trades.push({
+      symbol: o.symbol, side: s, signalTs: p.intent.signalTs, entry: p.intent.entry, entryTs: p.entryTs,
+      entryPrice: p.entryPrice, exitTs: b.ts, exitPrice: price, reason, stop: p.intent.stop, target: p.intent.target,
+      notional: p.notional, plannedRisk: p.plannedRisk, capped: p.capped, grossPnl: gross, fees: p.fees,
+      funding: p.funding, netPnl: net, rGross: gross / p.plannedRisk, rNet: net / p.plannedRisk,
+      ambiguousBars: p.ambiguousBars, unresolvedBars: p.unresolvedBars, info: p.intent.info,
+    })
+  }
+  // Stop dolumu S; mum stopun ötesinde açıldıysa (boşluk) açılış.
+  const stopPrice = (p: OpenPos, b: Bar): number =>
+    p.intent.side > 0 ? Math.min(b.o, p.intent.stop) : Math.max(b.o, p.intent.stop)
+
+  for (let i = lo; i <= hi; i++) {
+    const b = bars[i]
+    const isLast = i === hi
+    const day = Math.floor(b.ts / DAY_MS) - d0
+    barCost = 0
+    let barSide = pos ? pos.intent.side : 0
+    let justFilledLimit = false
+    let exited = false
+
+    // 1) Bekleyen emir.
+    if (pending && b.ts >= pending.firstTs) {
+      const pd: Pending = pending
+      const it = pd.intent
+      const s = it.side
+      if (it.entry === 'market') {
+        // Hedef dolum mumu eksikse ilk mevcut mumun açılışı.
+        pos = open(pd, b.o, b, b.ts)
+        pending = null
+        barSide = s
+      } else if (b.ts > pd.lastTs) {
+        res.orders.push({ symbol: o.symbol, side: s, signalTs: it.signalTs, entry: it.entry, outcome: 'expire' })
+        pending = null
+      } else {
+        const L = it.limitPrice
+        const hitT = s > 0 ? b.h >= it.target : b.l <= it.target
+        const hitL = s > 0 ? b.l <= L : b.h >= L
+        const hitS = s > 0 ? b.l <= it.stop : b.h >= it.stop
+        const amb = (hitT && hitL) || (hitL && hitS)
+        let r = amb && o.resolver ? o.resolver.pending(o.symbol, b.ts, s, L, it.stop, it.target) : null
+        const unresolved = amb && o.resolver !== undefined && r === null
+        // 1H kötümser kuralı: hedef dokunuşu iptaldir ve L* dokunuşundan önce sayılır; dolum mumunda yalnız stop.
+        if (r === null) r = hitT ? { kind: 'cancel' } : hitL ? { kind: 'fill', exit: hitS ? 'stop' : 'none' } : { kind: 'none' }
+        if (r.kind === 'cancel') {
+          res.orders.push({ symbol: o.symbol, side: s, signalTs: it.signalTs, entry: it.entry, outcome: 'cancel' })
+          pending = null
+        } else if (r.kind === 'fill') {
+          const p = open(pd, L, b, b.ts + HOUR_MS)
+          p.ambiguousBars += amb ? 1 : 0
+          p.unresolvedBars += unresolved ? 1 : 0
+          pos = p
+          pending = null
+          barSide = s
+          justFilledLimit = true
+          if (r.exit === 'stop') { close(p, stopPrice(p, b), b, 'stop', true); pos = null; exited = true }
+          else if (r.exit === 'target') { close(p, it.target, b, 'target', true); pos = null; exited = true }
+        } else if (b.ts >= pd.lastTs) {
+          res.orders.push({ symbol: o.symbol, side: s, signalTs: it.signalTs, entry: it.entry, outcome: 'expire' })
+          pending = null
+        }
+      }
+    }
+
+    // 2) Açık pozisyon.
+    if (pos && !exited) {
+      const p: OpenPos = pos
+      const it = p.intent
+      const s = it.side
+      if (!justFilledLimit) {
+        const hitS = s > 0 ? b.l <= it.stop : b.h >= it.stop
+        const hitT = s > 0 ? b.h >= it.target : b.l <= it.target
+        let reason: 'stop' | 'target' | null = hitS ? 'stop' : hitT ? 'target' : null
+        if (hitS && hitT) {
+          p.ambiguousBars++
+          const r = o.resolver ? o.resolver.position(o.symbol, b.ts, s, it.stop, it.target) : null
+          if (o.resolver && r === null) p.unresolvedBars++
+          reason = r ?? 'stop'
+        }
+        if (reason !== null) {
+          close(p, reason === 'stop' ? stopPrice(p, b) : it.target, b, reason, true)
+          pos = null
+          exited = true
+        }
+      }
+      if (!exited) {
+        if (b.ts + HOUR_MS >= p.holdStart + it.maxHoldHours * HOUR_MS) { close(p, b.c, b, 'time', false); pos = null }
+        else if (isLast) { close(p, b.c, b, 'end', false); pos = null }
+        else chargeFunding(p, b.ts + HOUR_MS)
+      }
+    }
+    if (isLast && pending) {
+      res.orders.push({ symbol: o.symbol, side: pending.intent.side, signalTs: pending.intent.signalTs, entry: pending.intent.entry, outcome: 'end' })
+      pending = null
+    }
+
+    // 3) Piyasa değerlemesi ve günlük atıf.
+    const eq = cash + (pos ? pos.intent.side * pos.qty * (b.c - pos.entryPrice) : 0)
+    if (day >= 0 && day < nDays) {
+      const delta = eq - prevEq
+      if (barSide > 0) longDay[day] += delta
+      else if (barSide < 0) shortDay[day] += delta
+      costDay[day] += barCost
+      eqEnd[day] = eq
+    }
+    prevEq = eq
+    if (b.ts >= activeFrom && day >= 0 && day < nDays) {
+      res.activeBars[day]++
+      if (barSide !== 0) res.heldBars[day]++
+    }
+
+    // 4) t kapanışındaki sinyal.
+    const it = byTs.get(b.ts)
+    if (it && !isLast) {
+      if (pos || pending) res.busySkips.push({ signalTs: it.signalTs, side: it.side, reason: 'busy' })
+      else {
+        const dPlan = Math.abs(it.planEntry - it.stop) / it.planEntry
+        const want = (riskFrac * cash) / dPlan
+        const notional = Math.min(want, cap * cash)
+        const first = b.ts + (1 + o.delay) * HOUR_MS
+        pending = {
+          intent: it, firstTs: first,
+          lastTs: it.entry === 'limit' ? b.ts + (it.limitBars + o.delay) * HOUR_MS : Infinity,
+          notional, capped: want > cap * cash,
+        }
+      }
+    } else if (it && isLast) {
+      res.orders.push({ symbol: o.symbol, side: it.side, signalTs: it.signalTs, entry: it.entry, outcome: 'end' })
+    }
+  }
+
+  let eqStart = 1
+  for (let d = 0; d < nDays; d++) {
+    const e = Number.isFinite(eqEnd[d]) ? eqEnd[d] : eqStart
+    res.dayTs.push((d0 + d) * DAY_MS)
+    res.equity.push(e)
+    res.net.push(e / eqStart - 1)
+    res.gross.push((e - eqStart + costDay[d]) / eqStart)
+    res.long.push(longDay[d] / eqStart)
+    res.short.push(shortDay[d] / eqStart)
+    eqStart = e
+  }
+  return res
+}
+
+export interface PortfolioDaily {
+  dates: string[]
+  net: number[]
+  gross: number[]
+  long: number[]
+  short: number[]
+}
+
+/**
+ * Portföy günlük getirisi: o gün aktif olan kolların eşit ağırlıklı ortalaması (aktif kol yoksa 0).
+ * Kollar aynı gün ızgarasında olmalı; [from, to) gün aralığı döndürülür.
+ */
+export function portfolioDaily(sleeves: { res: SleeveResult; activeFrom: number }[], from: number, to: number): PortfolioDaily {
+  const out: PortfolioDaily = { dates: [], net: [], gross: [], long: [], short: [] }
+  if (sleeves.length === 0) return out
+  const grid = sleeves[0].res.dayTs
+  for (const s of sleeves) if (s.res.dayTs.length !== grid.length || s.res.dayTs[0] !== grid[0]) throw new Error('kollar aynı gün ızgarasında değil')
+  for (let d = 0; d < grid.length; d++) {
+    const ts = grid[d]
+    if (ts < from || ts >= to) continue
+    let n = 0, net = 0, gross = 0, long = 0, short = 0
+    for (const s of sleeves) {
+      if (ts < s.activeFrom) continue
+      n++
+      net += s.res.net[d]; gross += s.res.gross[d]; long += s.res.long[d]; short += s.res.short[d]
+    }
+    out.dates.push(new Date(ts).toISOString().slice(0, 10))
+    out.net.push(n > 0 ? net / n : 0)
+    out.gross.push(n > 0 ? gross / n : 0)
+    out.long.push(n > 0 ? long / n : 0)
+    out.short.push(n > 0 ? short / n : 0)
+  }
+  return out
+}
+
+export interface RStats {
+  n: number
+  expectancyNet: number
+  expectancyGross: number
+  hitRate: number
+  avgWinR: number
+  avgLossR: number
+}
+
+export function rStats(trades: Trade[]): RStats {
+  const n = trades.length
+  const wins = trades.filter((t) => t.rNet > 0)
+  const losses = trades.filter((t) => t.rNet <= 0)
+  const avg = (xs: number[]): number => (xs.length > 0 ? xs.reduce((a, b) => a + b, 0) / xs.length : NaN)
+  return {
+    n,
+    expectancyNet: avg(trades.map((t) => t.rNet)),
+    expectancyGross: avg(trades.map((t) => t.rGross)),
+    hitRate: n > 0 ? wins.length / n : NaN,
+    avgWinR: avg(wins.map((t) => t.rNet)),
+    avgLossR: avg(losses.map((t) => t.rNet)),
+  }
+}
+
+export interface TradeStats extends RStats {
+  long: RStats
+  short: RStats
+  exits: Record<ExitReason, number>
+  capped: number
+  /** Limit emirleri: kabul edilen, dolan, iptal (hedef önce), süresi dolan, pencere sonu. */
+  limitOrders: { placed: number; filled: number; cancel: number; expire: number; end: number }
+  skips: Record<string, number>
+  ambiguousBars: number
+}
+
+/** İşlemler (giriş dolum zamanına göre) ve emir/atlama kayıtları (sinyal zamanına göre) zaten süzülmüş olmalı. */
+export function tradeStats(trades: Trade[], orders: OrderRecord[], skips: SkipRecord[]): TradeStats {
+  const exits: Record<ExitReason, number> = { stop: 0, target: 0, time: 0, end: 0 }
+  for (const t of trades) exits[t.reason]++
+  const lim = orders.filter((x) => x.entry === 'limit')
+  const count = (k: OrderOutcome): number => lim.filter((x) => x.outcome === k).length
+  const sk: Record<string, number> = {}
+  for (const s of skips) sk[s.reason] = (sk[s.reason] ?? 0) + 1
+  return {
+    ...rStats(trades),
+    long: rStats(trades.filter((t) => t.side > 0)),
+    short: rStats(trades.filter((t) => t.side < 0)),
+    exits,
+    capped: trades.filter((t) => t.capped).length,
+    limitOrders: { placed: lim.length, filled: count('filled'), cancel: count('cancel'), expire: count('expire'), end: count('end') },
+    skips: sk,
+    ambiguousBars: trades.reduce((a, t) => a + t.ambiguousBars, 0),
+  }
+}
+
+/**
+ * Kırpma değişmezliği: mumlar k. indiste kesildiğinde signalTs <= bars[k].ts olan niyetler ve atlama kararları
+ * (yön, L*, stop, hedef, giriş vekili, neden) aynı kalmalı. İhlalleri döndürür (boş = temiz).
+ * Sinyaller seyrek olduğundan her kesim, tam koşuda karar (niyet ya da atlama) verilen ilk muma (>= k) kaydırılır:
+ * bir mum ileriye bakan sinyal yalnızca kesim mumunun kendi kararında farklılaşır.
+ */
+export function checkTradeLookahead(signals: (bars: Bar[]) => SignalOutput, bars: Bar[], cuts: number[]): string[] {
+  const full = signals(bars)
+  const decided = new Set<number>([...full.intents, ...full.skips].map((x) => x.signalTs))
+  const decIdx: number[] = []
+  bars.forEach((b, i) => { if (decided.has(b.ts)) decIdx.push(i) })
+  const snapped = [...new Set(cuts.map((k) => decIdx.find((i) => i >= k) ?? k))]
+  const bad: string[] = []
+  for (const k of snapped) {
+    if (k < 0 || k >= bars.length) continue
+    const cutTs = bars[k].ts
+    const part = signals(bars.slice(0, k + 1))
+    const a = JSON.stringify(full.intents.filter((x) => x.signalTs <= cutTs))
+    const b = JSON.stringify(part.intents.filter((x) => x.signalTs <= cutTs))
+    if (a !== b) bad.push(`kesim=${k} (${new Date(cutTs).toISOString()}): niyetler farklı`)
+    const sa = JSON.stringify(full.skips.filter((x) => x.signalTs <= cutTs))
+    const sb = JSON.stringify(part.skips.filter((x) => x.signalTs <= cutTs))
+    if (sa !== sb) bad.push(`kesim=${k} (${new Date(cutTs).toISOString()}): atlama kararları farklı`)
+    if (full.activeFrom <= cutTs && part.activeFrom !== full.activeFrom) bad.push(`kesim=${k}: activeFrom farklı`)
+  }
+  return bad
+}
