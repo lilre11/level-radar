@@ -57,5 +57,18 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
   `--slippage-bps 4` (maliyet duyarlılığı §10 K7: BTC/ETH kayması 4 bps ile simülasyon, bağımsız simülasyon ve al-ve-tut; sonek
   `.slip4`, trial: false; tüm işlem listesi stratejilerinde kullanılabilir).
   Bellek: iki sembolde ~3.2M 1m mumu; duman koşusu `node --max-old-space-size=8192` ile koşuldu (tam pencere varsayılan yığında denenmedi).
+- **S11, delta-nötr funding carry** (`carry.ts`, `strategies/s11-carry.ts`; ön kayıt `docs/research/2026-12-07-s11-on-kayit.md`): spot long +
+  USDT perp short, kendi iki bacaklı simülatörüyle (mevcut `simulate()` kullanılmaz). Kol: spot kovası Q coin + USDT marj kovası M;
+  `E = Q·S + M − Q·(F − F_ref)`; funding (yuva sınırında, oran × Q × perp kapanışı) ve tüm maliyetler M'ye işler. Saatlik sıra: u tetiği
+  (perp high, payda önceki kapanıştaki M) -> yuva funding'i -> iki kapanış varsa değerleme ve işlem (çıkış > giriş > yeniden dengeleme;
+  u ≥ 0.5 ya da spot ağırlığı < 0.25), yoksa ertelenir. Funding yuvaları `loadFundingSourced` ile (OKX, yoksa Binance; `--okx-only` K8),
+  sinyal F_L yalnızca bilinme anı (dakikaya yuvarlanmış kayıt zamanı) ≤ karar anı olan yuvalarla; 00/08/16 karar ızgarası, d1 = 8 saat.
+  A (§1) yalnız zaman damgalarıyla (`loadSpot1hTs`, kaynaklı funding) mekanik hesaplanır; `--start-month YYYY-MM` elle verir (Sapma kaydı,
+  sonuç dosyasında `aRule`/`startOverride`). Tek simülasyon A − 1h mumundan 2025-12-31 23:00 kapanışına (zorunlu çıkış); `--split` dilim seçer.
+  `run.ts --strategy s11-carry --split train|validate|trainval [--variant S11-01,AO-U2] [--delay 1] [--okx-only] [--cost-case spot2x|major4]
+  [--k7 200] [--smoke]`. Dosyalar `results/s11-carry/<id>.<split>.d<delay>[.okx][.<maliyet>].json`; AO kıyasları `.bench` soneki alır
+  (`*.trainval.d0.json` Reality Check kalıbına girmez), K7 `<id>.validate.d0.k7.json` (kol başına dairesel kaydırma, 200 çekiliş, tohum
+  20261205; gerçek değer ana koşunun doğrulama Sharpe'ı, ayrıca kaydırmasız `shift0`). Deneme yalnızca S11-01..08, d0, kontrolsüz.
+  Duman kipi veriyi `ts < 2024-01-01` ile yükler, zorunlu çıkış yapmaz; eğitim dilimi tam koşununkiyle son gün hariç aynıdır (2024-01-01 00:00 yuvası yok).
 
 Testler: `npx vitest run test/research`.

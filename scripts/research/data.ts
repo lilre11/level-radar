@@ -294,6 +294,55 @@ export function loadFunding(symbol: string, fromTs: number, toTs: number, opts: 
   }
 }
 
+export interface SourcedFundingEvent extends FundingEvent {
+  source: string
+}
+
+/** [fromTs, toTs) fonlama olayları kaynak sütunuyla ('okx' | 'binance'; S11 §1 kaynak kuralı); loadFunding gibi mühürlü. */
+export function loadFundingSourced(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): SourcedFundingEvent[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openReadOnly(opts.fundingDbPath ?? DEFAULT_PATHS.fundingDbPath)
+  if (!db) return []
+  try {
+    if (!hasTable(db, 'funding_research')) return []
+    const rows = db
+      .prepare('SELECT ts, rate, source FROM funding_research WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
+      .all(symbol, fromTs, upper) as Record<string, unknown>[]
+    return rows.map((r) => ({ ts: Number(r.ts), rate: Number(r.rate), source: String(r.source) }))
+  } finally {
+    db.close()
+  }
+}
+
+/** Fonlama kayıtlarının yalnızca zaman damgası ve kaynağı (kapsam kuralları için; oran okunmaz); mühürlü. */
+export function loadFundingTs(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): { ts: number; source: string }[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openReadOnly(opts.fundingDbPath ?? DEFAULT_PATHS.fundingDbPath)
+  if (!db) return []
+  try {
+    if (!hasTable(db, 'funding_research')) return []
+    const rows = db.prepare('SELECT ts, source FROM funding_research WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts').all(symbol, fromTs, upper) as Record<string, unknown>[]
+    return rows.map((r) => ({ ts: Number(r.ts), source: String(r.source) }))
+  } finally {
+    db.close()
+  }
+}
+
+/** Spot 1H mumlarının yalnızca zaman damgaları (kapsam kuralları için; fiyat okunmaz); loadSpot1h gibi mühürlü. */
+export function loadSpot1hTs(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): number[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const spot = spotInstId(symbol)
+  const db = openReadOnly(opts.spotDbPath ?? DEFAULT_PATHS.spotDbPath)
+  if (!db) throw new Error(`${symbol}: spot 1H araştırma DB'si yok (node scripts/research/fetch-spot.ts)`)
+  try {
+    if (!hasTable(db, 'candles_1h_spot')) throw new Error(`${symbol}: spot DB'sinde candles_1h_spot tablosu yok`)
+    const rows = db.prepare('SELECT ts FROM candles_1h_spot WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts').all(spot, fromTs, upper) as Record<string, unknown>[]
+    return rows.map((r) => Number(r.ts))
+  } finally {
+    db.close()
+  }
+}
+
 /**
  * 1H mumları UTC hizalı daha büyük çerçeveye toplar (4H: 00/04/08.., 1D: 00:00).
  * Yalnızca tüm saatleri bulunan kovalar üretilir; eksik kova (ör. sondaki yarım gün) atlanır.

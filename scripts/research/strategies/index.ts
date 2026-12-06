@@ -12,6 +12,7 @@ import { s7Funding } from './funding.ts'
 import { s8Breakout } from './s8-breakout.ts'
 import { s9SmallTf } from './s9-small-tf.ts'
 import { s10SweepFlow } from './s10-sweep-flow.ts'
+import { s11Carry } from './s11-carry.ts'
 
 export const STRATEGIES: Record<string, Strategy> = {
   [alwaysLong.name]: alwaysLong,
@@ -33,4 +34,9 @@ export const TRADE_STRATEGIES: Record<string, TradeStrategy> = {
   [s8Breakout.name]: s8Breakout,
   [s9SmallTf.name]: s9SmallTf,
   [s10SweepFlow.name]: s10SweepFlow,
+}
+
+/** İki bacaklı carry stratejileri (carry.ts simülatörü; S11). Varyantlar AO kıyaslarını (trial: false) içerir. */
+export const CARRY_STRATEGIES: Record<string, typeof s11Carry> = {
+  [s11Carry.name]: s11Carry,
 }

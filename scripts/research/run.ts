@@ -10,6 +10,8 @@
 // (kontrol ezmesi, trial: false) [--candidates] (aday kayıtları) [--independent] (bağımsız simülasyon + akış plasebosu,
 // [--placebo-draws 2000] [--placebo-seed 20261205]). Maliyet duyarlılığı (kontrol, trial: false, sonek .slip<n>):
 // [--slippage-bps n] BTC/ETH kaymasını n bps yapar (diğer maliyetler DEFAULT_COSTS).
+// Carry (s11-carry): [--variant S11-01,AO-U2] [--smoke] [--okx-only] (K8) [--cost-case spot2x|major4] [--k7 200]
+// (yalnız --split validate d0) [--start-month YYYY-MM] (§1 A'yı elle verir, Sapma kaydı) [--spot-db ..]; hold-out yok.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -22,7 +24,8 @@ import { DEFAULT_COSTS } from './pnl.ts'
 import { realityCheck } from './stats.ts'
 import type { RealityCheckResult } from './stats.ts'
 import type { Strategy } from './strategy.ts'
-import { STRATEGIES, TRADE_STRATEGIES } from './strategies/index.ts'
+import { CARRY_STRATEGIES, STRATEGIES, TRADE_STRATEGIES } from './strategies/index.ts'
+import { runS11 } from './strategies/s11-carry.ts'
 import { runTradeResearch } from './trade-run.ts'
 
 export interface RunOptions extends LoadOptions {
@@ -122,6 +125,30 @@ function main(): void {
   if (!(split in SPLITS)) throw new Error('--split train|validate|trainval (holdout yalnızca --holdout ile)')
   const delay = Number(argOf(args, '--delay') ?? 0)
   if (delay !== 0 && delay !== 1) throw new Error('--delay 0|1')
+  if (name && CARRY_STRATEGIES[name]) {
+    const status = gitOut(['status', '--porcelain'])
+    const k7 = argOf(args, '--k7')
+    const sm = argOf(args, '--start-month')
+    if (sm !== undefined && !/^\d{4}-\d{2}$/.test(sm)) throw new Error('--start-month YYYY-MM')
+    runS11({
+      split,
+      delay,
+      variantIds: argOf(args, '--variant')?.split(',').filter((x) => x !== ''),
+      smoke: args.includes('--smoke'),
+      okxOnly: args.includes('--okx-only'),
+      costCase: argOf(args, '--cost-case'),
+      k7Draws: k7 === undefined ? undefined : Number(k7),
+      startMonth: sm === undefined ? undefined : Date.parse(`${sm}-01T00:00:00Z`),
+      holdout: args.includes('--holdout'),
+      seed: Number(argOf(args, '--seed') ?? 1),
+      outDir: argOf(args, '--out') ?? 'data/research',
+      researchDbPath: argOf(args, '--research-db'),
+      radarDbPath: argOf(args, '--radar-db'),
+      fundingDbPath: argOf(args, '--funding-db'),
+      spotDbPath: argOf(args, '--spot-db'),
+    }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
+    return
+  }
   const tradeStrategy = name ? TRADE_STRATEGIES[name] : undefined
   if (tradeStrategy) {
     const levelShift = Number(argOf(args, '--level-shift') ?? 0)
@@ -163,7 +190,7 @@ function main(): void {
   }
   if (args.includes('--slippage-bps')) throw new Error('--slippage-bps yalnızca işlem listesi stratejilerinde')
   const strategy = name ? STRATEGIES[name] : undefined
-  if (!strategy) throw new Error(`--strategy gerekli: ${[...Object.keys(STRATEGIES), ...Object.keys(TRADE_STRATEGIES)].join(', ')}`)
+  if (!strategy) throw new Error(`--strategy gerekli: ${[...Object.keys(STRATEGIES), ...Object.keys(TRADE_STRATEGIES), ...Object.keys(CARRY_STRATEGIES)].join(', ')}`)
   runResearch({
     strategy,
     split,
