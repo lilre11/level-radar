@@ -8,7 +8,7 @@
 // sonra azami tutma ya da pencere sonu, sonra fonlama), 3) piyasa değerlemesi, 4) t kapanışındaki sinyal.
 // Böylece t mumunda kapanan pozisyon, t kapanışındaki sinyale yer açar.
 import { DAY_MS, HOUR_MS } from './data.ts'
-import type { Bar, FundingEvent } from './data.ts'
+import type { Bar, FundingEvent, OiPoint } from './data.ts'
 import { DEFAULT_COSTS, costPerSide, makerCostPerSide } from './pnl.ts'
 import type { CostConfig } from './pnl.ts'
 import type { Params, Variant } from './strategy.ts'
@@ -41,6 +41,12 @@ export interface TradeIntent {
   maxHoldHours: number
   /** Boyutlandırma için giriş vekili E (S8: E1'de C_t, E2'de L*). */
   planEntry: number
+  /**
+   * Kademeli çıkış (S10 KADEME): `target` TP1'dir. TP1'de pozisyonun `fraction` kadarı kapanır; kalan (koşucu) için stop
+   * maliyet dahil başabaşa taşınır (long E_dolum × (1 + 2c), short E_dolum × (1 − 2c)); koşucu hedefi `target2`
+   * (NaN = yok, azami tutmada çıkar). TP1 mumunda koşucunun stop/hedefi değerlendirilmez. Yoksa tek hedef (varsayılan).
+   */
+  runner?: { fraction: number; target2: number }
   info?: Record<string, number | string>
 }
 
@@ -58,6 +64,8 @@ export interface SignalOutput {
   activeFrom: number
   /** Tanı sayaçları (ör. geçersiz TF mumu sayısı). */
   diag?: Record<string, number>
+  /** Aday kayıtları (S10: her süpürme adayı, akış bayrakları ve geçit sonuçlarıyla); `ts` karar anı (bölüm ataması). */
+  records?: Record<string, number | string>[]
 }
 
 export interface SignalContext {
@@ -70,6 +78,8 @@ export interface SignalContext {
   makerCostPerSide?: number
   /** 1m stratejilerinde seviyelerin hesaplandığı 1H mumlar (yalnızca karar anında kapanmış olanlar). */
   hourly?: Bar[]
+  /** Binance akış stratejileri (S10): 5 dakikalık OI kayıtları (yalnızca son mumun kapanışında kullanılabilir olanlar). */
+  oi?: OiPoint[]
 }
 
 /** Motor kuralları (S9); verilmeyenler S8 varsayılanlarıdır. */
@@ -84,6 +94,15 @@ export interface TradeStrategy {
   name: string
   symbols: string[]
   resolution?: '1h' | '1m'
+  /**
+   * Veri kaynağı: 'okx' (varsayılan; 1H ve 1m araştırma DB'leri) ya da 'binance-flow' (S10: yalnızca flow.db Binance 1m +
+   * taker hacmi ve 5 dk OI; bars TakerBar[], OI ctx.oi'de; al-ve-tut Binance 1m'den kurulan 1H kapanışlarla).
+   */
+  source?: 'okx' | 'binance-flow'
+  /** Simülasyon/eğitim başlangıcı (S10: 2021-12-01); öncesi yalnızca ısınma. Yoksa pencere başı (2020-01-01). */
+  simFrom?: number
+  /** Fonlama DB'sindeki sembol adı (S10: BTCUSDT -> BTC-USDT-SWAP). Yoksa sembolün kendisi. */
+  fundingSymbol?: Record<string, string>
   engine?: EngineRules
   variants(): Variant[]
   signals(bars: Bar[], params: Params, ctx: SignalContext): SignalOutput
@@ -127,6 +146,12 @@ export interface Trade {
   unresolvedBars: number
   /** Açık pozisyonda aynı mumda hem stop hem hedef (stop önce sayıldı). */
   stopTargetBars: number
+  /**
+   * Yalnızca kademeli (runner) niyetlerde: TP1'e ulaşıldıysa TP1 mumu ve fiyatı; reason o zaman koşucunun çıkışıdır
+   * (stop = başabaş, target = T2, time/end = süre/pencere sonu). TP1'e ulaşılmadıysa tp1Ts NaN.
+   * grossPnl/fees/rNet iki parçanın toplamıdır (tek işlem).
+   */
+  partial?: { tp1Ts: number; tp1Price: number; fraction: number; stopBE: number; target2: number }
   info?: Record<string, number | string>
 }
 
@@ -246,6 +271,14 @@ interface OpenPos {
   ambiguousBars: number
   unresolvedBars: number
   stopTargetBars: number
+  /** Açık miktar ve notional (kademeli çıkışta TP1'den sonra azalır; aksi halde qty / notional). */
+  qtyOpen: number
+  notionalOpen: number
+  /** TP1 parçasının brüt sonucu (kademeli çıkış). */
+  realized: number
+  /** Kademeli çıkışta TP1 dolduysa: TP1 mumu, başabaş stopu. */
+  tp1Ts: number
+  stopBE: number
 }
 
 interface Pending {
@@ -299,7 +332,7 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
 
   const chargeFunding = (p: OpenPos, upTo: number): void => {
     const { real, slots } = fund(p.fundedTo, upTo)
-    const f = p.intent.side * p.notional * real + (p.intent.side > 0 ? p.notional * cfg.fallbackFunding8h * slots : 0)
+    const f = p.intent.side * p.notionalOpen * real + (p.intent.side > 0 ? p.notionalOpen * cfg.fallbackFunding8h * slots : 0)
     p.funding += f
     p.fundedTo = Math.max(p.fundedTo, upTo)
     cash -= f
@@ -314,33 +347,90 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
     res.costPaid += fee
     res.orders.push({ symbol: o.symbol, side: s, signalTs: pd.intent.signalTs, entry: pd.intent.entry, outcome: 'filled' })
     const e = riskAtPlan ? pd.intent.planEntry : price
+    const qty = pd.notional / price
     return {
-      intent: pd.intent, entryTs: b.ts, entryPrice: price, qty: pd.notional / price, notional: pd.notional,
+      intent: pd.intent, entryTs: b.ts, entryPrice: price, qty, notional: pd.notional,
       entryEquity: pd.equity, liquidity, plannedRisk: (pd.notional * Math.abs(e - pd.intent.stop)) / e, capped: pd.capped,
       holdStart, fundedTo: b.ts, fees: fee, funding: 0, ambiguousBars: 0, unresolvedBars: 0, stopTargetBars: 0,
+      qtyOpen: qty, notionalOpen: pd.notional, realized: 0, tp1Ts: NaN, stopBE: NaN,
     }
   }
   const close = (p: OpenPos, price: number, b: Bar, reason: ExitReason, intrabar: boolean): void => {
     chargeFunding(p, intrabar ? b.ts : b.ts + barMs)
     const s = p.intent.side
-    const gross = s * p.qty * (price - p.entryPrice)
-    const fee = c * p.qty * price
-    cash += gross - fee
+    const legGross = s * p.qtyOpen * (price - p.entryPrice)
+    const fee = c * p.qtyOpen * price
+    cash += legGross - fee
     barCost += fee
     res.costPaid += fee
     p.fees += fee
+    // Kademeli çıkışta işlem sonucu iki parçanın toplamıdır; tek hedefte yalnızca bu parça (S8/S9 ile aynı işlemler).
+    const gross = p.intent.runner ? p.realized + legGross : legGross
     const net = gross - p.fees - p.funding
-    res.trades.push({
+    const t: Trade = {
       symbol: o.symbol, side: s, signalTs: p.intent.signalTs, entry: p.intent.entry, entryTs: p.entryTs,
       entryPrice: p.entryPrice, exitTs: b.ts, exitPrice: price, reason, stop: p.intent.stop, target: p.intent.target,
       notional: p.notional, entryEquity: p.entryEquity, liquidity: p.liquidity, plannedRisk: p.plannedRisk, capped: p.capped,
       grossPnl: gross, fees: p.fees, funding: p.funding, netPnl: net, rGross: gross / p.plannedRisk, rNet: net / p.plannedRisk,
       ambiguousBars: p.ambiguousBars, unresolvedBars: p.unresolvedBars, stopTargetBars: p.stopTargetBars, info: p.intent.info,
-    })
+    }
+    if (p.intent.runner) {
+      t.partial = { tp1Ts: p.tp1Ts, tp1Price: p.intent.target, fraction: p.intent.runner.fraction, stopBE: p.stopBE, target2: p.intent.runner.target2 }
+    }
+    res.trades.push(t)
   }
   // Stop dolumu S; mum stopun ötesinde açıldıysa (boşluk) açılış.
   const stopPrice = (p: OpenPos, b: Bar): number =>
     p.intent.side > 0 ? Math.min(b.o, p.intent.stop) : Math.max(b.o, p.intent.stop)
+  /**
+   * Kademeli çıkışın bir mumu (motor çözünürlüğünde; S10'da 1m). true = pozisyon tamamen kapandı.
+   * TP1 öncesi: stop önce (aynı mumda stop + TP1 -> tamamı stoptan). TP1 mumunda koşucu değerlendirilmez.
+   * TP1 sonrası: başabaş stop önce (aynı mumda başabaş + T2 -> başabaş). Hedef dolumu hedef fiyatı (boşlukta daha iyi
+   * fiyat yok); stop dolumu stop, mum stopun ötesinde açıldıysa açılış. Çözücü (IntrabarResolver) kullanılmaz.
+   */
+  const runnerStep = (p: OpenPos, b: Bar): boolean => {
+    const it = p.intent
+    const s = it.side
+    const rn = it.runner as { fraction: number; target2: number }
+    if (!Number.isFinite(p.tp1Ts)) {
+      const hitS = s > 0 ? b.l <= it.stop : b.h >= it.stop
+      const hitT = s > 0 ? b.h >= it.target : b.l <= it.target
+      if (hitS) {
+        if (hitT) { p.ambiguousBars++; p.stopTargetBars++ }
+        close(p, stopPrice(p, b), b, 'stop', true)
+        return true
+      }
+      if (hitT) {
+        // TP1 parçası: fonlama dolum anına kadar tüm notional üzerinden, sonra kalan notional üzerinden.
+        chargeFunding(p, b.ts)
+        const q = p.qty * rn.fraction
+        const legGross = s * q * (it.target - p.entryPrice)
+        const fee = c * q * it.target
+        cash += legGross - fee
+        barCost += fee
+        res.costPaid += fee
+        p.fees += fee
+        p.realized += legGross
+        p.qtyOpen = p.qty - q
+        p.notionalOpen = p.notional * (1 - rn.fraction)
+        p.tp1Ts = b.ts
+        p.stopBE = p.entryPrice * (1 + s * 2 * c)
+      }
+      return false
+    }
+    const hitS = s > 0 ? b.l <= p.stopBE : b.h >= p.stopBE
+    const hitT = Number.isFinite(rn.target2) && (s > 0 ? b.h >= rn.target2 : b.l <= rn.target2)
+    if (hitS) {
+      if (hitT) { p.ambiguousBars++; p.stopTargetBars++ }
+      close(p, s > 0 ? Math.min(b.o, p.stopBE) : Math.max(b.o, p.stopBE), b, 'stop', true)
+      return true
+    }
+    if (hitT) {
+      close(p, rn.target2, b, 'target', true)
+      return true
+    }
+    return false
+  }
 
   for (let i = lo; i <= hi; i++) {
     const b = bars[i]
@@ -415,7 +505,9 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
       const p: OpenPos = pos
       const it = p.intent
       const s = it.side
-      if (!justFilledLimit) {
+      if (it.runner && !justFilledLimit) {
+        if (runnerStep(p, b)) { pos = null; exited = true }
+      } else if (!justFilledLimit) {
         const hitS = s > 0 ? b.l <= it.stop : b.h >= it.stop
         const hitT = s > 0 ? b.h >= it.target : b.l <= it.target
         let reason: 'stop' | 'target' | null = hitS ? 'stop' : hitT ? 'target' : null
@@ -444,7 +536,7 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
     }
 
     // 3) Piyasa değerlemesi ve günlük atıf.
-    const eq = cash + (pos ? pos.intent.side * pos.qty * (b.c - pos.entryPrice) : 0)
+    const eq = cash + (pos ? pos.intent.side * pos.qtyOpen * (b.c - pos.entryPrice) : 0)
     if (day >= 0 && day < nDays) {
       const delta = eq - prevEq
       if (barSide > 0) longDay[day] += delta
@@ -591,6 +683,55 @@ export function tradeStats(trades: Trade[], orders: OrderRecord[], skips: SkipRe
     skips: sk,
     ambiguousBars: trades.reduce((a, t) => a + t.ambiguousBars, 0),
   }
+}
+
+/**
+ * S10 çıkış türü dağılımı (§10): TP1 öncesi stop, TP1 + başabaş, TP1 + T2, TP1 + süre (pencere sonu dahil),
+ * TP1 öncesi süre (pencere sonu dahil), tek hedefte hedef, başarısız dolum.
+ */
+export function exitBreakdown(trades: Trade[]): Record<string, number> {
+  const out: Record<string, number> = { stop: 0, tp1BE: 0, tp1T2: 0, tp1Time: 0, time: 0, target: 0, fail: 0 }
+  for (const t of trades) {
+    const afterTp1 = t.partial !== undefined && Number.isFinite(t.partial.tp1Ts)
+    if (t.reason === 'fail') out.fail++
+    else if (afterTp1) out[t.reason === 'stop' ? 'tp1BE' : t.reason === 'target' ? 'tp1T2' : 'tp1Time']++
+    else if (t.reason === 'stop') out.stop++
+    else if (t.reason === 'target') out.target++
+    else out.time++
+  }
+  return out
+}
+
+/**
+ * Bağımsız simülasyon (S10 §10 birincil soru 2–3): her niyet pozisyon doluluğu yok sayılarak tek başına, kendi
+ * mum diliminde (sinyal mumundan dolum beklemesi + azami tutma + 1 gün sonrasına kadar) simüle edilir. Kol özsermayesi
+ * her niyette 1'dir; R değerleri boyutlandırmadan bağımsızdır. Dolum yoksa (veri yok) işlem dönmez.
+ */
+export function simulateIndependent(bars: Bar[], intents: TradeIntent[], o: EngineOptions): Trade[] {
+  const barMs = o.barMs ?? HOUR_MS
+  const lowerIdx = (ts: number): number => {
+    let lo = 0, hi = bars.length
+    while (lo < hi) {
+      const m = (lo + hi) >> 1
+      if (bars[m].ts < ts) lo = m + 1
+      else hi = m
+    }
+    return lo
+  }
+  const out: Trade[] = []
+  for (const it of intents) {
+    const i0 = lowerIdx(it.signalTs)
+    if (i0 >= bars.length || bars[i0].ts !== it.signalTs) continue
+    const wait = Number.isFinite(o.marketWaitMs ?? Infinity) ? (o.marketWaitMs as number) : 0
+    const end = it.signalTs + (2 + o.delay) * barMs + wait + it.maxHoldHours * HOUR_MS + DAY_MS
+    const i1 = lowerIdx(end)
+    const slice = bars.slice(i0, i1)
+    const from = Math.floor(it.signalTs / DAY_MS) * DAY_MS
+    const to = Math.min(o.to, Math.ceil((slice[slice.length - 1].ts + barMs) / DAY_MS) * DAY_MS)
+    const r = runSleeve(slice, [it], { ...o, from, to, activeFrom: -Infinity })
+    out.push(...r.trades)
+  }
+  return out
 }
 
 /**

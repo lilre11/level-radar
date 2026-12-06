@@ -186,6 +186,28 @@ export function loadBinance1m(symbol: string, fromTs: number, toTs: number, opts
   }
 }
 
+/** S10 için yalın Binance 1m mumu: Bar + taker alış hacmi (coin). 3M+ satırda bellek için yalnızca gereken alanlar. */
+export interface TakerBar extends Bar {
+  takerBuyVol: number
+}
+
+/** Bir sembolün [fromTs, toTs) Binance 1m mumları, yalın (flow.db binance_1m); hold-out'a mühürlü, satır satır okunur. */
+export function loadBinanceTaker1m(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): TakerBar[] {
+  const upper = sealedUpper(toTs, opts.holdout)
+  const db = openFlowDb(opts, symbol)
+  try {
+    if (!hasTable(db, 'binance_1m')) throw new Error(`${symbol}: akış DB'sinde binance_1m tablosu yok`)
+    const out: TakerBar[] = []
+    const q = db.prepare('SELECT ts, o, h, l, c, vol, taker_buy_vol FROM binance_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
+    for (const r of q.iterate(symbol, fromTs, upper) as Iterable<Record<string, unknown>>) {
+      out.push({ ts: Number(r.ts), o: Number(r.o), h: Number(r.h), l: Number(r.l), c: Number(r.c), vol: Number(r.vol), takerBuyVol: Number(r.taker_buy_vol) })
+    }
+    return out
+  } finally {
+    db.close()
+  }
+}
+
 /** Bir sembolün [fromTs, toTs) 5 dakikalık açık faiz/oran satırları (flow.db binance_oi_5m); hold-out'a mühürlü. */
 export function loadOi5m(symbol: string, fromTs: number, toTs: number, opts: LoadOptions = {}): OiPoint[] {
   const upper = sealedUpper(toTs, opts.holdout)

@@ -64,6 +64,31 @@ export function percentileOf(value: number, sample: number[]): number {
   return ((below + 0.5 * equal) / sample.length) * 100
 }
 
+/**
+ * Alt küme plasebosu (S10 akış plasebosu, §10): havuzdan yerine koymadan n öğe düzgün rastgele çekilir (ilk n konumu
+ * rastgele takasla karıştırma), ortalaması alınır; draws kez. Gerçek değerin yüzdeliği (percentileOf) ve dağılımın 95. yüzdeliği
+ * (quantile, doğrusal ara değer) döner. n geçersizse NaN.
+ */
+export function subsetMeanPlacebo(real: number, pool: number[], n: number, draws: number, seed: number):
+  { percentile: number; p95: number; draws: number[] } {
+  if (!(n > 0) || n > pool.length) return { percentile: NaN, p95: NaN, draws: [] }
+  const rng = makeRng(seed)
+  const idx = pool.map((_, i) => i)
+  const out: number[] = []
+  for (let d = 0; d < draws; d++) {
+    let s = 0
+    for (let i = 0; i < n; i++) {
+      const j = i + Math.floor(rng() * (idx.length - i))
+      const tmp = idx[i]
+      idx[i] = idx[j]
+      idx[j] = tmp
+      s += pool[idx[i]]
+    }
+    out.push(s / n)
+  }
+  return { percentile: percentileOf(real, out), p95: quantile(out.slice().sort((a, b) => a - b), 0.95), draws: out }
+}
+
 export interface BootstrapOptions {
   reps: number
   meanBlock: number

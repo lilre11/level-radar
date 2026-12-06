@@ -40,5 +40,21 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
   (`periodLevelLookup`, S8 ile aynı). E2 limitleri ε geçişiyle dolar, maker (`CostConfig.makerFee`) sayılır.
   `run.ts --strategy s9-small-tf --split validate --variant S9-05 [--delay 1] [--minute-db ..]`. Duman koşusu
   (`data/radar.db` 1m, 2025-10-29 sonrası): `--minute-db data/radar.db --out <geçici dizin>` (sonuçlar Reality Check ailesine karışmasın).
+- **S10, süpürme + akış** (`strategies/s10-sweep-flow.ts`; ön kayıt `docs/research/2026-12-06-s10-on-kayit.md`): `source: 'binance-flow'`,
+  yalnızca `flow.db` (Binance 1m + taker hacmi `loadBinanceTaker1m`, 5 dk OI `loadOi5m`; OKX mum DB'leri okunmaz). Fonlama
+  `fundingSymbol` eşlemesiyle (BTCUSDT -> BTC-USDT-SWAP), al-ve-tut Binance 1m'den kurulan tam 1H kapanışlarla. Simülasyon
+  `simFrom` = 2021-12-01'den (sapma kaydı); 2020-01..2021-11 yalnızca ısınma; rapor dilimi en erken simFrom.
+  Özellikler: `profile.ts` (log ızgaralı hacim profili, POC/VAH/VAL, oturum geçerliliği, nPOC dokunması), `vwap.ts` (oturum VWAP ±1σ),
+  `zones.ts` (M aileli birleşim bölgesi, süpürme), `flow.ts` (Δ, ABS z, OI tutucu hizalama + z, FLIP). Adaylar sembol + TF + kaydırma
+  başına bir kez hesaplanır, aynı TF'deki tüm filtreler/çıkış kipleri paylaşır. Motor: `TradeIntent.runner` ile kademeli çıkış
+  (TP1'de %50, maliyet dahil başabaş, T2 ya da azami tutma); `Trade.partial`; `exitBreakdown`. OI kırpma denetiminde `ctx.oi` ile kesilir.
+  `run.ts --strategy s10-sweep-flow --split train --smoke --variant S10-01 [--print-trades n] [--candidates]`: duman kipi yalnızca
+  eğitim verisini (ts < 2024-01-01) yükler/simüle eder, sonucu `<out>/scratch/results/`, satırı `<out>/trials-scratch.jsonl`'a yazar.
+  Tam koşu `--split trainval|validate` (duman değil). Kontroller: `--level-shift f`, `--delay 1`, `--param flow=FLIPT` (FLIP zamanlama
+  kontrolü, sonek `.flow=FLIPT`, trial: false), `--independent` (havuz adaylarının bağımsız simülasyonu, geçen/geçmeyen ortalama net R
+  ve akış plasebosu 2000 çekiliş / tohum 20261205, `<...>.indep.json`), `--candidates` (aday kaydı, `<...>.candidates.json`),
+  `--slippage-bps 4` (maliyet duyarlılığı §10 K7: BTC/ETH kayması 4 bps ile simülasyon, bağımsız simülasyon ve al-ve-tut; sonek
+  `.slip4`, trial: false; tüm işlem listesi stratejilerinde kullanılabilir).
+  Bellek: iki sembolde ~3.2M 1m mumu; duman koşusu `node --max-old-space-size=8192` ile koşuldu (tam pencere varsayılan yığında denenmedi).
 
 Testler: `npx vitest run test/research`.

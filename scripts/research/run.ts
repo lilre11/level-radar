@@ -5,6 +5,11 @@
 // (candles_1m, salt okunur) ve --out <geçici dizin> (sonuç ve trials.jsonl Reality Check ailesine karışmasın).
 // Veri DB'leri SALT OKUNUR açılır. Her varyant: data/research/results/<strateji>/<varyant>.<split>.d<delay>.json
 // ve data/research/trials.jsonl satırı. Son olarak bu çalıştırmanın varyantları üzerinde Reality Check.
+// Binance akış stratejileri (s10-sweep-flow): [--flow-db data/research/flow.db] [--smoke] (yalnızca --split train; veri
+// 2024-01-01'de kesilir, sonuç <out>/scratch/results/, deneme satırı <out>/trials-scratch.jsonl) [--param flow=FLIPT]
+// (kontrol ezmesi, trial: false) [--candidates] (aday kayıtları) [--independent] (bağımsız simülasyon + akış plasebosu,
+// [--placebo-draws 2000] [--placebo-seed 20261205]). Maliyet duyarlılığı (kontrol, trial: false, sonek .slip<n>):
+// [--slippage-bps n] BTC/ETH kaymasını n bps yapar (diğer maliyetler DEFAULT_COSTS).
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -121,7 +126,17 @@ function main(): void {
   if (tradeStrategy) {
     const levelShift = Number(argOf(args, '--level-shift') ?? 0)
     if (!Number.isFinite(levelShift) || Math.abs(levelShift) >= 0.5) throw new Error('--level-shift f (ör. -0.02, 0.01)')
+    const slipArg = argOf(args, '--slippage-bps')
+    const slip = slipArg === undefined ? undefined : Number(slipArg)
+    if (slip !== undefined && !(Number.isFinite(slip) && slip >= 0)) throw new Error('--slippage-bps n (ör. 4)')
     const status = gitOut(['status', '--porcelain'])
+    const overrides: Record<string, string | number> = {}
+    for (let i = 0; i < args.length; i++) {
+      if (args[i] !== '--param') continue
+      const [k, v] = (args[i + 1] ?? '').split('=')
+      if (!k || v === undefined) throw new Error('--param anahtar=değer')
+      overrides[k] = v !== '' && Number.isFinite(Number(v)) ? Number(v) : v
+    }
     runTradeResearch({
       strategy: tradeStrategy,
       split,
@@ -136,9 +151,17 @@ function main(): void {
       radarDbPath: argOf(args, '--radar-db'),
       fundingDbPath: argOf(args, '--funding-db'),
       minuteDbPath: argOf(args, '--minute-db'),
+      flowDbPath: argOf(args, '--flow-db'),
+      smoke: args.includes('--smoke'),
+      paramOverrides: overrides,
+      writeCandidates: args.includes('--candidates'),
+      independent: args.includes('--independent'),
+      placebo: { draws: Number(argOf(args, '--placebo-draws') ?? 2000), seed: Number(argOf(args, '--placebo-seed') ?? 20261205) },
+      costs: slip === undefined ? undefined : { ...DEFAULT_COSTS, majorSlippageBps: slip },
     }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
     return
   }
+  if (args.includes('--slippage-bps')) throw new Error('--slippage-bps yalnızca işlem listesi stratejilerinde')
   const strategy = name ? STRATEGIES[name] : undefined
   if (!strategy) throw new Error(`--strategy gerekli: ${[...Object.keys(STRATEGIES), ...Object.keys(TRADE_STRATEGIES)].join(', ')}`)
   runResearch({

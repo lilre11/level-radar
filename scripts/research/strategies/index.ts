@@ -11,6 +11,7 @@ import { s1_1d, s1_4h } from './trend.ts'
 import { s7Funding } from './funding.ts'
 import { s8Breakout } from './s8-breakout.ts'
 import { s9SmallTf } from './s9-small-tf.ts'
+import { s10SweepFlow } from './s10-sweep-flow.ts'
 
 export const STRATEGIES: Record<string, Strategy> = {
   [alwaysLong.name]: alwaysLong,
@@ -31,4 +32,5 @@ export const STRATEGIES: Record<string, Strategy> = {
 export const TRADE_STRATEGIES: Record<string, TradeStrategy> = {
   [s8Breakout.name]: s8Breakout,
   [s9SmallTf.name]: s9SmallTf,
+  [s10SweepFlow.name]: s10SweepFlow,
 }
