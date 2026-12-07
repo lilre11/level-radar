@@ -1,5 +1,6 @@
 import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
+import type { LevelAlert } from '../../shared/alerts.ts'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
 import { positionSize, rMultiple } from '../signals/plan.ts'
 import type { PositionSettings } from '../signals/settings.ts'
@@ -94,6 +95,29 @@ export function signalMessage(
   return { text: fit(lines.join('\n')), buttons }
 }
 
+const MAX_ALERT_LABELS = 4
+
+/**
+ * Seviye dokunma alarmı (işlem planı yok): hangi bölgeye hangi yönden dokunuldu, üyeler ve komşu bölgeler.
+ * `test: true`: başa "🧪 TEST" satırı.
+ */
+export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: boolean }): string {
+  const tick = o.inst.tickSz
+  const zone = a.zoneLow === a.zoneHigh
+    ? formatPrice(a.zoneLow, tick)
+    : `${formatPrice(a.zoneLow, tick)}–${formatPrice(a.zoneHigh, tick)}`
+  const labels = a.members.map(m => escapeHtml(m.label))
+  const shown = labels.length > MAX_ALERT_LABELS
+    ? [...labels.slice(0, MAX_ALERT_LABELS), `+${labels.length - MAX_ALERT_LABELS}`]
+    : labels
+  const neighbours = [
+    a.nextAbove === null ? null : `Üstte: ${formatPrice(a.nextAbove, tick)}`,
+    a.nextBelow === null ? null : `Altta: ${formatPrice(a.nextBelow, tick)}`,
+  ].filter(x => x !== null)
+  const head = `🔔 ${shortSymbol(a.symbol)} ${zone} ${a.zoneLow === a.zoneHigh ? 'seviyesine' : 'bölgesine'} ${a.side === 'from_below' ? 'aşağıdan' : 'yukarıdan'} dokundu (${shown.join(', ')})`
+  return fit([...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head].join('\n'))
+}
+
 const UPDATE_TEXT: Record<SignalState, { head: string; tail?: string }> = {
   open: { head: '🔔 Açık' },
   tp1: { head: '🎯 TP1 geldi', tail: ' — stopu girişe çekmeyi düşün' },
@@ -126,13 +150,14 @@ export function startReply(chatId: number, configured: boolean): string {
   const id = `Bu sohbetin kimliği: <code>${chatId}</code>`
   const how = 'Bunu <code>.env</code> dosyasına <code>TELEGRAM_CHAT_ID</code> olarak yaz ve uygulamayı yeniden başlat.'
   return configured
-    ? `${id}\nUygulama zaten bu sohbete bağlı; sinyaller buraya gelir. Komutlar: /test, /sessiz [dk], /ac`
+    ? `${id}\nUygulama zaten bu sohbete bağlı; sinyal ve alarmlar buraya gelir. Komutlar: /test, /sessiz [dk], /ac`
     : `${id}\n${how}`
 }
 
 export const MUTE_USAGE = 'Kullanım: /sessiz [dk] — 1-1440 arası tam sayı, verilmezse 60. Açmak için /ac'
 export const UNMUTE_REPLY = 'Sesli bildirim açık'
-export const FLOOD_NOTICE = "Son 30 dk'da 6'dan fazla sinyal: sonraki 30 dk sessiz gelecek. Açmak için /ac"
+export const floodNotice = (kind: 'signal' | 'alert', max: number): string =>
+  `Son 30 dk'da ${max}'dan fazla ${kind === 'signal' ? 'sinyal' : 'alarm'}: sonraki 30 dk sessiz gelecek. Açmak için /ac`
 
 /** /sessiz yanıtı; saat Türkiye saati (HH:MM). */
 export function muteReply(until: number, now: number): string {

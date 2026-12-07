@@ -1,7 +1,8 @@
 import { describe, it, expect } from 'vitest'
-import { escapeHtml, signalMessage, updateMessage, startReply } from '../../../src/server/notify/format.ts'
+import { alertMessage, escapeHtml, signalMessage, updateMessage, startReply } from '../../../src/server/notify/format.ts'
 import type { Level, InstrumentInfo } from '../../../src/shared/types.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
+import type { LevelAlert } from '../../../src/shared/alerts.ts'
 
 const SYM = 'BTC-USDT-SWAP'
 const inst: InstrumentInfo = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
@@ -130,5 +131,33 @@ describe('startReply (P2-K1)', () => {
     const t = startReply(-100200, true)
     expect(t).toContain('<code>-100200</code>')
     expect(t).toContain('zaten')
+  })
+})
+
+describe('alertMessage (seviye dokunma alarmı)', () => {
+  const alert = (over: Partial<LevelAlert> = {}): LevelAlert => ({
+    id: 1, ts: 0, symbol: SYM, side: 'from_below', price: 97310, zoneLow: 97250, zoneHigh: 97310,
+    members: [lvl('W:1', 'WO', 'weekly', 97250, 'Haftalık açılış'), lvl('N:1', 'NPOC_W', 'npoc', 97310, 'nPOC')],
+    nextAbove: 98100, nextBelow: 96400, sent: false, ...over,
+  })
+
+  it('bölge, yön, üyeler ve komşu bölgeler; işlem planı yok', () => {
+    expect(alertMessage(alert(), { inst })).toBe(
+      '🔔 BTC 97.250,0–97.310,0 bölgesine aşağıdan dokundu (Haftalık açılış, nPOC). Üstte: 98.100,0 · Altta: 96.400,0',
+    )
+    expect(alertMessage(alert(), { inst })).not.toMatch(/Giriş|SL|TP/)
+  })
+
+  it('yukarıdan; tek seviyeli bölge "seviyesine"; eksik komşu satırdan düşer, ikisi de yoksa nokta ve komşu kısmı yok', () => {
+    const one = alert({ side: 'from_above', zoneLow: 97250, zoneHigh: 97250, members: [lvl('W:1', 'WO', 'weekly', 97250, 'Haftalık açılış')], nextBelow: null })
+    expect(alertMessage(one, { inst })).toBe('🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış). Üstte: 98.100,0')
+    expect(alertMessage({ ...one, nextAbove: null }, { inst })).toBe('🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış)')
+  })
+
+  it('etiketler HTML kaçışlanır; dörtten fazla üye "+N" ile kısalır; test başlığı', () => {
+    const many = alert({ members: Array.from({ length: 6 }, (_, i) => lvl(`m${i}`, 'PDL', 'daily', 97250 + i, i === 0 ? 'A<B' : `L${i}`)) })
+    const text = alertMessage(many, { inst, test: true })
+    expect(text.split('\n')[0]).toBe('🧪 TEST')
+    expect(text).toContain('(A&lt;B, L1, L2, L3, +2)')
   })
 })

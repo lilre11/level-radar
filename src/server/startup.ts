@@ -3,6 +3,7 @@ import { dirname, join } from 'node:path'
 import type { DatabaseSync } from 'node:sqlite'
 import type { Hono } from 'hono'
 import { createApi } from './api/app.ts'
+import { AlertEngine } from './alerts/engine.ts'
 import { Bus } from './bus.ts'
 import type { Config } from './config.ts'
 import { openDb } from './db/db.ts'
@@ -158,6 +159,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   // 1H mumlar (2020'den) ve derin seviyeler: arka planda; aynı `rest` örneği.
   const hourly = new HourlySync({ db, bus, rest, engine, instruments, now })
   const signals = new SignalEngine({ db, bus, instruments, levels: engine, now })
+  const alerts = new AlertEngine({ db, bus, instruments, levels: engine })
   const outcomes = new OutcomeTracker({ db, bus, rest, now })
   const telegram = new TelegramNotifier({
     db, bus, instruments, token: cfg.telegramToken, chatId: cfg.telegramChatId, botFactory: deps.botFactory, now,
@@ -212,6 +214,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
         // Sinyaller ilk başarılı yakalama ve seviye hesabından sonra: CRT anneleri kayıtlı mumlardan kurulur.
         signals.warmUp()
         signals.start()
+        alerts.start() // seviye dokunma alarmı: yakalama ve seviye hesabından sonra
         // Takipçi catchup:done'a kendisi abone (resolveAll); aşağıdaki ilk olaydan önce başlar ki önceki
         // çalışmadan kalan açık sinyaller açılışta sonuçlansın.
         outcomes.start()
@@ -331,6 +334,7 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       blipTimer = null
       offStatus()
       signals.stop()
+      alerts.stop()
       outcomes.stop()
       feed.stop()
       engine.stop()

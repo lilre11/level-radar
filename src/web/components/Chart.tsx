@@ -3,6 +3,7 @@ import {
   CandlestickSeries, createChart, createSeriesMarkers, CrosshairMode, LineStyle, TickMarkType,
   type CandlestickData, type IChartApi, type IPriceLine, type ISeriesApi, type ISeriesMarkersPluginApi, type Time, type UTCTimestamp,
 } from 'lightweight-charts'
+import type { LevelAlert } from '../../shared/alerts.ts'
 import type { Signal } from '../../shared/signals.ts'
 import type { Candle, Tf } from '../../shared/types.ts'
 import { formatPct, formatPrice } from '../../shared/format.ts'
@@ -11,6 +12,7 @@ import { cssColor, readChartColors, type ChartColors } from '../chart/colors.ts'
 import type { Band, ChartLine } from '../chart/levelsToLines.ts'
 import { mergeLiveCandle, toBar, TR_OFFSET_S, type Bar } from '../chart/liveMerge.ts'
 import { parsePrice } from '../chart/parsePrice.ts'
+import { alertMarkers } from '../chart/alertOverlays.ts'
 import { planRange, signalBarTime, signalInRange, signalMarkers, type TimeRange } from '../chart/signalOverlays.ts'
 import { ZoneBands } from '../chart/zoneBands.ts'
 
@@ -58,6 +60,8 @@ interface Props {
   bands: Band[]
   /** Ok işaretçileri için gönderilmiş sinyaller (hepsi aynı sembolün). */
   signals: Signal[]
+  /** Seviye dokunma alarmları (isteğe bağlı işaretçiler). */
+  alerts?: LevelAlert[]
   /** Bir sinyal işaretçisine tıklanınca (yeni seviye penceresi açılmaz). */
   onSignalClick: (id: number) => void
   /** Seçili sinyal (Panel'de `?sig=`); giriş / SL / TP fiyatları fiyat ölçeğine katılır, tetik mumu yüklüyse görünüme alınır. */
@@ -79,7 +83,7 @@ interface Pop { x: number; y: number }
 const POP_W = 296
 const POP_H = 200
 
-export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, selected, onSelectedInRange, live, reloadKey, onAdd, children }: Props) {
+export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalClick, selected, onSelectedInRange, live, reloadKey, onAdd, children }: Props) {
   const hostRef = useRef<HTMLDivElement>(null)
   const wrapRef = useRef<HTMLDivElement>(null)
   const chartRef = useRef<IChartApi | null>(null)
@@ -165,6 +169,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, se
       // Sinyal işaretçisi: seçimi değiştirir, "yeni seviye" penceresi açılmaz.
       const hit = p.hoveredInfo?.objectId ?? p.hoveredObjectId
       if (typeof hit === 'string' && /^\d+$/.test(hit)) { onSignalClickRef.current(Number(hit)); return }
+      if (typeof hit === 'string' && /^a\d+$/.test(hit)) return // alarm işaretçisi: "yeni seviye" penceresi açılmaz
       const price = series.coordinateToPrice(p.point.y)
       if (price === null || price <= 0) return
       const t = tickRef.current
@@ -261,11 +266,14 @@ export function Chart({ symbol, tickSz, lines, bands, signals, onSignalClick, se
   // Yüklü mumların dışındaki sinyaller çizilmez (kitaplık onları ilk çubuğa yığar); her mum yüklemesinden sonra yeniden süzülür.
   useEffect(() => {
     const rgb = new Map<string, string>()
-    markersRef.current?.setMarkers(signalMarkers(signals, tf, TR_OFFSET_S * 1000, loadedRange(barsRef.current)).map(m => {
+    const range = loadedRange(barsRef.current)
+    const all = [...signalMarkers(signals, tf, TR_OFFSET_S * 1000, range), ...alertMarkers(alerts ?? [], tf, TR_OFFSET_S * 1000, range)]
+      .sort((a, b) => a.time - b.time)
+    markersRef.current?.setMarkers(all.map(m => {
       if (!rgb.has(m.color)) rgb.set(m.color, cssColor(m.color))
       return { ...m, color: rgb.get(m.color)! }
     }))
-  }, [signals, tf, loadSeq])
+  }, [signals, alerts, tf, loadSeq])
 
   // Seçim değişince fiyat ölçeği yeniden hesaplanır (plan fiyatları katılır / çıkar); tetik mumu yüklüyse ve görünür değilse ortalanır.
   const selId = selected?.id ?? null

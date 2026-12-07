@@ -401,6 +401,8 @@ main { grid-row: 3; min-height: 0; overflow: auto; }  /* durum şeridi yokken de
 .sg-ctrls { display: flex; align-items: center; gap: var(--sp-3) var(--sp-4); flex-wrap: wrap; }
 .sg-ctrl { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
 .sg-note { margin: 0; padding: var(--sp-2) var(--sp-3); background: var(--surface-2); border: 1px solid var(--border); border-radius: var(--r-1); color: var(--text-2); font-size: var(--fs-md); }
+.sg-legacy { margin: 0; padding: var(--sp-2) var(--sp-3); background: var(--surface-2); border: 1px solid var(--border); border-left: 3px solid var(--warn); border-radius: var(--r-1); color: var(--text-2); font-size: var(--fs-md); }
+.sg-legacy strong { color: var(--text); font-weight: 600; }
 .sg-stats .sg-note { margin: var(--sp-3) var(--sp-4); }
 
 select.input {

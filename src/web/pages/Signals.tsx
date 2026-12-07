@@ -152,6 +152,10 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
   return (
     <section className={`page sg${sig !== null ? ' has-drawer' : ''}`} role="tabpanel" id="page-sinyaller" aria-labelledby="tab-sinyaller">
       <div className="sg-main">
+        <p className="sg-legacy" role="note">
+          <strong>Eski işlem sinyalleri.</strong> Bu strateji doğrulamayı geçemedi (bkz. docs/research altındaki sonuç raporları);
+          yeni sinyal üretimi kapalı. Bu sayfa doğrulanmamış geçmiş kayıtları salt okunur gösterir; bunlara dayanarak işlem yapma.
+        </p>
         <div className="sg-head">
           <div className="sg-title">
             <h1>Sinyaller</h1>

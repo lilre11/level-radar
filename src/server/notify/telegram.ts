@@ -3,13 +3,15 @@ import { Bot, GrammyError, InlineKeyboard } from 'grammy'
 import type { Context, Transformer } from 'grammy'
 import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalUpdate } from '../../shared/signals.ts'
+import type { LevelAlert } from '../../shared/alerts.ts'
 import type { Bus } from '../bus.ts'
+import { markAlertSent } from '../db/alerts.ts'
 import { kvGet, kvSet } from '../db/kv.ts'
 import { getSignal, listSignals, setTelegramMsgId, setUserAction } from '../db/signals.ts'
 import { loadPositionSettings } from '../signals/settings.ts'
 import type { PositionSettings } from '../signals/settings.ts'
 import { MIN } from '../../shared/time.ts'
-import { FLOOD_NOTICE, MUTE_USAGE, UNMUTE_REPLY, muteReply, signalMessage, startReply, updateMessage } from './format.ts'
+import { MUTE_USAGE, UNMUTE_REPLY, alertMessage, floodNotice, muteReply, signalMessage, startReply, updateMessage } from './format.ts'
 import { SendQueue } from './queue.ts'
 import type { SendJob } from './queue.ts'
 
@@ -28,12 +30,14 @@ interface Deps {
 }
 
 const RESTART_MS = 60_000
-const LATE_MS = 5 * MIN // mum kapanışından bu kadar sonra giden sinyal "gecikmeli" işaretlenir
+const LATE_MS = 5 * MIN // mum kapanışından bu kadar sonra giden sinyal "gecikmeli" işaretlenir; alarm ise hiç gönderilmez (eski)
 const MUTE_KEY = 'telegramMuteUntil' // ms epoch; yeniden başlatmada korunur
 const MUTE_DEFAULT_MIN = 60
 const MUTE_MAX_MIN = 1440
 const FLOOD_WINDOW_MS = 30 * MIN
 const FLOOD_MAX = 6 // pencerede bundan fazla sinyal → sonraki 30 dk sessiz
+const ALERT_FLOOD_MAX = 12 // alarmların kendi sayacı: pencerede bundan fazla alarm → sonraki 30 dk yalnızca alarmlar sessiz
+const ALERT_FLOOD_KEY = 'telegramAlertFloodUntil' // ms epoch; yalnızca alarmları sessizleştirir, /ac temizler
 const SAMPLE_INST: InstrumentInfo = { instId: 'BTC-USDT-SWAP', ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
 /** P2-K8: kayıtlı sinyal yokken /test'in gösterdiği sabit örnek (spec §12.3'teki örnek). */
 const SAMPLE_SIGNAL: Signal = {
@@ -65,6 +69,7 @@ export class TelegramNotifier {
   private offBus: Array<() => void> = []
   private readonly now: () => number
   private signalSentAt: number[] = [] // taşma sigortası: başarılı sinyal gönderim zamanları (bellekte)
+  private alertSentAt: number[] = [] // alarmların ayrı sayacı
 
   constructor(d: Deps) {
     this.d = d
@@ -82,6 +87,7 @@ export class TelegramNotifier {
       this.offBus.push(
         this.d.bus.on('signal:new', s => this.onSignal(s)),
         this.d.bus.on('signal:update', ({ signal, update }) => this.onUpdate(signal, update)),
+        this.d.bus.on('alert:new', a => this.onAlert(a)),
       )
     }
     this.launch(this.d.token)
@@ -218,14 +224,55 @@ export class TelegramNotifier {
     const now = this.now()
     const late = now - s.ts
     const finalText = late > LATE_MS ? signalMessage(s, { inst, pos, lateMin: Math.floor(late / MIN) }).text : text
-    this.signalSentAt = this.signalSentAt.filter(t => now - t < FLOOD_WINDOW_MS)
-    // Yalnızca sessiz değilken tetiklenir: yeniden deneme ya da sonraki sinyaller ikinci uyarı üretmez; /ac sonrası yeniden kurulur.
-    if (this.signalSentAt.length >= FLOOD_MAX && now >= this.muteUntil()) {
-      kvSet(this.d.db, MUTE_KEY, now + FLOOD_WINDOW_MS)
-      this.queue.push({ priority: 1, chatId: this.d.chatId!, text: FLOOD_NOTICE })
-      this.log('[telegram] sinyal taşması: sonraki 30 dk sessiz')
+    return { text: finalText, silent: this.floodGuardSilent('signal', now) }
+  }
+
+  /**
+   * Taşma sigortası ve /sessiz: gönderimin sessiz olup olmayacağı. Sinyal ve alarm ayrı sayaçlıdır (6 / 12 per 30 dk).
+   * Sinyal taşması ortak sessiz süreyi kurar (alarmları da susturur); alarm taşması yalnızca alarmları susturur,
+   * böylece alarm seli işlem sinyalinin sesini kısmaz. /sessiz ikisini de susturur.
+   */
+  private floodGuardSilent(kind: 'signal' | 'alert', now: number): boolean {
+    const alert = kind === 'alert'
+    const sentAt = (alert ? this.alertSentAt : this.signalSentAt).filter(t => now - t < FLOOD_WINDOW_MS)
+    if (alert) this.alertSentAt = sentAt
+    else this.signalSentAt = sentAt
+    const max = alert ? ALERT_FLOOD_MAX : FLOOD_MAX
+    const silentUntil = alert ? Math.max(this.muteUntil(), this.alertFloodUntil()) : this.muteUntil()
+    // Yalnızca sessiz değilken tetiklenir: yeniden deneme ya da sonraki bildirimler ikinci uyarı üretmez; /ac sonrası yeniden kurulur.
+    if (sentAt.length >= max && now >= silentUntil) {
+      kvSet(this.d.db, alert ? ALERT_FLOOD_KEY : MUTE_KEY, now + FLOOD_WINDOW_MS)
+      this.queue.push({ priority: 1, chatId: this.d.chatId!, text: floodNotice(kind, max) })
+      this.log(`[telegram] ${alert ? 'alarm' : 'sinyal'} taşması: sonraki 30 dk sessiz`)
     }
-    return { text: finalText, silent: now < this.muteUntil() }
+    return now < (alert ? Math.max(this.muteUntil(), this.alertFloodUntil()) : this.muteUntil())
+  }
+
+  /**
+   * Seviye dokunma alarmı. Eski alarm gönderilmez (geri doldurma/uyanma yakalaması Telegram'ı doldurmasın; kayıtlı kalır):
+   * mum kapanışından LATE_MS'den fazla geçmişse hem olay anında hem gönderim anında (kuyrukta beklediyse) bırakılır.
+   */
+  private onAlert(a: LevelAlert): void {
+    if (this.d.chatId === null) return
+    const inst = this.instFor(a.symbol)
+    if (inst === null) { this.log(`[telegram] enstrüman bilgisi yok: ${a.symbol}`); return }
+    const stale = (): boolean => this.now() - (a.ts + MIN) > LATE_MS
+    if (stale()) return
+    const text = alertMessage(a, { inst })
+    this.queue.push({
+      priority: 1, chatId: this.d.chatId, text,
+      resolve: () => {
+        if (stale()) {
+          this.log(`[telegram] alarm #${a.id} gönderilmedi: kuyrukta bayatladı`)
+          return null
+        }
+        return { text, silent: this.floodGuardSilent('alert', this.now()) }
+      },
+      onSent: () => {
+        this.alertSentAt.push(this.now())
+        markAlertSent(this.d.db, a.id)
+      },
+    })
   }
 
   private onUpdate(s: Signal, u: SignalUpdate): void {
@@ -244,6 +291,10 @@ export class TelegramNotifier {
     return kvGet<number | null>(this.d.db, MUTE_KEY) ?? 0
   }
 
+  private alertFloodUntil(): number {
+    return kvGet<number | null>(this.d.db, ALERT_FLOOD_KEY) ?? 0
+  }
+
   // --- gelen komutlar ve düğmeler ---
 
   private onStart(ctx: Context): void {
@@ -253,7 +304,7 @@ export class TelegramNotifier {
     this.queue.push({ priority: 1, chatId, text: startReply(chatId, this.d.chatId !== null) })
   }
 
-  /** /sessiz [dk]: sinyaller bu süre bildirimsiz (disable_notification) gelir; bırakılmaz. */
+  /** /sessiz [dk]: sinyal ve alarmlar bu süre bildirimsiz (disable_notification) gelir; bırakılmaz. */
   private onMute(chatId: number, arg: string): void {
     if (!this.ownChat(chatId)) return
     const a = arg.trim()
@@ -271,6 +322,7 @@ export class TelegramNotifier {
   private onUnmute(chatId: number): void {
     if (!this.ownChat(chatId)) return
     kvSet(this.d.db, MUTE_KEY, 0)
+    kvSet(this.d.db, ALERT_FLOOD_KEY, 0)
     this.queue.push({ priority: 1, chatId, text: UNMUTE_REPLY })
   }
 

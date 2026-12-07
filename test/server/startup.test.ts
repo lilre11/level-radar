@@ -473,7 +473,10 @@ describe('startApp: sinyaller ve Telegram', () => {
   it('canlı 15m kapanışında sinyal adayı kaydedilir ve SSE signal olayı gider', async () => {
     let level = 0
     const { clock, dbPath, start, store } = setup({ mutate: s => { level = wickToLevel(s) } })
-    const manualId = withDb(dbPath, db => addManualLevel(db, BTC, level, 'test'))
+    const manualId = withDb(dbPath, db => {
+      kvSet(db, 'signalSettings', { triggers: ['reaction'] }) // varsayılan tetik listesi boş
+      return addManualLevel(db, BTC, level, 'test')
+    })
     const app = await start()
     await app.ready
     const s = await sse(app)

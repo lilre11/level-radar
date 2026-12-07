@@ -76,7 +76,7 @@ function makeSource(tail: (db: Db) => void): { path: string; open: () => Databas
     ...DEFAULT_LEVEL_SETTINGS,
     sources: { daily: true, weekly: true, monthly: false, npoc: false, vwap: false, va: false, manual: true },
   })
-  kvSet(db, 'signalSettings', { timeframes: ['1h', '4h'] }) // 15m kapalı: tek bir 1h kapanışı
+  kvSet(db, 'signalSettings', { triggers: ['reaction'], timeframes: ['1h', '4h'] }) // 15m kapalı: tek bir 1h kapanışı
   history(db)
   reactionBar(db)
   addManualLevel(db, SYM, 95, 'destek')

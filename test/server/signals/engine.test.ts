@@ -48,6 +48,7 @@ function setup() {
   const db = openDb(':memory:')
   const bus = new Bus()
   kvSet(db, 'levelSettings', LEVELS)
+  kvSet(db, 'signalSettings', { triggers: ['reaction'] }) // varsayılan tetik listesi boş; bu dosya tepki tetiğini sınar
   let now = 0
   const levels = new LevelEngine({ db, bus, instruments: [inst], now: () => now })
   const engine = new SignalEngine({ db, bus, instruments: [inst], levels, now: () => now })
@@ -228,7 +229,7 @@ describe('SignalEngine: seviye tepkisi', () => {
 describe('SignalEngine: 1m ve 5m', () => {
   it('timeframes [1m, 5m]: tepki adayı hem 1m hem 5m kapanışında üretilir', () => {
     const { db, closeAt, all } = setup()
-    kvSet(db, 'signalSettings', { timeframes: ['1m', '5m'], crtTimeframes: [] })
+    kvSet(db, 'signalSettings', { triggers: ['reaction'], timeframes: ['1m', '5m'], crtTimeframes: [] })
     history(db)
     addManualLevel(db, SYM, 95, 'destek')
     // 1m: tek dakikalık mum 97'de açılır, 94,9'a fitil atar, 96'da kapanır
@@ -250,7 +251,7 @@ describe('SignalEngine: 1m ve 5m', () => {
 
   it('5m kapanışı olmayan dakikada yalnızca 1m değerlendirilir; 15m kapalıyken 15m adayı yok', () => {
     const { db, closeAt, all } = setup()
-    kvSet(db, 'signalSettings', { timeframes: ['5m'], crtTimeframes: [] })
+    kvSet(db, 'signalSettings', { triggers: ['reaction'], timeframes: ['5m'], crtTimeframes: [] })
     history(db)
     addManualLevel(db, SYM, 95, 'destek')
     const m1 = T1 + 20 * MIN
@@ -268,7 +269,7 @@ describe('SignalEngine: lookahead', () => {
   it('(8) 00:00 UTC\'de kapanan 1h mum kendi yükseğiyle PDH süpürmesi sayılmaz', () => {
     const { db, closeAt, all } = setup()
     // CRT kapalı: bu mum önceki mumun yükseğini meşru biçimde süpürür; test yalnızca PDH anlık görüntüsünü sınar.
-    kvSet(db, 'signalSettings', { timeframes: ['1h'], crtTimeframes: [] })
+    kvSet(db, 'signalSettings', { triggers: ['reaction'], timeframes: ['1h'], crtTimeframes: [] })
     fill(db, DEC7, DEC8, 99) // PDH(8 Ara) = 99,25
     fill(db, DEC8, DEC9 - HOUR, 100)
     const open = DEC9 - HOUR
@@ -291,7 +292,7 @@ describe('SignalEngine: lookahead', () => {
 /** Kırılım + geri test senaryosu (15m); `triggers` verilmezse varsayılan tetikler. */
 function breakoutScenario(triggers?: Trigger[]) {
   const { db, closeAt, all } = setup()
-  kvSet(db, 'signalSettings', { ...(triggers && { triggers }), timeframes: ['15m'], crtTimeframes: [] })
+  kvSet(db, 'signalSettings', { triggers: triggers ?? ['reaction'], timeframes: ['15m'], crtTimeframes: [] })
   kvSet(db, 'levelSettings', {
     ...DEFAULT_LEVEL_SETTINGS,
     sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
@@ -395,7 +396,7 @@ describe('SignalEngine: çakışmaya katılım', () => {
 
   it('(b) 1h no_target LONG + işlem yapılabilir 15m LONG → 15m kalır ve gönderilir, 1h yalnızca no_target', () => {
     const { db, closeAt, all } = setup()
-    kvSet(db, 'signalSettings', { minScore: 0 })
+    kvSet(db, 'signalSettings', { triggers: ['reaction'], minScore: 0 })
     kvSet(db, 'levelSettings', {
       ...DEFAULT_LEVEL_SETTINGS,
       sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
@@ -440,7 +441,7 @@ describe('SignalEngine: çakışmaya katılım', () => {
 /** (9) senaryosu: warmUp sonrası 1h tetik mumunda anne yüksekliğinin süpürülmesi; `ss` kv'ye yazılan sinyal ayarları. */
 function crtScenario(ss: object | null) {
   const { db, engine, closeAt, all } = setup()
-  if (ss) kvSet(db, 'signalSettings', ss)
+  kvSet(db, 'signalSettings', ss ?? { triggers: ['reaction'] })
   // 6 Ara: yüksek 102,1 (PDH = PWH), düşük 99 (PDL = PWL); manuel 102,1
   fill(db, NOV30, DEC6 + 6 * HOUR, 100)
   put(db, DEC6 + 6 * HOUR, { ...flat(100), h: 102.1 })

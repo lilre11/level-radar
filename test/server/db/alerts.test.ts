@@ -1,0 +1,77 @@
+import { describe, it, expect } from 'vitest'
+import { openDb } from '../../../src/server/db/db.ts'
+import { getAlert, hasRecentAlert, insertAlert, listAlerts, markAlertSent } from '../../../src/server/db/alerts.ts'
+import type { LevelAlert } from '../../../src/shared/alerts.ts'
+import type { Level } from '../../../src/shared/types.ts'
+
+const lvl = (id: string, price: number): Level => ({ id, symbol: 'BTC-USDT-SWAP', kind: 'PDL', family: 'daily', price, label: id })
+
+function mk(over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> {
+  return {
+    ts: 1_000, symbol: 'BTC-USDT-SWAP', side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
+    members: [lvl('b', 100.5), lvl('a', 100)], nextAbove: 110, nextBelow: null, sent: false,
+    ...over,
+  }
+}
+
+describe('level_alerts deposu', () => {
+  it('ekle-oku gidiş dönüşü (null komşular ve üyeler dahil)', () => {
+    const db = openDb(':memory:')
+    const a = mk()
+    const id = insertAlert(db, a)
+    expect(getAlert(db, id)).toEqual({ id, ...a })
+    expect(getAlert(db, id + 99)).toBeNull()
+  })
+
+  it('listAlerts: en yeni başta, symbol/from/to süzgeci (to hariç) ve limit', () => {
+    const db = openDb(':memory:')
+    const a = insertAlert(db, mk({ ts: 100 }))
+    const b = insertAlert(db, mk({ ts: 200, symbol: 'ETH-USDT-SWAP' }))
+    const c = insertAlert(db, mk({ ts: 300 }))
+    const ids = (q: Partial<Parameters<typeof listAlerts>[1]>) => listAlerts(db, { limit: 10, ...q }).map(x => x.id)
+    expect(ids({})).toEqual([c, b, a])
+    expect(ids({ symbol: 'ETH-USDT-SWAP' })).toEqual([b])
+    expect(ids({ fromTs: 200, toTs: 300 })).toEqual([b])
+    expect(ids({ limit: 2 })).toEqual([c, b])
+  })
+
+  it('markAlertSent sent bayrağını açar', () => {
+    const db = openDb(':memory:')
+    const id = insertAlert(db, mk())
+    expect(getAlert(db, id)!.sent).toBe(false)
+    markAlertSent(db, id)
+    expect(getAlert(db, id)!.sent).toBe(true)
+  })
+
+  it('hasRecentAlert: aynı sembol + yön + kesişen aralık (uçlar dahil); since dahil değil; üye kümesi eşitliği gerekmez', () => {
+    const db = openDb(':memory:')
+    insertAlert(db, mk({ ts: 5_000 })) // zone [100, 100,5], üyeler a, b
+    const s = 'BTC-USDT-SWAP'
+    const has = (side: 'from_below' | 'from_above', lo: number, hi: number, since: number, ids: string[] = ['x'], sym = s) =>
+      hasRecentAlert(db, sym, side, lo, hi, ids, since)
+    expect(has('from_below', 100, 100.5, 4_999)).toBe(true)
+    expect(has('from_below', 100, 100.5, 5_000)).toBe(false) // tam sınır: yeni alarma izin
+    expect(has('from_above', 100, 100.5, 0)).toBe(false) // zıt yön ayrı
+    expect(has('from_below', 100, 100.5, 0, ['x'], 'ETH-USDT-SWAP')).toBe(false)
+    // üye kümesi değişse de aralık kesişiyorsa aynı alarm
+    expect(has('from_below', 100, 100, 0)).toBe(true) // üye düştü
+    expect(has('from_below', 100.2, 100.8, 0)).toBe(true) // içeriden kesişim
+    expect(has('from_below', 99, 101, 0)).toBe(true) // kapsıyor
+    // uç noktalar dahil, ötesi değil
+    expect(has('from_below', 100.5, 101, 0)).toBe(true) // yeni low = eski high
+    expect(has('from_below', 99, 100, 0)).toBe(true) // yeni high = eski low
+    expect(has('from_below', 100.6, 101, 0)).toBe(false)
+    expect(has('from_below', 99, 99.9, 0)).toBe(false)
+  })
+
+  it('hasRecentAlert: aralık kesişmese de ortak üye varsa (hareketli VWAP) aynı alarm; ortak üye yoksa değil', () => {
+    const db = openDb(':memory:')
+    insertAlert(db, mk({ ts: 5_000, zoneLow: 100, zoneHigh: 100, members: [lvl('vwap', 100)] }))
+    const s = 'BTC-USDT-SWAP'
+    expect(hasRecentAlert(db, s, 'from_below', 103, 103, ['vwap'], 0)).toBe(true) // VWAP kaydı, kesişmiyor
+    expect(hasRecentAlert(db, s, 'from_below', 103, 103.5, ['x', 'vwap'], 0)).toBe(true)
+    expect(hasRecentAlert(db, s, 'from_below', 103, 103, ['pdl'], 0)).toBe(false)
+    expect(hasRecentAlert(db, s, 'from_above', 103, 103, ['vwap'], 0)).toBe(false) // zıt yön
+    expect(hasRecentAlert(db, s, 'from_below', 103, 103, ['vwap'], 5_000)).toBe(false) // since dahil değil
+  })
+})

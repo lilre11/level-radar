@@ -7,6 +7,8 @@ import { openDb } from '../../../src/server/db/db.ts'
 import { upsertCandles } from '../../../src/server/db/candles.ts'
 import { Bus } from '../../../src/server/bus.ts'
 import { getSignal, insertSignal, insertSignalUpdate } from '../../../src/server/db/signals.ts'
+import { insertAlert } from '../../../src/server/db/alerts.ts'
+import type { LevelAlert } from '../../../src/shared/alerts.ts'
 import { kvSet } from '../../../src/server/db/kv.ts'
 import { DEFAULT_SIGNAL_SETTINGS } from '../../../src/server/signals/settings.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
@@ -683,6 +685,44 @@ describe('statik dosya yol geçişi', () => {
     for (const path of ['/..%2fsecret.txt', '/%2e%2e/secret.txt', '/../secret.txt', '/%2e%2e%2fsecret.txt', '/..%5csecret.txt']) {
       const res = await call(path)
       expect(await res.text()).not.toContain('GIZLI-ICERIK')
+    }
+  })
+})
+
+describe('GET /api/alerts', () => {
+  const alertRow = (over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> => ({
+    ts: 1000, symbol: BTC, side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
+    members: [{ id: 'MANUAL:1', symbol: BTC, kind: 'MANUAL', family: 'manual', price: 100, label: 'destek' }],
+    nextAbove: 110, nextBelow: null, sent: false, ...over,
+  })
+  const aids = async (path: string) => (await (await call(path)).json() as LevelAlert[]).map(a => a.id)
+
+  it('en yeni başta, LevelAlert biçiminde', async () => {
+    const a = insertAlert(db, alertRow({ ts: 100 }))
+    const b = insertAlert(db, alertRow({ ts: 300, sent: true }))
+    const c = insertAlert(db, alertRow({ ts: 200 }))
+    const res = await call('/api/alerts')
+    expect(res.status).toBe(200)
+    const body = await res.json() as LevelAlert[]
+    expect(body.map(x => x.id)).toEqual([b, c, a])
+    expect(body[0]).toEqual({ id: b, ...alertRow({ ts: 300, sent: true }) })
+  })
+
+  it('süzgeçler: symbol, from/to (to hariç), limit', async () => {
+    const a = insertAlert(db, alertRow({ ts: 100, symbol: ETH }))
+    const b = insertAlert(db, alertRow({ ts: 200 }))
+    const c = insertAlert(db, alertRow({ ts: 300 }))
+    expect(await aids(`/api/alerts?symbol=${ETH}`)).toEqual([a])
+    expect(await aids('/api/alerts?from=200&to=300')).toEqual([b])
+    expect(await aids('/api/alerts?limit=1')).toEqual([c])
+    for (let i = 0; i < 250; i++) insertAlert(db, alertRow())
+    expect(await aids('/api/alerts?limit=100000')).toHaveLength(200)
+    expect(await aids('/api/alerts')).toHaveLength(50)
+  })
+
+  it('geçersiz parametre 400', async () => {
+    for (const q of ['symbol=XRP', 'from=abc', 'to=-1', 'limit=0', 'limit=abc', 'limit=1.5']) {
+      expect((await call(`/api/alerts?${q}`)).status, q).toBe(400)
     }
   })
 })

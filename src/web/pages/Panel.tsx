@@ -1,14 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import type { LevelAlert } from '../../shared/alerts.ts'
 import type { Signal } from '../../shared/signals.ts'
 import { formatTR } from '../../shared/format.ts'
 import type { LevelFamily, LevelsPayload } from '../../shared/types.ts'
-import { addManualLevel, deleteManualLevel, getLevels, getSignal, getSignals } from '../api.ts'
+import { addManualLevel, deleteManualLevel, getAlerts, getLevels, getSignal, getSignals } from '../api.ts'
 import { cssColor, FAMILIES, readChartColors } from '../chart/colors.ts'
 import { levelsToLines, zonesToBands, type ChartLine, type EnabledFamilies, type LineColors } from '../chart/levelsToLines.ts'
 import { signalLines } from '../chart/signalOverlays.ts'
 import { Chart } from '../components/Chart.tsx'
 import { NearbyLevels } from '../components/NearbyLevels.tsx'
 import { instId, type Sym } from '../route.ts'
+import { alertQuery } from '../alertFormat.ts'
 import { applySignalEvent, DEFAULT_FILTER, triggerLabel } from '../signalFormat.ts'
 import { onSignalEvent, type StreamState } from '../useStream.ts'
 
@@ -23,6 +25,7 @@ interface Props {
 
 /** Grafikte işaretlenecek en fazla sinyal (sunucu sayfa sınırı). */
 const MARKER_LIMIT = 200
+const ALERT_REFRESH_MS = 60_000
 
 const ALL_ON: EnabledFamilies = { daily: true, weekly: true, monthly: true, npoc: true, vwap: true, va: true, manual: true }
 
@@ -63,6 +66,19 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     return () => { off = true }
   }, [id, stream.catchupSeq])
   useEffect(() => onSignalEvent(ev => setSignals(r => applySignalEvent(r, ev, signalFilter, false))), [signalFilter])
+
+  // Seviye alarmları (sarı oklar): sembol / yeniden bağlanma değişince yüklenir, dakikada bir yenilenir.
+  const [alerts, setAlerts] = useState<LevelAlert[]>([])
+  useEffect(() => {
+    let off = false
+    setAlerts([])
+    const load = () => getAlerts(alertQuery(id, MARKER_LIMIT))
+      .then(rows => { if (!off) setAlerts(rows) })
+      .catch(() => { /* işaretçiler yoksa grafik yine çalışır */ })
+    load()
+    const timer = setInterval(load, ALERT_REFRESH_MS)
+    return () => { off = true; clearInterval(timer) }
+  }, [id, stream.catchupSeq])
 
   // Seçili sinyal (`?sig=`): giriş / SL / TP çizgileri için tek sinyal getirilir; başka sembolün sinyali çizilmez.
   const [selected, setSelected] = useState<{ id: number; signal: Signal | null } | null>(null)
@@ -127,7 +143,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
   return (
     <section className="panel" role="tabpanel" id="page-panel" aria-labelledby="tab-panel">
       <h1 className="sr-only">Panel</h1>
-      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} signals={signals} onSignalClick={onSig}
+      <Chart symbol={id} tickSz={tickSz} lines={lines} bands={bands} signals={signals} alerts={alerts} onSignalClick={onSig}
         selected={chartSelected} onSelectedInRange={setSelInRange}
         live={stream.lastCandle[id]} reloadKey={stream.catchupSeq} onAdd={add}>
         <div className="chart-foot">

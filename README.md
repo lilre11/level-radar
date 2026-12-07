@@ -1,6 +1,6 @@
 # Seviye Radar
 
-OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. 15m/1h/4h kapanışlarında seviyelere tepki sinyali üretir (CRT ve kırılım tetikleri varsayılanda kapalıdır), sonuçlarını takip eder ve isteğe bağlı olarak Telegram'a gönderir. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
+OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Varsayılanda işlem sinyali üretmez; bunun yerine kapanan 1 dakikalık mumun aralığı herhangi bir seviye bölgesine (tek seviyeler dahil) dokunduğunda "seviye dokunma alarmı" verir (giriş, stop ve TP yoktur) ve isteğe bağlı olarak Telegram'a gönderir. Eski işlem sinyalleri (tepki/CRT/kırılım) doğrulamayı geçmediği için kapalıdır (bkz. `docs/research/*-sonuclar.md`). Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
 
 ## Gereksinimler
 
@@ -80,17 +80,25 @@ Kurulumu denemek için bota `/test` yazın: son kaydedilen sinyalin (yoksa sabit
 
 Gönderilen her sinyal mesajında "✅ Girdim" ve "❌ Geçtim" düğmeleri vardır; seçim Sinyaller sayfasına yansır. Sinyalin durumu değiştiğinde (TP1, TP2, BE, SL, zaman aşımı) mesaja sessiz bir takip yanıtı gelir.
 
-Sinyalleri sessize almak için `/sessiz [dk]` yazın (1-1440 dk, verilmezse 60): bu sürede sinyaller yine gelir ama bildirim sesi çalmaz; yanıt "Sinyaller HH:MM TSİ'ye kadar sessiz gelecek" der. `/ac` sesi hemen geri açar. Sessiz süre veritabanında tutulur, yeniden başlatmada korunur. Son 30 dk'da 6'dan fazla sinyal gelirse taşma sigortası devreye girer: 7. sinyal ve sonraki 30 dk'dakiler sessiz gelir, bunu bildiren tek bir uyarı gönderilir (`/ac` ile açılır).
+Sinyalleri ve seviye alarmlarını sessize almak için `/sessiz [dk]` yazın (1-1440 dk, verilmezse 60): bu sürede bildirimler yine gelir ama bildirim sesi çalmaz; yanıt "Sinyaller HH:MM TSİ'ye kadar sessiz gelecek" der. `/ac` sesi hemen geri açar. Sessiz süre veritabanında tutulur, yeniden başlatmada korunur. Son 30 dk'da 6'dan fazla sinyal gelirse taşma sigortası devreye girer: 7. sinyal ve sonraki 30 dk'dakiler sessiz gelir, bunu bildiren tek bir uyarı gönderilir (`/ac` ile açılır). Seviye alarmlarının ayrı sayacı vardır: 30 dk'da 12 (bkz. Seviye dokunma alarmları).
 
 Sinyal mesajı gönderim anında denetlenir: Telegram'a ulaşılamadığı için kuyrukta beklerken sonuçlanan (ya da TP1'i gelen) sinyal gönderilmez, günlüğe yazılır; takip mesajları da gitmez. Mum kapanışından 5 dk'dan geç giden sinyalin ilk satırı "⚠️ N dk gecikmeli" olur.
 
 Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağlı değil", "Çalışıyor", "Hata" (ör. geçersiz token ya da Telegram'a ulaşılamıyor; uygulama çalışmaya devam eder ve bağlantıyı yeniden dener).
 
+## Seviye dokunma alarmları
+
+Kapanan 1m mumun [düşük, yüksek] aralığı, bir önceki mum anındaki bir bölgeye dokunursa alarm üretilir. Yön bir önceki 1m kapanışa göre belirlenir: bölgenin altındaysa "aşağıdan dokundu", üstündeyse "yukarıdan dokundu"; kapanış zaten bölgenin içindeyse alarm yoktur. Mesaj bölgenin seviye etiketlerini ve üstteki/alttaki sonraki bölgeyi listeler. Tekrar koruması: aynı sembol + aynı yön + fiyat aralığı ya da seviyelerinden biri son 4 saatteki bir alarmla ortak olan bölge için yeni alarm gelmez (hareketli VWAP gibi tek seviyelik bölgeler her dakika yeniden alarm vermesin diye seviye ortaklığı da sayılır).
+
+Telegram'da alarmların kendi taşma sınırı vardır (30 dk'da 12; fazlası sessiz gönderilir, düşürülmez); işlem sinyallerinde 30 dk'da 6 kalır. `/sessiz` ve `/ac` ikisine de uygulanır. Mumu 5 dk'dan eski alarmlar (uyku/tamamlama sonrası) kaydedilir ama gönderilmez; uykuda REST ile tamamlanan dakikalar alarm üretmez.
+
+Web'de yeni "Alarmlar" sekmesi son 200 alarmı gösterir (30 sn'de bir yenilenir); Panel grafiğinde kehribar işaretçiler görünür. API: `GET /api/alerts?symbol=<instId>&limit=N` (en çok 200, en yeni önce).
+
 ## Sinyaller sayfası
 
-Sinyaller yalnızca uygulama uyanıkken, canlı mum kapanışında üretilir. Uyku ya da kapalı kalınan sürede REST ile tamamlanan mumlar yeni sinyal üretmez, ama açık sinyalleri sonuçlandırır.
+Sinyaller sayfası artık eski, doğrulanmamış sinyal geçmişini salt okunur gösterir (üstte uyarı bandı ile). Sinyaller yalnızca uygulama uyanıkken, canlı mum kapanışında üretilir. Uyku ya da kapalı kalınan sürede REST ile tamamlanan mumlar yeni sinyal üretmez, ama açık sinyalleri sonuçlandırır.
 
-Hangi tetiklerin çalışacağını sinyal ayarlarındaki `triggers` listesi belirler (`reaction` = seviye tepkisi, `crt`, `breakout` = kırılım); varsayılan `['reaction']`, yani yalnızca seviye tepkisi. CRT ve kırılım seçilebilir kalır, ama `signalSettings` içinde `triggers: ["reaction", "crt", "breakout"]` verilerek açılır; tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır, kapalı bir tetiğin zaman dilimi hiç değerlendirilmez. Zaman dilimi olarak 1m ve 5m de seçilebilir (`timeframes: ["1m", "5m"]`) ama varsayılan 15m/1h/4h'tir; zaman aşımı mum sayısıyla ölçülür (1m sinyal 48 dakikada, 4h sinyal 8 günde zaman aşımına uğrar). `triggers` parametre sürümüne girer: değişince yeni sürüm oluşur.
+Hangi tetiklerin çalışacağını sinyal ayarlarındaki `triggers` listesi belirler (`reaction` = seviye tepkisi, `crt`, `breakout` = kırılım); varsayılan boştur (`[]`), yani sinyal üretilmez. CRT ve kırılım seçilebilir kalır, ama `signalSettings` içinde `triggers: ["reaction", "crt", "breakout"]` verilerek açılır; tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır, kapalı bir tetiğin zaman dilimi hiç değerlendirilmez. Zaman dilimi olarak 1m ve 5m de seçilebilir (`timeframes: ["1m", "5m"]`) ama varsayılan 15m/1h/4h'tir; zaman aşımı mum sayısıyla ölçülür (1m sinyal 48 dakikada, 4h sinyal 8 günde zaman aşımına uğrar). `triggers` parametre sürümüne girer: değişince yeni sürüm oluşur.
 
 - Liste: sembol, tetik, zaman dilimi, aile, durum ve tarih süzgeçleri; "Gönderilmeyen adayları göster" ile eşik altında kalan ya da filtrelenen adaylar da (soluk, nedenleriyle) görünür. "Girdiklerim" kapsamı yalnızca "Girdim" ile işaretlenenleri gösterir.
 - Özet şeridi: yalnızca gönderilen sinyallerin sonuç dağılımı ve R değerleri; parametre sürümüne göre süzülebilir.
@@ -123,6 +131,8 @@ Yerel 1 dakikalık mumlardan oluşturulan günlük, haftalık, aylık ve 4 saatl
 ```sh
 npm run replay:signals -- --days 30
 ```
+
+Triggers varsayılanda boş olduğundan eski sinyalleri yeniden üretmek için `--set triggers=reaction` gerekir.
 
 Kayıtlı geçmiş 1 dakikalık mumları sırayla seviye, sinyal ve sonuç motorlarından geçirir ve son `--days` günde üretilecek sinyalleri, sonuçlarını ve sinyal sıklığını listeler. Veritabanını salt okunur açar (ayrı bir bellek veritabanında çalışır) ve Telegram'a bir şey göndermez. `--warm-days` (varsayılan 400) ısınma için kopyalanan geçmişi belirler; `--all` gönderilmeyen adayları da listeler.
 

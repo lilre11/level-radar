@@ -1,0 +1,197 @@
+import { describe, it, expect } from 'vitest'
+import { openDb } from '../../../src/server/db/db.ts'
+import { getCandles, upsertCandles } from '../../../src/server/db/candles.ts'
+import { kvSet } from '../../../src/server/db/kv.ts'
+import { addManualLevel, deleteManualLevel } from '../../../src/server/db/levels.ts'
+import { listAlerts } from '../../../src/server/db/alerts.ts'
+import { Bus } from '../../../src/server/bus.ts'
+import { AlertEngine } from '../../../src/server/alerts/engine.ts'
+import { DEFAULT_LEVEL_SETTINGS, LevelEngine } from '../../../src/server/levels/engine.ts'
+import { makeCandles } from '../../helpers/candles.ts'
+import { DAY, HOUR, MIN } from '../../../src/shared/time.ts'
+import type { Candle } from '../../../src/shared/types.ts'
+import type { LevelAlert } from '../../../src/shared/alerts.ts'
+
+const SYM = 'BTC-USDT-SWAP'
+const inst = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
+const T0 = Date.UTC(2026, 11, 7) // pazartesi 00:00
+
+/** Yalnızca manuel seviyeler. */
+const LEVELS = {
+  ...DEFAULT_LEVEL_SETTINGS,
+  sources: { daily: false, weekly: false, monthly: false, npoc: false, vwap: false, va: false, manual: true },
+}
+
+/** Düz mum: o=c=p, h/l ±0,25. */
+const flat = (p: number): Partial<Candle> => ({ o: p, h: p + 0.25, l: p - 0.25, c: p })
+
+function setup() {
+  const db = openDb(':memory:')
+  const bus = new Bus()
+  kvSet(db, 'levelSettings', LEVELS)
+  const levels = new LevelEngine({ db, bus, instruments: [inst], now: () => T0 + DAY })
+  const engine = new AlertEngine({ db, bus, instruments: [inst], levels })
+  const emitted: LevelAlert[] = []
+  bus.on('alert:new', a => emitted.push(a))
+  engine.start()
+  const put = (ts: number, p: Partial<Candle>) => upsertCandles(db, SYM, makeCandles(ts, 1, () => ({ volCoin: 1, volQuote: 1, ...p })))
+  /** `ts` açılışlı mumu yazar ve candle1m:stored olayını yayar. */
+  const store = (ts: number, p: Partial<Candle>, live = true) => {
+    put(ts, p)
+    bus.emit('candle1m:stored', { symbol: SYM, candle: getCandles(db, SYM, ts, ts + MIN)[0]!, live })
+  }
+  return { db, bus, engine, emitted, put, store }
+}
+
+describe('AlertEngine', () => {
+  it('alttan dokunma: tek alarm, fiyat = high, komşu bölgeler, saklanır ve yayınlanır', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'destek')
+    addManualLevel(db, SYM, 110, 'direnç')
+    put(T0, flat(98))
+    store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0]).toMatchObject({
+      ts: T0 + MIN, symbol: SYM, side: 'from_below', price: 100.5, zoneLow: 100, zoneHigh: 100, nextAbove: 110, nextBelow: null, sent: false,
+    })
+    expect(emitted[0]!.members.map(m => m.label)).toEqual(['destek'])
+    expect(listAlerts(db, { limit: 10 })).toEqual(emitted)
+  })
+
+  it('üstten dokunma: fiyat = low; önceki kapanış bölgenin içindeyse alarm yok', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    addManualLevel(db, SYM, 100.1, 'b') // tek bölge [100, 100,1]
+    put(T0, { o: 100.05, h: 100.05, l: 100.05, c: 100.05 })
+    store(T0 + MIN, flat(100.05)) // zaten içinde
+    expect(emitted).toHaveLength(0)
+    put(T0 + MIN, flat(102))
+    store(T0 + 2 * MIN, { o: 102, h: 102.1, l: 100.4, c: 100.6 }) // bölgeye ulaşmadı (low 100,4 > 100,1)
+    expect(emitted).toHaveLength(0)
+    store(T0 + 3 * MIN, { o: 100.6, h: 100.7, l: 100.05, c: 100.2 }) // önceki kapanış 100,6: üstte
+    expect(emitted.map(a => [a.side, a.price])).toEqual([['from_above', 100.05]])
+  })
+
+  it('dedup: aynı bölge + yön 4 saat içinde tekrar etmez; sınırda yeniden; zıt yön ayrı alarm', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    put(T0, flat(98))
+    store(T0 + MIN, { o: 98, h: 100, l: 97.9, c: 98 }) // 1. alttan
+    put(T0 + 2 * MIN, flat(98))
+    store(T0 + 3 * MIN, { o: 98, h: 100.2, l: 97.9, c: 98 }) // aynı yön, 2 dk sonra: dedup
+    expect(emitted).toHaveLength(1)
+    // yukarı geç, üstten dokun: zıt yön yeni alarm
+    put(T0 + 4 * MIN, flat(102))
+    store(T0 + 5 * MIN, { o: 102, h: 102.1, l: 99.9, c: 101 })
+    expect(emitted.map(a => a.side)).toEqual(['from_below', 'from_above'])
+    // 1. alarmdan 4 sa - 1 dk sonra alttan: hâlâ dedup; tam 4 sa sonra: yeniden izinli
+    put(T0 + 4 * HOUR - MIN, flat(98))
+    store(T0 + 4 * HOUR, { o: 98, h: 100, l: 97.9, c: 98 })
+    expect(emitted).toHaveLength(2)
+    store(T0 + 4 * HOUR + MIN, { o: 98, h: 100, l: 97.9, c: 98 })
+    expect(emitted.map(a => a.side)).toEqual(['from_below', 'from_above', 'from_below'])
+  })
+
+  /** Dokunuş: `ts - MIN` mumu kapanışı fiyat altında/üstünde, `ts` mumu bölgeye değiyor. */
+  const touchBelow = (put: (ts: number, p: Partial<Candle>) => void, store: (ts: number, p: Partial<Candle>) => void, ts: number) => {
+    put(ts - MIN, flat(98))
+    store(ts, { o: 98, h: 100.05, l: 97.9, c: 98 })
+  }
+
+  it('dedup: bölgeye üye katılırsa (VWAP) aralık kesişir → aynı yön 4 saat içinde yeni alarm yok', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    touchBelow(put, store, T0 + MIN) // bölge [100, 100], üye a
+    expect(emitted).toHaveLength(1)
+    addManualLevel(db, SYM, 100.1, 'vwap') // bölge [100, 100,1], üyeler değişti
+    touchBelow(put, store, T0 + 10 * MIN)
+    expect(emitted).toHaveLength(1)
+    expect(listAlerts(db, { limit: 10 })).toHaveLength(1)
+  })
+
+  it('dedup: bölgeden üye düşerse (nPOC) aralık kesişir → yeni alarm yok', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    const b = addManualLevel(db, SYM, 100.1, 'npoc') // bölge [100, 100,1]
+    touchBelow(put, store, T0 + MIN)
+    expect(emitted).toHaveLength(1)
+    expect(emitted[0]!.members).toHaveLength(2)
+    deleteManualLevel(db, b) // bölge [100, 100]
+    touchBelow(put, store, T0 + 10 * MIN)
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('dedup: aralıklar yalnızca uçta buluşursa (eski high = yeni low) yeni alarm yok', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    touchBelow(put, store, T0 + MIN) // [100, 100]
+    addManualLevel(db, SYM, 100.1, 'b') // [100, 100,1]: eski high = yeni low = 100
+    touchBelow(put, store, T0 + 5 * MIN)
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('dedup: kesişmeyen bölge ayrı alarm; 4 saat sonra kesişen bölge yeniden alarm; zıt yön ayrı alarm', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    addManualLevel(db, SYM, 105, 'b')
+    touchBelow(put, store, T0 + MIN) // yalnızca a'ya değer (high 100,05)
+    expect(emitted).toHaveLength(1)
+    put(T0 + 2 * MIN, flat(98))
+    store(T0 + 3 * MIN, { o: 98, h: 105.05, l: 97.9, c: 98 }) // a dedup, b yeni
+    expect(emitted.map(a => a.zoneLow)).toEqual([100, 105])
+    // zıt yön: üstten a'ya dokun
+    put(T0 + 4 * MIN, flat(102))
+    store(T0 + 5 * MIN, { o: 102, h: 102.1, l: 99.9, c: 101 })
+    expect(emitted.map(a => a.side)).toEqual(['from_below', 'from_below', 'from_above'])
+    // üye katıl: ilk alarmdan (T0+1dk) 4 sa - 1 dk sonra hâlâ dedup, tam 4 sa sonra yeniden izinli
+    addManualLevel(db, SYM, 100.1, 'c')
+    const first = (): number => emitted.filter(a => a.side === 'from_below' && a.zoneLow === 100).length
+    put(T0 + 4 * HOUR - MIN, flat(98))
+    store(T0 + 4 * HOUR, { o: 98, h: 100.05, l: 97.9, c: 98 })
+    expect(first()).toBe(1)
+    store(T0 + 4 * HOUR + MIN, { o: 98, h: 100.05, l: 97.9, c: 98 })
+    expect(first()).toBe(2)
+  })
+
+  it('bir mum birden çok bölgeye değerse bölge başına bir alarm', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    addManualLevel(db, SYM, 105, 'b')
+    addManualLevel(db, SYM, 120, 'c')
+    put(T0, flat(98))
+    store(T0 + MIN, { o: 98, h: 106, l: 97.9, c: 105.5 })
+    expect(emitted.map(a => [a.zoneLow, a.side, a.nextAbove, a.nextBelow])).toEqual([
+      [100, 'from_below', 105, null],
+      [105, 'from_below', 120, 100],
+    ])
+  })
+
+  it('önceki mum yoksa (boşluk) alarm üretilmez; canlı olmayan mum yine saklanır', () => {
+    const { db, emitted, store, put } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    store(T0 + 5 * MIN, { o: 98, h: 100.5, l: 97.9, c: 99 }) // T0+4dk mumu yok
+    expect(emitted).toHaveLength(0)
+    put(T0 + 9 * MIN, flat(98))
+    store(T0 + 10 * MIN, { o: 98, h: 100.5, l: 97.9, c: 99 }, false)
+    expect(emitted).toHaveLength(1)
+    expect(listAlerts(db, { limit: 10 })).toHaveLength(1)
+  })
+
+  it('aynı mum yeniden işlenirse ikinci kayıt oluşmaz', () => {
+    const { db, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    put(T0, flat(98))
+    store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+    store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+    expect(emitted).toHaveLength(1)
+  })
+
+  it('stop() sonrası olaylar işlenmez', () => {
+    const { db, engine, emitted, put, store } = setup()
+    addManualLevel(db, SYM, 100, 'a')
+    engine.stop()
+    put(T0, flat(98))
+    store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+    expect(emitted).toHaveLength(0)
+  })
+})

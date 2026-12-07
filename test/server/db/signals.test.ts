@@ -116,13 +116,13 @@ describe('signals deposu', () => {
     expect(getParamVersion(db, 9)).toBeNull()
   })
 
-  it('openDb iki kez açılınca schema_version 1-4', () => {
+  it('openDb iki kez açılınca schema_version 1-5', () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-'))
     try {
       const path = join(dir, 'radar.db')
       openDb(path).close()
       const b = openDb(path)
-      expect(b.prepare('SELECT version FROM schema_version ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }])
+      expect(b.prepare('SELECT version FROM schema_version ORDER BY version').all()).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }])
       b.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })

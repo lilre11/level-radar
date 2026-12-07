@@ -4,11 +4,13 @@ import type { Transformer } from 'grammy'
 import { Bus } from '../../../src/server/bus.ts'
 import { openDb } from '../../../src/server/db/db.ts'
 import { kvGet } from '../../../src/server/db/kv.ts'
+import { getAlert, insertAlert } from '../../../src/server/db/alerts.ts'
 import { getSignal, insertSignal, updateSignalOutcome } from '../../../src/server/db/signals.ts'
 import { TelegramNotifier } from '../../../src/server/notify/telegram.ts'
 import type { InstrumentInfo } from '../../../src/shared/types.ts'
 import type { Level } from '../../../src/shared/types.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
+import type { LevelAlert } from '../../../src/shared/alerts.ts'
 
 // Gerçek ağ yok: gerçek grammy Bot'u, tüm API çağrılarını yakalayan sahte transformer ile.
 const TOKEN = '123456:FAKE-TEST-TOKEN-NOT-REAL'
@@ -618,5 +620,148 @@ describe('TelegramNotifier: taşma sigortası', () => {
       clock += 6 * MIN
     }
     expect(sends().every(c => c.payload.disable_notification === false)).toBe(true)
+  })
+})
+
+describe('TelegramNotifier: seviye dokunma alarmı', () => {
+  const ALERT_TS = Date.UTC(2026, 11, 4, 11, 0)
+  function addAlert(over: Partial<LevelAlert> = {}): LevelAlert {
+    const a: Omit<LevelAlert, 'id'> = {
+      ts: ALERT_TS, symbol: SYM, side: 'from_below', price: 94210, zoneLow: 94200, zoneHigh: 94210,
+      members: [lvl('PDL:1', 94200, 'PDL')], nextAbove: 95000, nextBelow: null, sent: false, ...over,
+    }
+    return { ...a, id: insertAlert(db, a) }
+  }
+
+  it('taze alarm → tek sesli mesaj (buton yok), gönderince sent işaretlenir', async () => {
+    const n = make()
+    await n.start()
+    const a = addAlert()
+    clock = ALERT_TS + MIN + 10_000 // mum kapanışından 10 sn sonra
+    bus.emit('alert:new', a)
+    await vi.waitFor(() => expect(getAlert(db, a.id)!.sent).toBe(true))
+    expect(sends()).toHaveLength(1)
+    const p = sends()[0]!.payload
+    expect(p.chat_id).toBe(OWNER)
+    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL). Üstte: 95.000,0')
+    expect(p.disable_notification).toBeFalsy()
+    expect(p.reply_markup).toBeUndefined()
+  })
+
+  it('geri doldurulan eski alarm (kapanıştan 5 dk fazla) gönderilmez, kayıtlı kalır', async () => {
+    const n = make()
+    await n.start()
+    const a = addAlert()
+    clock = ALERT_TS + MIN + 6 * MIN
+    bus.emit('alert:new', a)
+    // ardından taze bir sinyal: kuyruk çalışıyor ve alarm mesajı hiç gitmedi
+    bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    expect(sends()[0]!.payload.text).toContain('LONG')
+    expect(getAlert(db, a.id)!.sent).toBe(false)
+  })
+
+  it('kuyrukta beklerken bayatlayan alarm gönderim anında bırakılır', async () => {
+    const n = make()
+    await n.start()
+    const a = addAlert()
+    clock = ALERT_TS + MIN + 10_000
+    bus.emit('alert:new', a)
+    clock = ALERT_TS + MIN + 10 * MIN // gönderimden önce 10 dk geçti
+    bus.emit('signal:new', addSignal())
+    await vi.waitFor(() => expect(sends().length).toBeGreaterThan(0))
+    expect(sends().every(c => !String(c.payload.text).includes('dokundu'))).toBe(true)
+    expect(getAlert(db, a.id)!.sent).toBe(false)
+  })
+
+  it('/sessiz sırasında alarm bildirimsiz gider', async () => {
+    clock = ALERT_TS + MIN
+    const n = make()
+    await n.start()
+    tg.text(OWNER, '/sessiz 30')
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    const a = addAlert()
+    bus.emit('alert:new', a)
+    await vi.waitFor(() => expect(sends()).toHaveLength(2))
+    expect(sends()[1]!.payload.disable_notification).toBe(true)
+  })
+
+  describe('taşma sigortası: alarmların ayrı sayacı (12 / 30 dk)', () => {
+    // Sahte saat her now() çağrısında 5 sn ilerler: alarmlar 'bayat' sayılmasın diye ts ileride.
+    const fresh = (): LevelAlert => addAlert({ ts: ALERT_TS + 10 * MIN })
+    const alertSends = (): Call[] => sends().filter(c => c.payload.text.includes('dokundu'))
+
+    it('13. alarm sessiz gider, tek taşma uyarısı gelir; /ac temizler', async () => {
+      const n = make()
+      await n.start()
+      clock = ALERT_TS + MIN
+      for (let i = 0; i < 14; i++) bus.emit('alert:new', fresh())
+      await vi.waitFor(() => expect(sends()).toHaveLength(15))
+      await settle()
+      expect(sends()).toHaveLength(15)
+      const al = alertSends()
+      expect(al).toHaveLength(14)
+      expect(al.slice(0, 12).every(c => c.payload.disable_notification === false)).toBe(true)
+      expect(al[12]!.payload.disable_notification).toBe(true)
+      expect(al[13]!.payload.disable_notification).toBe(true)
+      const notices = sends().filter(c => c.payload.text.includes("12'dan fazla alarm"))
+      expect(notices).toHaveLength(1)
+      expect(notices[0]!.payload.text).toBe("Son 30 dk'da 12'dan fazla alarm: sonraki 30 dk sessiz gelecek. Açmak için /ac")
+      expect(notices[0]!.payload.disable_notification).toBe(false)
+      expect(kvGet<number>(db, 'telegramAlertFloodUntil')).toBeGreaterThan(clock)
+
+      tg.text(OWNER, '/ac')
+      await vi.waitFor(() => expect(sends()).toHaveLength(16))
+      expect(kvGet(db, 'telegramAlertFloodUntil')).toBe(0)
+      expect(kvGet(db, 'telegramMuteUntil')).toBe(0)
+    })
+
+    it('alarm seli sinyali susturmaz; 6 sinyal alarm sayacına girmez', async () => {
+      const n = make()
+      await n.start()
+      clock = ALERT_TS + MIN
+      for (let i = 0; i < 13; i++) bus.emit('alert:new', fresh())
+      await vi.waitFor(() => expect(sends()).toHaveLength(14)) // 13 alarm + uyarı
+      bus.emit('signal:new', addSignal())
+      await vi.waitFor(() => expect(signalSends()).toHaveLength(1))
+      expect(signalSends()[0]!.payload.disable_notification).toBe(false)
+      expect(kvGet(db, 'telegramMuteUntil')).toBeUndefined()
+    })
+
+    it('6 sinyal gönderilmişken 12 alarm yine sesli gider (sayaçlar bağımsız)', async () => {
+      const n = make()
+      await n.start()
+      clock = ALERT_TS + MIN
+      for (let i = 0; i < 6; i++) bus.emit('signal:new', addSignal())
+      await vi.waitFor(() => expect(sends()).toHaveLength(6))
+      for (let i = 0; i < 12; i++) bus.emit('alert:new', fresh())
+      await vi.waitFor(() => expect(sends()).toHaveLength(18))
+      await settle()
+      expect(sends()).toHaveLength(18)
+      expect(alertSends().every(c => c.payload.disable_notification === false)).toBe(true)
+      expect(kvGet(db, 'telegramAlertFloodUntil')).toBeUndefined()
+    })
+
+    it('/sessiz hem sinyali hem alarmı susturur', async () => {
+      const n = make()
+      await n.start()
+      clock = ALERT_TS + MIN
+      tg.text(OWNER, '/sessiz 30')
+      await vi.waitFor(() => expect(sends()).toHaveLength(1))
+      bus.emit('alert:new', fresh())
+      bus.emit('signal:new', addSignal())
+      await vi.waitFor(() => expect(sends()).toHaveLength(3))
+      expect(sends()[1]!.payload.disable_notification).toBe(true)
+      expect(sends()[2]!.payload.disable_notification).toBe(true)
+    })
+  })
+
+  it('sohbet bağlı değilken alarm gitmez', async () => {
+    const n = make({ chatId: null })
+    await n.start()
+    clock = ALERT_TS + MIN
+    bus.emit('alert:new', addAlert())
+    await new Promise(r => setTimeout(r, 30))
+    expect(sends()).toHaveLength(0)
   })
 })

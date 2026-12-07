@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useState } from 'react'
 import { getInstruments } from './api.ts'
 import { TopBar } from './components/TopBar.tsx'
+import { Alerts } from './pages/Alerts.tsx'
 import { Panel } from './pages/Panel.tsx'
 import { Signals } from './pages/Signals.tsx'
 import { System } from './pages/System.tsx'
@@ -52,6 +53,7 @@ export function App() {
         {route.tab === 'panel' && (
           <Panel sym={route.sym} tickSz={inst?.tickSz ?? null} stream={stream} sig={route.sig} onSig={sig => navigate({ sig })} />
         )}
+        {route.tab === 'alarmlar' && <Alerts stream={stream} instruments={instruments} />}
         {route.tab === 'sinyaller' && (
           <Signals
             stream={stream} instruments={instruments} sig={route.sig}

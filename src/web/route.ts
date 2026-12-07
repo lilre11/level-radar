@@ -1,7 +1,7 @@
 export const SYMBOLS = ['BTC', 'ETH'] as const
 export type Sym = (typeof SYMBOLS)[number]
-export type TabId = 'panel' | 'sinyaller' | 'sistem'
-const TABS: readonly TabId[] = ['panel', 'sinyaller', 'sistem']
+export type TabId = 'panel' | 'alarmlar' | 'sinyaller' | 'sistem'
+const TABS: readonly TabId[] = ['panel', 'alarmlar', 'sinyaller', 'sistem']
 export interface Route {
   sym: Sym
   tab: TabId

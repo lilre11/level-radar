@@ -13,7 +13,7 @@ interface Props {
   onTab: (t: TabId) => void
 }
 
-const TABS: Array<{ id: TabId; label: string }> = [{ id: 'panel', label: 'Panel' }, { id: 'sinyaller', label: 'Sinyaller' }, { id: 'sistem', label: 'Sistem' }]
+const TABS: Array<{ id: TabId; label: string }> = [{ id: 'panel', label: 'Panel' }, { id: 'alarmlar', label: 'Alarmlar' }, { id: 'sinyaller', label: 'Sinyaller' }, { id: 'sistem', label: 'Sistem' }]
 const STREAMS = [{ key: 'okx:public', label: 'OKX · genel' }, { key: 'okx:business', label: 'OKX · mum' }]
 
 /** Ok tuşlarıyla grup içinde dolaş (tek tabindex'li radyo / sekme grubu). */

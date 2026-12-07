@@ -1,3 +1,4 @@
+import type { LevelAlert } from '../shared/alerts.ts'
 import type { Signal, SignalTf, SignalUpdate, Trigger } from '../shared/signals.ts'
 import type { Candle, InstrumentInfo, LevelsPayload, GapRow, LevelFamily, StreamStatus, Tf } from '../shared/types.ts'
 
@@ -88,6 +89,9 @@ export const getSignals = (query: URLSearchParams, limit: number, beforeId?: num
   if (beforeId !== undefined) q.set('beforeId', String(beforeId))
   return request<Signal[]>(`/api/signals?${q}`)
 }
+
+/** Seviye dokunma alarmları, en yeni başta; `query` alertQuery çıktısıdır. */
+export const getAlerts = (query: URLSearchParams) => request<LevelAlert[]>(`/api/alerts?${query}`)
 
 export const getSignal = (id: number) => request<{ signal: Signal; updates: SignalUpdate[] }>(`/api/signals/${id}`)
 

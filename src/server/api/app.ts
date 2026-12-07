@@ -8,6 +8,8 @@ import type { InstrumentInfo, Tf } from '../../shared/types.ts'
 import { MIN, tfStart } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
 import { lastCandleTs } from '../db/candles.ts'
+import { listAlerts } from '../db/alerts.ts'
+import type { AlertQuery } from '../db/alerts.ts'
 import { addManualLevel, deleteManualLevel } from '../db/levels.ts'
 import { getSignal, listSignals, listSignalUpdates, setUserAction } from '../db/signals.ts'
 import type { SignalQuery } from '../db/signals.ts'
@@ -171,6 +173,24 @@ export function createApi(d: Deps): Hono {
     const limit = uint(c.req.query('limit'), 1)
     if (limit === 'bad') return bad('limit 1 ya da daha büyük bir tam sayı olmalı')
     return c.json(listSignals(d.db, { ...q, limit: Math.min(limit ?? SIGNAL_DEFAULT_LIMIT, SIGNAL_MAX_LIMIT) }))
+  })
+
+  // Seviye dokunma alarmları, en yeni başta; `to` hariç.
+  app.get('/api/alerts', c => {
+    const q: Omit<AlertQuery, 'limit'> = {}
+    const symbol = c.req.query('symbol')
+    if (symbol !== undefined) {
+      if (!known.has(symbol)) return bad('Bilinmeyen sembol')
+      q.symbol = symbol
+    }
+    for (const [name, key] of [['from', 'fromTs'], ['to', 'toTs']] as const) {
+      const v = uint(c.req.query(name), 0)
+      if (v === 'bad') return bad(`${name} geçersiz`)
+      if (v !== null) q[key] = v
+    }
+    const limit = uint(c.req.query('limit'), 1)
+    if (limit === 'bad') return bad('limit 1 ya da daha büyük bir tam sayı olmalı')
+    return c.json(listAlerts(d.db, { ...q, limit: Math.min(limit ?? SIGNAL_DEFAULT_LIMIT, SIGNAL_MAX_LIMIT) }))
   })
 
   // /stats, :id'den önce tanımlanmalı.

@@ -2,6 +2,7 @@ import type {
   Candle, FundingSample, Level, Liquidation, LevelsPayload, OiSample, StreamStatus, Ticker, TradeTick,
 } from '../shared/types.ts'
 import type { Signal, SignalUpdate } from '../shared/signals.ts'
+import type { LevelAlert } from '../shared/alerts.ts'
 
 export interface BusEvents {
   'candle1m:forming': { symbol: string; candle: Candle }
@@ -22,6 +23,8 @@ export interface BusEvents {
   /** Her aday (gönderilsin gönderilmesin), kayıttan sonra. */
   'signal:new': Signal
   'signal:update': { signal: Signal; update: SignalUpdate }
+  /** Seviye dokunma alarmı, kayıttan sonra (Telegram yalnızca yeni olanları gönderir). */
+  'alert:new': LevelAlert
 }
 
 type Listener<K extends keyof BusEvents> = (p: BusEvents[K]) => void
