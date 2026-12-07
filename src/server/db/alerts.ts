@@ -7,15 +7,16 @@ function fromRow(r: Row): LevelAlert {
   return {
     id: r.id, ts: r.ts, symbol: r.symbol, side: r.side, price: r.price, zoneLow: r.zone_low, zoneHigh: r.zone_high,
     members: JSON.parse(r.members), nextAbove: r.next_above, nextBelow: r.next_below, sent: r.sent === 1,
+    touchNo: r.touch_no, retest: r.retest === 1,
   }
 }
 
 export function insertAlert(db: DatabaseSync, a: Omit<LevelAlert, 'id'>): number {
   const res = db.prepare(`INSERT INTO level_alerts
-    (ts, symbol, side, price, zone_low, zone_high, members, next_above, next_below, sent)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+    (ts, symbol, side, price, zone_low, zone_high, members, next_above, next_below, sent, touch_no, retest)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(a.ts, a.symbol, a.side, a.price, a.zoneLow, a.zoneHigh, JSON.stringify(a.members),
-      a.nextAbove, a.nextBelow, a.sent ? 1 : 0)
+      a.nextAbove, a.nextBelow, a.sent ? 1 : 0, a.touchNo, a.retest ? 1 : 0)
   return Number(res.lastInsertRowid)
 }
 
@@ -51,6 +52,22 @@ export function hasRecentAlert(
       OR EXISTS (SELECT 1 FROM json_each(members) je WHERE json_extract(je.value, '$.id') IN (SELECT value FROM json_each(?)))
     ) LIMIT 1`)
     .get(symbol, side, sinceTs, zoneHigh, zoneLow, JSON.stringify(memberIds)) !== undefined
+}
+
+/**
+ * Aynı sembol + bölge için `sinceTs`'den sonra (hariç) kayıtlı alarmlar, yön fark etmeksizin: sayı ve en yeninin yönü.
+ * Bölge eşleşmesi hasRecentAlert ile aynıdır (aralık kesişimi, uçlar dahil, ya da ortak üye).
+ */
+export function zoneTouchHistory(
+  db: DatabaseSync, symbol: string, zoneLow: number, zoneHigh: number, memberIds: string[], sinceTs: number,
+): { count: number; lastSide: TouchSide | null } {
+  const rows = db.prepare(`SELECT side FROM level_alerts
+    WHERE symbol = ? AND ts > ? AND (
+      (zone_low <= ? AND zone_high >= ?)
+      OR EXISTS (SELECT 1 FROM json_each(members) je WHERE json_extract(je.value, '$.id') IN (SELECT value FROM json_each(?)))
+    ) ORDER BY ts DESC, id DESC`)
+    .all(symbol, sinceTs, zoneHigh, zoneLow, JSON.stringify(memberIds)) as Array<{ side: TouchSide }>
+  return { count: rows.length, lastSide: rows[0]?.side ?? null }
 }
 
 export function markAlertSent(db: DatabaseSync, id: number): void {

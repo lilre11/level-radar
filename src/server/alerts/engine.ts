@@ -3,11 +3,11 @@ import type { LevelAlert } from '../../shared/alerts.ts'
 import type { Candle, InstrumentInfo } from '../../shared/types.ts'
 import { HOUR, MIN } from '../../shared/time.ts'
 import type { Bus } from '../bus.ts'
-import { getAlert, hasRecentAlert, insertAlert } from '../db/alerts.ts'
+import { getAlert, hasRecentAlert, insertAlert, zoneTouchHistory } from '../db/alerts.ts'
 import { getCandles } from '../db/candles.ts'
 import type { LevelEngine } from '../levels/engine.ts'
 import { snapshotAt } from '../signals/snapshot.ts'
-import { ALERT_DEDUP_HOURS, detectTouches, neighbourMids, touchPrice } from './touch.ts'
+import { ALERT_DEDUP_HOURS, TOUCH_WINDOW_HOURS, detectTouches, neighbourMids, touchPrice } from './touch.ts'
 
 interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine }
 
@@ -55,10 +55,14 @@ export class AlertEngine {
     for (const { zone, side } of detectTouches(prev.c, candle, snap.zones)) {
       // Aynı mumda önceki bölge için az önce eklenen alarm da DB'de olduğundan kesişen komşu bölge de elenir (üye paylaşan bölge de, bkz. hasRecentAlert).
       if (hasRecentAlert(this.db, symbol, side, zone.low, zone.high, zone.members.map(m => m.id), candle.ts - ALERT_DEDUP_HOURS * HOUR)) continue
+      // Dokunma numarası ve retest: eklemeden önce hesaplanır (bu alarm sayılmaz); aynı mumda daha önce eklenen komşu bölge alarmı sayılır.
+      const history = zoneTouchHistory(this.db, symbol, zone.low, zone.high, zone.members.map(m => m.id), candle.ts - TOUCH_WINDOW_HOURS * HOUR)
+      const touchNo = history.count + 1
+      const retest = history.lastSide !== null && history.lastSide !== side
       const { nextAbove, nextBelow } = neighbourMids(zone, snap.zones)
       const id = insertAlert(this.db, {
         ts: candle.ts, symbol, side, price: touchPrice(candle, side), zoneLow: zone.low, zoneHigh: zone.high,
-        members: zone.members, nextAbove, nextBelow, sent: false,
+        members: zone.members, nextAbove, nextBelow, sent: false, touchNo, retest,
       })
       const alert = getAlert(this.db, id)!
       out.push(alert)

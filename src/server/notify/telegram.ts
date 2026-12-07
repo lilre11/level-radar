@@ -70,6 +70,7 @@ export class TelegramNotifier {
   private readonly now: () => number
   private signalSentAt: number[] = [] // taşma sigortası: başarılı sinyal gönderim zamanları (bellekte)
   private alertSentAt: number[] = [] // alarmların ayrı sayacı
+  private lastPrice = new Map<string, { price: number; at: number }>() // alarm mesajındaki "Şu an" fiyatı (son ticker)
 
   constructor(d: Deps) {
     this.d = d
@@ -88,6 +89,7 @@ export class TelegramNotifier {
         this.d.bus.on('signal:new', s => this.onSignal(s)),
         this.d.bus.on('signal:update', ({ signal, update }) => this.onUpdate(signal, update)),
         this.d.bus.on('alert:new', a => this.onAlert(a)),
+        this.d.bus.on('ticker', t => this.lastPrice.set(t.symbol, { price: t.last, at: this.now() })),
       )
     }
     this.launch(this.d.token)
@@ -266,7 +268,10 @@ export class TelegramNotifier {
           this.log(`[telegram] alarm #${a.id} gönderilmedi: kuyrukta bayatladı`)
           return null
         }
-        return { text, silent: this.floodGuardSilent('alert', this.now()) }
+        // "Şu an" fiyatı gönderim anında okunur; son ticker 1 dk'dan eskiyse (akış kopuk) gösterilmez.
+        const last = this.lastPrice.get(a.symbol)
+        const price = last !== undefined && this.now() - last.at <= MIN ? last.price : null
+        return { text: alertMessage(a, { inst, price }), silent: this.floodGuardSilent('alert', this.now()) }
       },
       onSent: () => {
         this.alertSentAt.push(this.now())

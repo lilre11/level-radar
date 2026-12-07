@@ -15,4 +15,6 @@ export interface LevelAlert {
   nextAbove: number | null // üstteki bir sonraki bölgenin orta fiyatı
   nextBelow: number | null // alttaki bir sonraki bölgenin orta fiyatı
   sent: boolean // Telegram'a gönderildi mi
+  touchNo: number // aynı bölgeye son 24 saatteki dokunuş sırası (yön fark etmez; ilk dokunuş = 1)
+  retest: boolean // önceki dokunuş zıt yöndeyse true: kırılımdan sonra geri test
 }

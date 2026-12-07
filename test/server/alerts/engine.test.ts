@@ -194,4 +194,47 @@ describe('AlertEngine', () => {
     store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
     expect(emitted).toHaveLength(0)
   })
+
+  describe('dokunma numarası ve retest', () => {
+    // Bölge 100: iki dakika arayla alttan, sonra üstten dokunuş (aynı seviye, zıt yön).
+    const above = (put: (ts: number, p: Partial<Candle>) => void, store: (ts: number, p: Partial<Candle>) => void, ts: number) => {
+      put(ts - MIN, flat(102))
+      store(ts, { o: 102, h: 102.1, l: 99.9, c: 101 })
+    }
+
+    it('ilk dokunuş: touchNo 1, retest yok', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 100, 'a')
+      touchBelow(put, store, T0 + MIN)
+      expect(emitted.map(a => [a.touchNo, a.retest])).toEqual([[1, false]])
+      expect(listAlerts(db, { limit: 10 })[0]).toMatchObject({ touchNo: 1, retest: false })
+    })
+
+    it('zıt yönden 1 dk sonra: 2. dokunma ve retest; ikisi de gönderilir; sonraki zıt yön yine retest, aynı yön retest değil', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 100, 'a')
+      touchBelow(put, store, T0 + MIN)
+      above(put, store, T0 + 2 * MIN)
+      expect(emitted.map(a => [a.side, a.touchNo, a.retest])).toEqual([['from_below', 1, false], ['from_above', 2, true]])
+      // 4 sa sonra tekrar alttan: dedup bitti; 3. dokunma, son dokunuş zıt yönde (from_above) → retest
+      touchBelow(put, store, T0 + 4 * HOUR + 3 * MIN)
+      expect(emitted.at(-1)).toMatchObject({ side: 'from_below', touchNo: 3, retest: true })
+      // aynı yönden hemen sonra (4 sa dedup) engellenir; 4 sa sonra alttan: son dokunuş aynı yön → retest değil, 4. dokunma
+      touchBelow(put, store, T0 + 8 * HOUR + 3 * MIN)
+      expect(emitted.at(-1)).toMatchObject({ side: 'from_below', touchNo: 4, retest: false })
+      expect(listAlerts(db, { limit: 10 }).map(a => a.touchNo).sort()).toEqual([1, 2, 3, 4])
+    })
+
+    it('24 saat penceresi: eski dokunuşlar sayılmaz (sınırda dahil değil)', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 100, 'a')
+      touchBelow(put, store, T0 + MIN)
+      // tam 24 sa sonra (ts > since hariç): ilk dokunuş sayılmaz
+      touchBelow(put, store, T0 + MIN + 24 * HOUR)
+      expect(emitted.at(-1)).toMatchObject({ touchNo: 1, retest: false })
+      // 24 sa - 1 dk sonrası: bir önceki dokunuş (24 sa önce değil, 23 sa 59 dk önce) sayılır
+      above(put, store, T0 + MIN + 48 * HOUR - MIN)
+      expect(emitted.at(-1)).toMatchObject({ side: 'from_above', touchNo: 2, retest: true })
+    })
+  })
 })

@@ -1,6 +1,6 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
-import { getAlert, hasRecentAlert, insertAlert, listAlerts, markAlertSent } from '../../../src/server/db/alerts.ts'
+import { getAlert, hasRecentAlert, insertAlert, listAlerts, markAlertSent, zoneTouchHistory } from '../../../src/server/db/alerts.ts'
 import type { LevelAlert } from '../../../src/shared/alerts.ts'
 import type { Level } from '../../../src/shared/types.ts'
 
@@ -9,7 +9,7 @@ const lvl = (id: string, price: number): Level => ({ id, symbol: 'BTC-USDT-SWAP'
 function mk(over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> {
   return {
     ts: 1_000, symbol: 'BTC-USDT-SWAP', side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
-    members: [lvl('b', 100.5), lvl('a', 100)], nextAbove: 110, nextBelow: null, sent: false,
+    members: [lvl('b', 100.5), lvl('a', 100)], nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false,
     ...over,
   }
 }
@@ -73,5 +73,27 @@ describe('level_alerts deposu', () => {
     expect(hasRecentAlert(db, s, 'from_below', 103, 103, ['pdl'], 0)).toBe(false)
     expect(hasRecentAlert(db, s, 'from_above', 103, 103, ['vwap'], 0)).toBe(false) // zıt yön
     expect(hasRecentAlert(db, s, 'from_below', 103, 103, ['vwap'], 5_000)).toBe(false) // since dahil değil
+  })
+
+  it('touchNo ve retest saklanır', () => {
+    const db = openDb(':memory:')
+    const id = insertAlert(db, mk({ touchNo: 3, retest: true }))
+    expect(getAlert(db, id)).toMatchObject({ touchNo: 3, retest: true })
+  })
+
+  it('zoneTouchHistory: yön fark etmez; sayı + en yeninin yönü; since hariç; sembol ve bölge süzgeci; üye paylaşımı', () => {
+    const db = openDb(':memory:')
+    const s = 'BTC-USDT-SWAP'
+    expect(zoneTouchHistory(db, s, 100, 100.5, ['a'], 0)).toEqual({ count: 0, lastSide: null })
+    insertAlert(db, mk({ ts: 1_000, side: 'from_below' }))
+    insertAlert(db, mk({ ts: 2_000, side: 'from_above' }))
+    insertAlert(db, mk({ ts: 3_000, side: 'from_below', zoneLow: 200, zoneHigh: 200, members: [lvl('far', 200)] })) // başka bölge
+    insertAlert(db, mk({ ts: 4_000, side: 'from_below', symbol: 'ETH-USDT-SWAP' })) // başka sembol
+    expect(zoneTouchHistory(db, s, 100, 100.5, ['x'], 0)).toEqual({ count: 2, lastSide: 'from_above' })
+    expect(zoneTouchHistory(db, s, 100, 100.5, ['x'], 1_000)).toEqual({ count: 1, lastSide: 'from_above' }) // since hariç
+    expect(zoneTouchHistory(db, s, 100, 100.5, ['x'], 2_000)).toEqual({ count: 0, lastSide: null })
+    expect(zoneTouchHistory(db, s, 100.5, 101, ['x'], 0).count).toBe(2) // uçta buluşma dahil
+    expect(zoneTouchHistory(db, s, 150, 150, ['b'], 0).count).toBe(2) // ortak üye (b), kesişim yok
+    expect(zoneTouchHistory(db, s, 150, 150, ['x'], 0).count).toBe(0)
   })
 })

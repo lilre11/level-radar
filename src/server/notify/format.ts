@@ -2,6 +2,7 @@ import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
 import type { LevelAlert } from '../../shared/alerts.ts'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
+import { touchDirection, touchReliability, touchReliabilityReason } from '../alerts/touch.ts'
 import { positionSize, rMultiple } from '../signals/plan.ts'
 import type { PositionSettings } from '../signals/settings.ts'
 
@@ -98,10 +99,12 @@ export function signalMessage(
 const MAX_ALERT_LABELS = 4
 
 /**
- * Seviye dokunma alarmı (işlem planı yok): hangi bölgeye hangi yönden dokunuldu, üyeler ve komşu bölgeler.
+ * Seviye dokunma alarmı (işlem planı yok): hangi bölgeye hangi yönden dokunuldu (kaçıncı dokunuş, retest mi),
+ * üyeler, komşu bölgeler; ikinci satırda yön ipucu, güven ve nedeni.
+ * `price`: gönderim anındaki son fiyat; verilirse üçüncü satırda bölgeye uzaklığıyla gösterilir.
  * `test: true`: başa "🧪 TEST" satırı.
  */
-export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: boolean }): string {
+export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: boolean; price?: number | null }): string {
   const tick = o.inst.tickSz
   const zone = a.zoneLow === a.zoneHigh
     ? formatPrice(a.zoneLow, tick)
@@ -114,8 +117,20 @@ export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: bo
     a.nextAbove === null ? null : `Üstte: ${formatPrice(a.nextAbove, tick)}`,
     a.nextBelow === null ? null : `Altta: ${formatPrice(a.nextBelow, tick)}`,
   ].filter(x => x !== null)
-  const head = `🔔 ${shortSymbol(a.symbol)} ${zone} ${a.zoneLow === a.zoneHigh ? 'seviyesine' : 'bölgesine'} ${a.side === 'from_below' ? 'aşağıdan' : 'yukarıdan'} dokundu (${shown.join(', ')})`
-  return fit([...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head].join('\n'))
+  const head = `🔔 ${shortSymbol(a.symbol)} ${zone} ${a.zoneLow === a.zoneHigh ? 'seviyesine' : 'bölgesine'} ${a.side === 'from_below' ? 'aşağıdan' : 'yukarıdan'} dokundu (${shown.join(', ')}) — ${a.touchNo}. dokunma${a.retest ? ', retest' : ''}`
+  const hint = `➡️ ${touchDirection(a.side, a.retest) === 'long' ? 'Long' : 'Short'} düşün · Güven: ${touchReliability(a.touchNo, a.retest)} (${touchReliabilityReason(a.touchNo, a.retest, a.side)})`
+  const lines = [...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head, hint]
+  if (o.price != null) lines.push(`💲 Şu an: ${formatPrice(o.price, tick)} · ${priceVsZone(o.price, a.zoneLow, a.zoneHigh, tick)}`)
+  return fit(lines.join('\n'))
+}
+
+/** Fiyatın bölgeye göre konumu: 'bölgenin 108,0 altında (%0,23)', tek seviyede 'seviyenin …'; içindeyse 'bölgenin içinde' / 'tam seviyede'. */
+function priceVsZone(price: number, low: number, high: number, tick: number): string {
+  const noun = low === high ? 'seviyenin' : 'bölgenin'
+  if (price >= low && price <= high) return low === high ? 'tam seviyede' : 'bölgenin içinde'
+  const diff = price < low ? low - price : price - high
+  const pct = (diff / price * 100).toFixed(2).replace('.', ',')
+  return `${noun} ${formatPrice(diff, tick)} ${price < low ? 'altında' : 'üstünde'} (%${pct})`
 }
 
 const UPDATE_TEXT: Record<SignalState, { head: string; tail?: string }> = {

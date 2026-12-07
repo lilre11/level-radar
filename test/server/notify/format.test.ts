@@ -138,20 +138,44 @@ describe('alertMessage (seviye dokunma alarmı)', () => {
   const alert = (over: Partial<LevelAlert> = {}): LevelAlert => ({
     id: 1, ts: 0, symbol: SYM, side: 'from_below', price: 97310, zoneLow: 97250, zoneHigh: 97310,
     members: [lvl('W:1', 'WO', 'weekly', 97250, 'Haftalık açılış'), lvl('N:1', 'NPOC_W', 'npoc', 97310, 'nPOC')],
-    nextAbove: 98100, nextBelow: 96400, sent: false, ...over,
+    nextAbove: 98100, nextBelow: 96400, sent: false, touchNo: 1, retest: false, ...over,
   })
 
   it('bölge, yön, üyeler ve komşu bölgeler; işlem planı yok', () => {
     expect(alertMessage(alert(), { inst })).toBe(
-      '🔔 BTC 97.250,0–97.310,0 bölgesine aşağıdan dokundu (Haftalık açılış, nPOC). Üstte: 98.100,0 · Altta: 96.400,0',
+      '🔔 BTC 97.250,0–97.310,0 bölgesine aşağıdan dokundu (Haftalık açılış, nPOC) — 1. dokunma. Üstte: 98.100,0 · Altta: 96.400,0\n➡️ Long düşün · Güven: Düşük (son 24 saatte ilk dokunma, seviye henüz sınanmadı)',
     )
     expect(alertMessage(alert(), { inst })).not.toMatch(/Giriş|SL|TP/)
   })
 
   it('yukarıdan; tek seviyeli bölge "seviyesine"; eksik komşu satırdan düşer, ikisi de yoksa nokta ve komşu kısmı yok', () => {
     const one = alert({ side: 'from_above', zoneLow: 97250, zoneHigh: 97250, members: [lvl('W:1', 'WO', 'weekly', 97250, 'Haftalık açılış')], nextBelow: null })
-    expect(alertMessage(one, { inst })).toBe('🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış). Üstte: 98.100,0')
-    expect(alertMessage({ ...one, nextAbove: null }, { inst })).toBe('🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış)')
+    expect(alertMessage(one, { inst })).toBe(
+      '🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış) — 1. dokunma. Üstte: 98.100,0\n➡️ Short düşün · Güven: Düşük (son 24 saatte ilk dokunma, seviye henüz sınanmadı)',
+    )
+    expect(alertMessage({ ...one, nextAbove: null }, { inst })).toBe(
+      '🔔 BTC 97.250,0 seviyesine yukarıdan dokundu (Haftalık açılış) — 1. dokunma\n➡️ Short düşün · Güven: Düşük (son 24 saatte ilk dokunma, seviye henüz sınanmadı)',
+    )
+  })
+
+  it('2. dokunma + retest: dokunma bilgisi başlıkta, ikinci satırda yön ve güven', () => {
+    const one = alert({ zoneLow: 97250, zoneHigh: 97250, members: [lvl('V:1', 'VWAP_D', 'vwap', 97250, 'VWAP')], nextAbove: null, nextBelow: null })
+    expect(alertMessage({ ...one, touchNo: 2, retest: true }, { inst })).toBe(
+      '🔔 BTC 97.250,0 seviyesine aşağıdan dokundu (VWAP) — 2. dokunma, retest\n➡️ Short düşün · Güven: Yüksek (seviye aşağı kırıldı, şimdi aşağıdan geri test ediliyor)',
+    )
+    expect(alertMessage({ ...one, side: 'from_above', touchNo: 2, retest: true }, { inst }).split('\n')[1]).toBe('➡️ Long düşün · Güven: Yüksek (seviye yukarı kırıldı, şimdi yukarıdan geri test ediliyor)')
+    expect(alertMessage({ ...one, touchNo: 2 }, { inst }).split('\n')[1]).toBe('➡️ Long düşün · Güven: Orta (son 24 saatte 2. dokunma)')
+  })
+
+  it('price verilirse üçüncü satırda bölgeye uzaklık; verilmezse satır yok', () => {
+    const zone = alert() // 97.250–97.310
+    expect(alertMessage(zone, { inst, price: 97150 }).split('\n')[2]).toBe('💲 Şu an: 97.150,0 · bölgenin 100,0 altında (%0,10)')
+    expect(alertMessage(zone, { inst, price: 97410 }).split('\n')[2]).toBe('💲 Şu an: 97.410,0 · bölgenin 100,0 üstünde (%0,10)')
+    expect(alertMessage(zone, { inst, price: 97300 }).split('\n')[2]).toBe('💲 Şu an: 97.300,0 · bölgenin içinde')
+    const one = alert({ zoneLow: 97250, zoneHigh: 97250 })
+    expect(alertMessage(one, { inst, price: 97200 }).split('\n')[2]).toBe('💲 Şu an: 97.200,0 · seviyenin 50,0 altında (%0,05)')
+    expect(alertMessage(one, { inst, price: 97250 }).split('\n')[2]).toBe('💲 Şu an: 97.250,0 · tam seviyede')
+    expect(alertMessage(zone, { inst, price: null }).split('\n')).toHaveLength(2)
   })
 
   it('etiketler HTML kaçışlanır; dörtten fazla üye "+N" ile kısalır; test başlığı', () => {
@@ -159,5 +183,6 @@ describe('alertMessage (seviye dokunma alarmı)', () => {
     const text = alertMessage(many, { inst, test: true })
     expect(text.split('\n')[0]).toBe('🧪 TEST')
     expect(text).toContain('(A&lt;B, L1, L2, L3, +2)')
+    expect(text.split('\n')).toHaveLength(3)
   })
 })

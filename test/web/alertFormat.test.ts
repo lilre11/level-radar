@@ -9,7 +9,7 @@ const T0 = Date.UTC(2026, 11, 1, 20, 7) // 20:07 UTC (1m mum açılışı)
 const alert = (p: Partial<LevelAlert> = {}): LevelAlert => ({
   id: 1, ts: T0, symbol: 'BTC-USDT-SWAP', side: 'from_below', price: 95_000, zoneLow: 95_000, zoneHigh: 95_120.5,
   members: [{ id: 'a', symbol: 'BTC-USDT-SWAP', kind: 'PDH', family: 'daily', price: 95_000, label: 'PDH' }],
-  nextAbove: 96_000, nextBelow: null, sent: true, ...p,
+  nextAbove: 96_000, nextBelow: null, sent: true, touchNo: 1, retest: false, ...p,
 })
 
 describe('alert biçimleri', () => {

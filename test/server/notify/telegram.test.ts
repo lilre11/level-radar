@@ -457,7 +457,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
 })
 
 const MIN = 60_000
-const signalSends = (): Call[] => sends().filter(c => c.payload.text.includes('Güven'))
+const signalSends = (): Call[] => sends().filter(c => c.payload.text.includes('Güven '))
 const settle = (): Promise<unknown> => new Promise(r => setTimeout(r, 20))
 
 describe('TelegramNotifier: gönderim anı kontrolleri', () => {
@@ -628,7 +628,7 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
   function addAlert(over: Partial<LevelAlert> = {}): LevelAlert {
     const a: Omit<LevelAlert, 'id'> = {
       ts: ALERT_TS, symbol: SYM, side: 'from_below', price: 94210, zoneLow: 94200, zoneHigh: 94210,
-      members: [lvl('PDL:1', 94200, 'PDL')], nextAbove: 95000, nextBelow: null, sent: false, ...over,
+      members: [lvl('PDL:1', 94200, 'PDL')], nextAbove: 95000, nextBelow: null, sent: false, touchNo: 1, retest: false, ...over,
     }
     return { ...a, id: insertAlert(db, a) }
   }
@@ -643,9 +643,27 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     expect(sends()).toHaveLength(1)
     const p = sends()[0]!.payload
     expect(p.chat_id).toBe(OWNER)
-    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL). Üstte: 95.000,0')
+    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL) — 1. dokunma. Üstte: 95.000,0\n➡️ Long düşün · Güven: Düşük (son 24 saatte ilk dokunma, seviye henüz sınanmadı)')
     expect(p.disable_notification).toBeFalsy()
     expect(p.reply_markup).toBeUndefined()
+  })
+
+  it('son ticker taze ise "Şu an" satırı eklenir; 1 dk\'dan eskiyse eklenmez', async () => {
+    const n = make()
+    await n.start()
+    clock = ALERT_TS + MIN
+    bus.emit('ticker', { symbol: SYM, last: 94100, open24h: 0, ts: clock })
+    const a = addAlert()
+    clock += 10_000
+    bus.emit('alert:new', a)
+    await vi.waitFor(() => expect(sends()).toHaveLength(1))
+    expect(sends()[0]!.payload.text.split('\n')[2]).toBe('💲 Şu an: 94.100,0 · bölgenin 100,0 altında (%0,11)')
+
+    const b = addAlert({ ts: ALERT_TS + 2 * MIN })
+    clock = ALERT_TS + 3 * MIN + 10_000 // son ticker ~2 dk önce
+    bus.emit('alert:new', b)
+    await vi.waitFor(() => expect(sends()).toHaveLength(2))
+    expect(sends()[1]!.payload.text).not.toContain('Şu an')
   })
 
   it('geri doldurulan eski alarm (kapanıştan 5 dk fazla) gönderilmez, kayıtlı kalır', async () => {

@@ -693,7 +693,7 @@ describe('GET /api/alerts', () => {
   const alertRow = (over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> => ({
     ts: 1000, symbol: BTC, side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
     members: [{ id: 'MANUAL:1', symbol: BTC, kind: 'MANUAL', family: 'manual', price: 100, label: 'destek' }],
-    nextAbove: 110, nextBelow: null, sent: false, ...over,
+    nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false, ...over,
   })
   const aids = async (path: string) => (await (await call(path)).json() as LevelAlert[]).map(a => a.id)
 
