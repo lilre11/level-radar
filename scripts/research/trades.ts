@@ -120,6 +120,11 @@ export interface TradeStrategy {
   engine?: EngineRules
   variants(): Variant[]
   signals(bars: Bar[], params: Params, ctx: SignalContext): SignalOutput
+  /**
+   * İsteğe bağlı ek rapor (yalnızca Binance akış koşusunda, dilimin işlemleri ve sembol başına 1m mumlar): sonuç dosyasında
+   * `extra`'ya eklenir (S14 rejim kırılımı). Tanımlı değilse hiçbir şey eklenmez.
+   */
+  reportExtra?(trades: Trade[], bars: Record<string, Bar[]>): Record<string, unknown>
 }
 
 /** fail: başarısız piyasa dolumu (dolum stopta/hedefte ya da ötesinde), aynı fiyattan hemen kapanır. */

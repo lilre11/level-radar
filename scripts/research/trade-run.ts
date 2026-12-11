@@ -16,7 +16,8 @@ import { perYear, summarize } from './metrics.ts'
 import type { Summary } from './metrics.ts'
 import { DEFAULT_COSTS, costPerSide, makerCostPerSide, simulate, toDaily } from './pnl.ts'
 import type { CostConfig } from './pnl.ts'
-import { mean, sharpeCI, subsetMeanPlacebo } from './stats.ts'
+import { K7_SEED, k7Geometry, timePlaceboStopTarget } from './s14-k7.ts'
+import { mean, percentileOf, sharpeCI, subsetMeanPlacebo } from './stats.ts'
 import type { Params } from './strategy.ts'
 import { checkTradeLookahead, exitBreakdown, portfolioDaily, rStats, runSleeve, simulateIndependent, tradeStats } from './trades.ts'
 import type { IntrabarResolver, OrderRecord, SignalOutput, SkipRecord, SleeveResult, Trade, TradeStats, TradeStrategy } from './trades.ts'
@@ -318,6 +319,11 @@ export interface TradeRunOptions extends LoadOptions {
    * al-ve-tut aynı maliyetle; dosya soneki .slip<bps>, trial: false. Yoksa DEFAULT_COSTS.
    */
   costs?: CostConfig
+  /**
+   * K7 zaman plasebosu (S14 §10): çekiliş sayısı. Yalnızca --split validate, d0, ezmesiz koşuda; deneme DEĞİL: trials.jsonl satırı ve
+   * ana sonuç dosyası yazılmaz, yalnızca <...>.k7.json (tohum placebo.seed, yoksa 20261205).
+   */
+  k7Draws?: number
   log?: (line: string) => void
 }
 
@@ -331,6 +337,12 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
   const variants = st.variants().filter((v) => !o.variantIds || o.variantIds.length === 0 || o.variantIds.includes(v.id))
   if (variants.length === 0) throw new Error(`varyant yok: ${o.variantIds?.join(', ')} (mevcut: ${st.variants().map((v) => v.id).join(', ')})`)
   if (o.smoke && o.split !== 'train') throw new Error('duman kipi yalnızca --split train ile (doğrulama verisinde duman koşusu yok)')
+  if (o.k7Draws !== undefined) {
+    if (!(Number.isInteger(o.k7Draws) && o.k7Draws > 0)) throw new Error('K7: çekiliş sayısı pozitif tam sayı olmalı')
+    if (o.split !== 'validate' || o.smoke || o.delay !== 0 || o.levelShift !== 0 || Object.keys(o.paramOverrides ?? {}).length > 0 || o.costs !== undefined) {
+      throw new Error('K7 yalnızca --split validate, d0, kontrolsüz (ezmesiz, duman değil) koşuda')
+    }
+  }
   const win = { ...simWindow(o.split, o.holdout) }
   if (o.smoke) win.to = Math.min(win.to, SPLITS.train.to)
   const loadOpts: LoadOptions = {
@@ -400,6 +412,7 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
         widened: tl.filter((x) => x.info?.widened === 1).length,
         failedFill: tl.filter((x) => x.reason === 'fail').length,
         runnerNoT2: tl.filter((x) => x.partial !== undefined && !Number.isFinite(x.partial.target2)).length,
+        ...(st.reportExtra ? st.reportExtra(tl, simBars) : {}),
       }
     }
     out.push(r)
@@ -409,6 +422,12 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
       ...(o.costs !== undefined ? { costs: o.costs } : {}),
     }
     const base = join(resultsDir, `${v.id}.${o.split}.d${o.delay}${suffix}`)
+    if (o.k7Draws !== undefined) {
+      // K7: deneme değil; ana sonuç dosyası ve trials.jsonl satırı yazılmaz (yalnızca <base>.k7.json).
+      runK7(st, sleeves, r, simBars, funding, { rFrom, rTo }, o.k7Draws, o.placebo?.seed ?? K7_SEED, o.costs, base, meta, log)
+      log(`  süre ${((Date.now() - t0) / 1000).toFixed(1)} sn`)
+      continue
+    }
     // Kaydırılmış/maliyet kontrolleri .shift<f> / .slip<bps> soneki alır: *.trainval.d0.json kalıbına (Reality Check ailesi) girmez.
     writeFileSync(`${base}.json`, JSON.stringify({ ...meta, ...r }))
     if (o.writeCandidates) {
@@ -449,6 +468,29 @@ export function runTradeResearch(o: TradeRunOptions, git: { commit: string | nul
     log(`  süre ${((Date.now() - t0) / 1000).toFixed(1)} sn`)
   }
   return out
+}
+
+/** K7 zaman plasebosu (S14 §10); <base>.k7.json. Gerçek değer ana koşunun doğrulama net Sharpe'ıdır. */
+function runK7(
+  st: TradeStrategy, sleeves: Sleeve[], r: TradeVariantResult, bars: Record<string, Bar[]>, funding: Record<string, FundingEvent[]>,
+  w: { rFrom: number; rTo: number }, draws: number, seed: number, costs: CostConfig | undefined, base: string,
+  meta: Record<string, unknown>, log: (l: string) => void,
+): void {
+  const geo = k7Geometry(r.tradeList, Object.fromEntries(sleeves.map((s) => [s.symbol, s.signals.intents])))
+  const activeFrom = Object.fromEntries(sleeves.map((s) => [s.symbol, s.activeFrom]))
+  const pl = timePlaceboStopTarget(geo, bars, funding, activeFrom, { from: w.rFrom, to: w.rTo, draws, seed, engine: st.engine ?? {}, costs })
+  const real = r.metrics.summary.sharpe
+  const percentile = percentileOf(real, pl.sharpes)
+  const droppedMean = mean(pl.dropped)
+  writeFileSync(`${base}.k7.json`, JSON.stringify({
+    ...meta, trial: false,
+    k7: {
+      real, percentile, p95: pl.p95, pass: real > pl.p95, draws: pl.sharpes.length, seed, nTrades: geo.length,
+      droppedMean, droppedMax: Math.max(0, ...pl.dropped), noFitMean: mean(pl.noFit), noFitMax: Math.max(0, ...pl.noFit),
+      shortfallMean: mean(pl.shortfall), shortfallMax: Math.max(0, ...pl.shortfall), sharpes: pl.sharpes, dropped: pl.dropped,
+    },
+  }))
+  log(`  K7 (${r.variantId}): gerçek ${real.toFixed(2)} yüzdelik ${percentile.toFixed(1)} p95 ${pl.p95.toFixed(2)} -> ${real > pl.p95 ? 'GEÇTİ' : 'KALDI'} (işlem ${geo.length}, düşen ort. ${droppedMean.toFixed(2)})`)
 }
 
 /** Bağımsız simülasyon ve akış plasebosu (S10 §10 birincil soru 2–3); <base>.indep.json. */

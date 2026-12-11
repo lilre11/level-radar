@@ -15,6 +15,8 @@
 // S12 (s12-alert): [--variant S12-01,..] [--delay 0|1] (0 = 2 dk birincil, 1 = G5) [--entry-delay 0] (G0) [--level-shift f]
 // (alarm listesi alerts.shift<f>.json) [--reverse] [--slippage-bps 4] [--independent] [--k7 200] [--smoke]
 // [--alerts-dir data/research/s12] [--print-trades n]; hold-out yok.
+// S14 (s14-div): [--variant S14-02] [--delay 1] [--param reverse=1] [--slippage-bps 4] [--independent] [--smoke] ve K7 zaman plasebosu
+// [--k7 200] (yalnız --split validate d0, ezmesiz; deneme değil: trials.jsonl ve ana sonuç dosyası yazılmaz, yalnızca <...>.k7.json).
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -192,6 +194,9 @@ function main(): void {
     const slip = slipArg === undefined ? undefined : Number(slipArg)
     if (slip !== undefined && !(Number.isFinite(slip) && slip >= 0)) throw new Error('--slippage-bps n (ör. 4)')
     const status = gitOut(['status', '--porcelain'])
+    const k7Arg = argOf(args, '--k7')
+    if (k7Arg !== undefined && name !== 's14-div') throw new Error('--k7 işlem listesi stratejilerinde yalnızca s14-div için')
+    if (k7Arg !== undefined && !/^[1-9]\d*$/.test(k7Arg)) throw new Error('--k7 N (pozitif tam sayı, ör. 200)')
     const overrides: Record<string, string | number> = {}
     for (let i = 0; i < args.length; i++) {
       if (args[i] !== '--param') continue
@@ -220,6 +225,7 @@ function main(): void {
       independent: args.includes('--independent'),
       placebo: { draws: Number(argOf(args, '--placebo-draws') ?? 2000), seed: Number(argOf(args, '--placebo-seed') ?? 20261205) },
       costs: slip === undefined ? undefined : { ...DEFAULT_COSTS, majorSlippageBps: slip },
+      k7Draws: k7Arg === undefined ? undefined : Number(k7Arg),
     }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
     return
   }

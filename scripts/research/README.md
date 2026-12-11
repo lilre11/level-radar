@@ -96,6 +96,30 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
      yıl/rejim/yön, R kovaları; çıkış `stop` = likidasyon), `.indep.json` (bağımsız simülasyon), `.k7.json` (zaman plasebosu, 200
      çekiliş, tohum 20261205). Deneme yalnızca d0, kontrolsüz. Reality Check: `stats.ts` `studentizedRealityCheck` (K1) ve
      `scaledRealityCheck` (geleneksel, c95 ile); aile (K = 104) sonuç dosyalarından elle kurulur.
+- **S14, DIV · Delta Divergence** (`strategies/s14-div.ts`; ön kayıt `docs/research/2026-12-11-s14-on-kayit.md`): S10'un
+  `binance-flow` yolu ve motor kuralları (OI yüklenir ama okunmaz), `simFrom` = 2020-09-01. TF (1m/5m) mumları `aggregateTfFlow` ile;
+  δ, CP, RV (t hariç 20), Wilder ATR14 (t dahil, geçersiz mumda yeniden başlar), salınım uçları (t hariç 6); G1–G4, iki yön kuralı
+  (`twoSided`, iki yön de sayılır), aynı yönde 2 TF mumu soğuma (`cooldown`), `atrUndefined`; sayaçlar `diag`'da (`g1L`..`g4_16S`,
+  `rawL/S`, `twoSidedBars`, `cooldownL/S`, `signalL/S`). Varyantlar S14-01..12 (TF × FİYAT/DIV8/DIV16 × m). Stop/hedef E_plan ∓/± m × ATR,
+  ufuk 10 TF mumu. `run.ts --strategy s14-div --split train|validate|trainval [--variant S14-02] [--delay 1] [--param reverse=1]
+  (K8, sonek `.reverse=1`) [--slippage-bps 4] [--independent]` (havuz: soğuma ve iki yön kuralından önceki G1–G3 adayları,
+  `info.pass` = G4; delta plasebosu 2000 çekiliş / tohum 20261205, `<...>.indep.json`) `[--smoke]` (yalnız eğitim). Sonuç dosyasına
+  `extra.regime` (BTCUSDT Binance 1m, S10 §10 rejimi; strateji kancası `reportExtra`) eklenir.
+  **K7 zaman plasebosu** (`s14-k7.ts`): `run.ts --strategy s14-div --split validate --variant S14-xx --k7 200` (yalnız validate, d0, ezmesiz;
+  tohum `--placebo-seed`, varsayılan 20261205). v*'ın doğrulama işlemlerinin kol, yön, d_plan, planlanan ufuk (niyetin maxHoldHours'u) ve boyut
+  kuralı korunur; giriş işlemin giriş yılındaki uygun 1m mumlarından (önceki mum tam 1 dk önce ve pencerede) düzgün rastgele, o mumun açılışında;
+  stop/hedef o açılıştan; çıkış motor kurallarıyla; aynı kolda çakışmada en çok 100 yeniden çekiliş, sığmayan ya da motorun doldurmadığı işlem
+  düşer ve sayılır. **Deneme değildir:** `trials.jsonl` satırı ve ana sonuç dosyası yazılmaz, yalnızca `<id>.validate.d0.k7.json`
+  (gerçek Sharpe, yüzdelik, p95, çekiliş Sharpe'ları, düşen sayıları).
+  **Rapor ve ölçütler** (`s14-report.ts`): `node scripts/research/s14-report.ts [--dir data/research/results/s14-div]` sonuç dosyalarından
+  v* (§8), varyant tablosu, K2–K11 (geçti/kaldı/eksik), birincil soru, tanılar ve veto eşiğini yazar ve `report.json`'a koyar; simülasyon yapmaz.
+  Beklenen dosyalar (`<id>` = S14-01..12): `<id>.{train,validate,trainval}.d0.json` ve `.d1.json` (--delay 1) her varyant için;
+  `.indep.json` (train ve validate, --independent) her varyant için; v* için `.d0.reverse=1.json`, `.d0.slip4.json` ve `validate.d0.k7.json`.
+  **K1**: `node --max-old-space-size=8192 scripts/research/s14-report.ts --rc [--vstar S14-xx] [--root data/research/results]` aileyi
+  `<root>/*/<id>.trainval.d0.json` dosyalarından kurar (46 eski + S8 12 + S9 16 + S10 16 + S11 8 + S12 6 + S14 12 = 116; sayılar tutmazsa durur),
+  2022-02-01..2025-12-31 (n = 1430) penceresine hizalar, işlemsiz S14 varyantını dışlar ve `s14-div/rc.json` yazar (studentize K1: c95, T_{v*}, p;
+  geleneksel, yalnız S14 ortak/tam pencere ve d1 ek bilgi). Rapor K1'i oradan okur. Önce `--rc --gate-s12` ile S12'nin yayımlanmış K = 104 satırı
+  (studentize c95 3.276, T −3.765; geleneksel c95 8.251) yeniden üretilmeli; üretilemezse K1'e güvenilmez.
 - **Yazı-tura keşfi** (`coinflip.ts`; deneme değil, kayıtsız): her 1H mumda hash'ten ±1 yön, stop = 2×ATR(14), hedef RR×stop (1:2 ve 1:3,
   aynı tohumda eşli), `runSleeve` (DEFAULT_COSTS, gerçek fonlama, delay 0), BTC/ETH trainval, çok tohum; rapor konsola ve
   `data/research/scratch/coinflip.json`'a (trials.jsonl/results yazmaz): `node scripts/research/coinflip.ts [--seeds 200] [--seed0 1] [--rr 2,3] [--atr-mult 2] [--symbols a,b]`.
