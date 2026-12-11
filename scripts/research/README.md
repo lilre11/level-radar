@@ -96,5 +96,8 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
      yıl/rejim/yön, R kovaları; çıkış `stop` = likidasyon), `.indep.json` (bağımsız simülasyon), `.k7.json` (zaman plasebosu, 200
      çekiliş, tohum 20261205). Deneme yalnızca d0, kontrolsüz. Reality Check: `stats.ts` `studentizedRealityCheck` (K1) ve
      `scaledRealityCheck` (geleneksel, c95 ile); aile (K = 104) sonuç dosyalarından elle kurulur.
+- **Yazı-tura keşfi** (`coinflip.ts`; deneme değil, kayıtsız): her 1H mumda hash'ten ±1 yön, stop = 2×ATR(14), hedef RR×stop (1:2 ve 1:3,
+  aynı tohumda eşli), `runSleeve` (DEFAULT_COSTS, gerçek fonlama, delay 0), BTC/ETH trainval, çok tohum; rapor konsola ve
+  `data/research/scratch/coinflip.json`'a (trials.jsonl/results yazmaz): `node scripts/research/coinflip.ts [--seeds 200] [--seed0 1] [--rr 2,3] [--atr-mult 2] [--symbols a,b]`.
 
 Testler: `npx vitest run test/research`.
