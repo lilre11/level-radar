@@ -504,9 +504,10 @@ function runIndependent(
   for (const symbol of Object.keys(bars)) {
     const ctx = { symbol, costPerSide: costPerSide(symbol, cfg), makerCostPerSide: makerCostPerSide(cfg), levelShift: w.levelShift, ...(oi ? { oi: oi[symbol] } : {}) }
     const sig = st.signals(bars[symbol], { ...params, pool: true }, ctx)
-    trades.push(...simulateIndependent(bars[symbol], sig.intents, {
+    // Döngüyle eklenir: push(...dizi) yüz binlerce adayda yığını taşırır (S14 1m havuzu).
+    for (const t of simulateIndependent(bars[symbol], sig.intents, {
       ...st.engine, symbol, from: w.from, to: w.to, delay: w.delay, costs: cfg, funding: funding[symbol],
-    }).filter((t) => inRange(t.entryTs, w.rFrom, w.rTo)))
+    })) if (inRange(t.entryTs, w.rFrom, w.rTo)) trades.push(t)
   }
   const all = trades.map((t) => t.rNet)
   const passR = trades.filter((t) => t.info?.pass === 1).map((t) => t.rNet)
