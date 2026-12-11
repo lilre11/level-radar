@@ -12,6 +12,9 @@
 // [--slippage-bps n] BTC/ETH kaymasını n bps yapar (diğer maliyetler DEFAULT_COSTS).
 // Carry (s11-carry): [--variant S11-01,AO-U2] [--smoke] [--okx-only] (K8) [--cost-case spot2x|major4] [--k7 200]
 // (yalnız --split validate d0) [--start-month YYYY-MM] (§1 A'yı elle verir, Sapma kaydı) [--spot-db ..]; hold-out yok.
+// S12 (s12-alert): [--variant S12-01,..] [--delay 0|1] (0 = 2 dk birincil, 1 = G5) [--entry-delay 0] (G0) [--level-shift f]
+// (alarm listesi alerts.shift<f>.json) [--reverse] [--slippage-bps 4] [--independent] [--k7 200] [--smoke]
+// [--alerts-dir data/research/s12] [--print-trades n]; hold-out yok.
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
@@ -26,6 +29,7 @@ import type { RealityCheckResult } from './stats.ts'
 import type { Strategy } from './strategy.ts'
 import { CARRY_STRATEGIES, STRATEGIES, TRADE_STRATEGIES } from './strategies/index.ts'
 import { runS11 } from './strategies/s11-carry.ts'
+import { runS12 } from './strategies/s12-alert-trade.ts'
 import { runTradeResearch } from './trade-run.ts'
 
 export interface RunOptions extends LoadOptions {
@@ -125,6 +129,37 @@ function main(): void {
   if (!(split in SPLITS)) throw new Error('--split train|validate|trainval (holdout yalnızca --holdout ile)')
   const delay = Number(argOf(args, '--delay') ?? 0)
   if (delay !== 0 && delay !== 1) throw new Error('--delay 0|1')
+  if (name === 's12-alert') {
+    if (split === 'holdout' || args.includes('--holdout')) throw new Error('S12 hold-out adımı bu koşucuda yok (§11 tek seferlik adım)')
+    const ed = argOf(args, '--entry-delay')
+    if (ed !== undefined && ed !== '0') throw new Error('--entry-delay yalnızca 0 (G0)')
+    if (ed !== undefined && delay !== 0) throw new Error('--entry-delay 0 ile --delay 1 birlikte verilemez')
+    const levelShift = Number(argOf(args, '--level-shift') ?? 0)
+    if (!Number.isFinite(levelShift) || Math.abs(levelShift) > 0.2) throw new Error('--level-shift f (ör. -0.02, 0.01)')
+    const slipArg = argOf(args, '--slippage-bps')
+    const slip = slipArg === undefined ? undefined : Number(slipArg)
+    if (slip !== undefined && !(Number.isFinite(slip) && slip >= 0)) throw new Error('--slippage-bps n (ör. 4)')
+    const k7 = argOf(args, '--k7')
+    const status = gitOut(['status', '--porcelain'])
+    runS12({
+      split: split as 'train' | 'validate' | 'trainval',
+      delay: ed !== undefined ? 'g0' : delay === 1 ? 'g5' : 'd0',
+      variantIds: argOf(args, '--variant')?.split(',').filter((x) => x !== ''),
+      levelShift,
+      reverse: args.includes('--reverse'),
+      costs: slip === undefined ? undefined : { ...DEFAULT_COSTS, majorSlippageBps: slip },
+      smoke: args.includes('--smoke'),
+      independent: args.includes('--independent'),
+      k7Draws: k7 === undefined ? undefined : Number(k7),
+      alertsDir: argOf(args, '--alerts-dir') ?? 'data/research/s12',
+      outDir: argOf(args, '--out') ?? 'data/research',
+      seed: Number(argOf(args, '--seed') ?? 1),
+      printTrades: Number(argOf(args, '--print-trades') ?? 0),
+      minuteDbPath: argOf(args, '--minute-db'),
+      fundingDbPath: argOf(args, '--funding-db'),
+    }, { commit: gitOut(['rev-parse', '--short', 'HEAD']), dirty: status === null ? null : status !== '' })
+    return
+  }
   if (name && CARRY_STRATEGIES[name]) {
     const status = gitOut(['status', '--porcelain'])
     const k7 = argOf(args, '--k7')

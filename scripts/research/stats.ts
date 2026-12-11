@@ -196,3 +196,95 @@ export function shufflePositions(p: number[], lo: number, hi: number, rng: Rng):
   })
   return out
 }
+
+/** Sıfır kıyaslı max-istatistik bootstrap'ının özeti: satır istatistikleri, V* dağılımı (sıralı), c95 ve p(T). */
+export interface MaxStatResult {
+  /** Satır başına gözlenen istatistik T_k. */
+  stats: number[]
+  /** En büyük T_k ve satırı. */
+  max: number
+  best: number
+  /** Sıralı V*_b = max_k (yeniden örneklenmiş − gözlenen) / ölçek_k. */
+  dist: number[]
+  /** dist'in 0.95 yüzdeliği (doğrusal ara değer, quantile). */
+  c95: number
+  /** p(T) = P(V* ≥ T); K1'de T = T_{v*} (en büyük T değil). */
+  pValueOf: (t: number) => number
+}
+
+function maxStatSummary(stats: number[], vmax: Float64Array): MaxStatResult {
+  let max = -Infinity, best = 0
+  stats.forEach((v, k) => { if (v > max) { max = v; best = k } })
+  const dist = Array.from(vmax).sort((a, b) => a - b)
+  return {
+    stats, max, best, dist, c95: quantile(dist, 0.95),
+    pValueOf: (t: number) => dist.filter((v) => v >= t).length / dist.length,
+  }
+}
+
+/**
+ * Geleneksel Reality Check (2026-12-05 .. S11 ayarı): satırlar σ̂_k'ya (tam örneklem std, n − 1) bölünür, stat 'mean'
+ * (T_k = √n · ort(d_k) / σ̂_k). realityCheck ile aynı çekilişler; p(max T) realityCheck'in p'sine eşittir. Ek olarak c95 verir.
+ */
+export function scaledRealityCheck(matrix: number[][], o: BootstrapOptions): MaxStatResult {
+  const K = matrix.length
+  if (K === 0) throw new Error('Reality Check: boş matris')
+  const T = matrix[0].length
+  const scaled = matrix.map((row, k) => {
+    if (row.length !== T) throw new Error('Reality Check: satır uzunlukları farklı')
+    const sd = std(row)
+    if (!(sd > 0)) throw new Error(`Reality Check: ${k}. satırın oynaklığı 0`)
+    return row.map((x) => x / sd)
+  })
+  const base = scaled.map((row) => mean(row))
+  const scale = Math.sqrt(T)
+  const rng = makeRng(o.seed)
+  const vmax = new Float64Array(o.reps)
+  for (let b = 0; b < o.reps; b++) {
+    const idx = stationaryIndices(T, o.meanBlock, rng)
+    let v = -Infinity
+    for (let k = 0; k < K; k++) {
+      const row = scaled[k]
+      let s = 0
+      for (let t = 0; t < T; t++) s += row[idx[t]]
+      const x = scale * (s / T - base[k])
+      if (x > v) v = x
+    }
+    vmax[b] = v
+  }
+  return maxStatSummary(base.map((m) => scale * m), vmax)
+}
+
+/**
+ * Studentize Reality Check (S12 §11, K1): ŝe_k = aynı durağan bootstrap çekilişlerinde d_k'nın yeniden örneklenmiş
+ * ortalamalarının standart sapması (B − 1 paydalı); T_k = ort(d_k) / ŝe_k; V*_b = max_k (ort*_k,b − ort(d_k)) / ŝe_k.
+ * Tüm satırlar her çekilişte aynı indislerle. ŝe_k = 0 olan satır hata verir (işlemsiz seri dışlanmalı).
+ */
+export function studentizedRealityCheck(matrix: number[][], o: BootstrapOptions): MaxStatResult & { se: number[] } {
+  const K = matrix.length
+  if (K === 0) throw new Error('Reality Check: boş matris')
+  const T = matrix[0].length
+  for (const row of matrix) if (row.length !== T) throw new Error('Reality Check: satır uzunlukları farklı')
+  const base = matrix.map((row) => mean(row))
+  const rng = makeRng(o.seed)
+  const means = matrix.map(() => new Float64Array(o.reps))
+  for (let b = 0; b < o.reps; b++) {
+    const idx = stationaryIndices(T, o.meanBlock, rng)
+    for (let k = 0; k < K; k++) {
+      const row = matrix[k]
+      let s = 0
+      for (let t = 0; t < T; t++) s += row[idx[t]]
+      means[k][b] = s / T
+    }
+  }
+  const se = means.map((m) => std(m))
+  se.forEach((s, k) => { if (!(s > 0)) throw new Error(`Reality Check: ${k}. satırın bootstrap standart hatası 0`) })
+  const vmax = new Float64Array(o.reps).fill(-Infinity)
+  for (let k = 0; k < K; k++) {
+    for (let b = 0; b < o.reps; b++) {
+      const v = (means[k][b] - base[k]) / se[k]
+      if (v > vmax[b]) vmax[b] = v
+    }
+  }
+  return { ...maxStatSummary(base.map((m, k) => m / se[k]), vmax), se }
+}

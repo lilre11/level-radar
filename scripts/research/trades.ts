@@ -47,7 +47,21 @@ export interface TradeIntent {
    * (NaN = yok, azami tutmada çıkar). TP1 mumunda koşucunun stop/hedefi değerlendirilmez. Yoksa tek hedef (varsayılan).
    */
   runner?: { fraction: number; target2: number }
+  /**
+   * İzole marjlı kaldıraçlı işlem (S12 §5, §7): stop yoktur (stop = NaN verilir); marj M = riskFraction × kol özsermayesi
+   * (karar anında), notional = L × M, R paydası M. Likidasyon fiyatı gerçek dolumdan sabitlenir:
+   * long E·(1 − 1/L)/(1 − k), short E·(1 + 1/L)/(1 + k), k = mmr + fLiq. Tetik 1m low/high (aynı mumda hedefle likidasyon önce);
+   * zarar tam olarak −M, ayrı çıkış ücreti yok. Gerçekleşmemiş zarar −M ile sınırlıdır. Bekleyen giriş varken gelen niyet
+   * 'pending', açık pozisyon varken 'busy' sayılır. Yoksa eski (stoplu) davranış.
+   */
+  leverage?: { L: number; mmr: number; fLiq: number }
   info?: Record<string, number | string>
+}
+
+/** İzole marj likidasyon fiyatı (S12 §5): k = mmr + fLiq; bakım marjı ve likidasyon ücreti likidasyon fiyatındaki notional üzerinden. */
+export function liquidationPrice(side: Side, entry: number, L: number, mmr: number, fLiq: number): number {
+  const k = mmr + fLiq
+  return side > 0 ? (entry * (1 - 1 / L)) / (1 - k) : (entry * (1 + 1 / L)) / (1 + k)
 }
 
 export interface SkipRecord {
@@ -181,8 +195,11 @@ export interface EngineOptions {
   /** Simülasyon penceresi [from, to), UTC gün hizalı: ts >= from && ts + barMs <= to olan mumlar. */
   from: number
   to: number
-  /** 1: bir motor mumu ek gecikme; piyasa dolumu t+2 açılışı, limit t+2..t+N+1 (geçitler yine t'de). */
-  delay: 0 | 1
+  /**
+   * Ek gecikme (motor mumu sayısı): 1 -> piyasa dolumu t+2 açılışı, limit t+2..t+N+1 (geçitler yine t'de). S8–S11: 0 | 1.
+   * S12 (1m motor): d0 = 2 (dolum ts + 3 dk), G0 = 0, G5 = 5.
+   */
+  delay: number
   /** Motor mumu süresi (varsayılan 1 saat; S9: 1 dakika). */
   barMs?: number
   /** Piyasa dolumu hedef açılıştan en çok bu kadar sonraki ilk mevcut mumda; yoksa atlanır ('noData'). Varsayılan sınırsız. */
@@ -348,18 +365,22 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
     res.orders.push({ symbol: o.symbol, side: s, signalTs: pd.intent.signalTs, entry: pd.intent.entry, outcome: 'filled' })
     const e = riskAtPlan ? pd.intent.planEntry : price
     const qty = pd.notional / price
+    const lev = pd.intent.leverage
+    // Kaldıraçlı niyette stop, gerçek dolumdan hesaplanan likidasyon fiyatıdır; R paydası marj M = notional / L.
+    const intent = lev ? { ...pd.intent, stop: liquidationPrice(pd.intent.side, price, lev.L, lev.mmr, lev.fLiq) } : pd.intent
     return {
-      intent: pd.intent, entryTs: b.ts, entryPrice: price, qty, notional: pd.notional,
-      entryEquity: pd.equity, liquidity, plannedRisk: (pd.notional * Math.abs(e - pd.intent.stop)) / e, capped: pd.capped,
+      intent, entryTs: b.ts, entryPrice: price, qty, notional: pd.notional,
+      entryEquity: pd.equity, liquidity, plannedRisk: lev ? pd.notional / lev.L : (pd.notional * Math.abs(e - pd.intent.stop)) / e, capped: pd.capped,
       holdStart, fundedTo: b.ts, fees: fee, funding: 0, ambiguousBars: 0, unresolvedBars: 0, stopTargetBars: 0,
       qtyOpen: qty, notionalOpen: pd.notional, realized: 0, tp1Ts: NaN, stopBE: NaN,
     }
   }
-  const close = (p: OpenPos, price: number, b: Bar, reason: ExitReason, intrabar: boolean): void => {
+  const close = (p: OpenPos, price: number, b: Bar, reason: ExitReason, intrabar: boolean, liquidated = false): void => {
     chargeFunding(p, intrabar ? b.ts : b.ts + barMs)
     const s = p.intent.side
-    const legGross = s * p.qtyOpen * (price - p.entryPrice)
-    const fee = c * p.qtyOpen * price
+    // Likidasyon (kaldıraçlı niyet): brüt tam olarak −M (= plannedRisk), ayrı çıkış ücreti yok (likidasyon ücreti marjın içinde).
+    const legGross = liquidated ? -p.plannedRisk : s * p.qtyOpen * (price - p.entryPrice)
+    const fee = liquidated ? 0 : c * p.qtyOpen * price
     cash += legGross - fee
     barCost += fee
     res.costPaid += fee
@@ -518,7 +539,11 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
           if (o.resolver && r === null) p.unresolvedBars++
           reason = r ?? 'stop'
         }
-        if (reason !== null) {
+        if (reason !== null && it.leverage) {
+          close(p, reason === 'stop' ? it.stop : it.target, b, reason, true, reason === 'stop')
+          pos = null
+          exited = true
+        } else if (reason !== null) {
           close(p, reason === 'stop' ? stopPrice(p, b) : it.target, b, reason, true)
           pos = null
           exited = true
@@ -536,7 +561,8 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
     }
 
     // 3) Piyasa değerlemesi ve günlük atıf.
-    const eq = cash + (pos ? pos.intent.side * pos.qtyOpen * (b.c - pos.entryPrice) : 0)
+    const unreal = pos ? pos.intent.side * pos.qtyOpen * (b.c - pos.entryPrice) : 0
+    const eq = cash + (pos && pos.intent.leverage ? Math.max(unreal, -pos.plannedRisk) : unreal)
     if (day >= 0 && day < nDays) {
       const delta = eq - prevEq
       if (barSide > 0) longDay[day] += delta
@@ -553,16 +579,17 @@ export function runSleeve(bars: Bar[], intents: TradeIntent[], o: EngineOptions)
     // 4) t kapanışındaki sinyal.
     const it = byTs.get(b.ts)
     if (it && !isLast) {
-      if (pos || pending) res.busySkips.push({ signalTs: it.signalTs, side: it.side, reason: 'busy' })
+      if (pos || pending) res.busySkips.push({ signalTs: it.signalTs, side: it.side, reason: !pos && it.leverage ? 'pending' : 'busy' })
       else {
         const dPlan = Math.abs(it.planEntry - it.stop) / it.planEntry
-        const want = (riskFrac * cash) / dPlan
-        const notional = Math.min(want, cap * cash)
+        // Kaldıraçlı niyet: notional = L × M, M = riskFraction × özsermaye (tavan uygulanmaz; L = 50'de %25).
+        const want = it.leverage ? it.leverage.L * riskFrac * cash : (riskFrac * cash) / dPlan
+        const notional = it.leverage ? want : Math.min(want, cap * cash)
         const first = b.ts + (1 + o.delay) * barMs
         pending = {
           intent: it, firstTs: first,
           lastTs: it.entry === 'limit' ? b.ts + (it.limitBars + o.delay) * barMs : Infinity,
-          notional, equity: cash, capped: want > cap * cash,
+          notional, equity: cash, capped: !it.leverage && want > cap * cash,
         }
       }
     } else if (it && isLast) {

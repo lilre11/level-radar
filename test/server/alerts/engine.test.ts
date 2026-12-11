@@ -237,4 +237,41 @@ describe('AlertEngine', () => {
       expect(emitted.at(-1)).toMatchObject({ side: 'from_above', touchNo: 2, retest: true })
     })
   })
+
+  describe('levelShift (S12 kontrol denemesi)', () => {
+    /** Aynı mum dizisi: verilen levelShift ile kurulan motorun alarmları. */
+    function run(levelShift?: number): LevelAlert[] {
+      const db = openDb(':memory:')
+      const bus = new Bus()
+      kvSet(db, 'levelSettings', LEVELS)
+      const levels = new LevelEngine({ db, bus, instruments: [inst], now: () => T0 + DAY })
+      const engine = new AlertEngine({ db, bus, instruments: [inst], levels, ...(levelShift === undefined ? {} : { levelShift }) })
+      engine.start()
+      addManualLevel(db, SYM, 100, 'a')
+      addManualLevel(db, SYM, 110, 'b')
+      const store = (ts: number, p: Partial<Candle>) => {
+        upsertCandles(db, SYM, makeCandles(ts, 1, () => ({ volCoin: 1, volQuote: 1, ...p })))
+        bus.emit('candle1m:stored', { symbol: SYM, candle: getCandles(db, SYM, ts, ts + MIN)[0]!, live: true })
+      }
+      store(T0, flat(98))
+      store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 }) // 100'e alttan dokunur; 101'e (kaymış) dokunmaz
+      store(T0 + 2 * MIN, { o: 99, h: 101.05, l: 98.9, c: 99 }) // 100 için dedup; 101'e alttan dokunur
+      return listAlerts(db, { limit: 10 }).reverse()
+    }
+
+    it('verilmezse ve 0 iken davranış aynı', () => {
+      const a = run()
+      expect(a.map(x => [x.ts, x.side, x.zoneLow, x.nextAbove])).toEqual([[T0 + MIN, 'from_below', 100, 110]])
+      expect(run(0)).toEqual(a)
+    })
+
+    it('0,01: seviyeler ve komşu bölge ortası (1 + f) ile çarpılır', () => {
+      const a = run(0.01)
+      expect(a).toHaveLength(1)
+      expect(a[0]!.ts).toBe(T0 + 2 * MIN)
+      expect(a[0]!.zoneLow).toBeCloseTo(101, 9)
+      expect(a[0]!.nextAbove).toBeCloseTo(111.1, 9)
+      expect(a[0]!.members[0]!.price).toBeCloseTo(101, 9)
+    })
+  })
 })

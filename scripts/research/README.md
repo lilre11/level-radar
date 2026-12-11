@@ -70,5 +70,31 @@ node scripts/research/run.ts --strategy always-long --split train|validate|train
   (`*.trainval.d0.json` Reality Check kalıbına girmez), K7 `<id>.validate.d0.k7.json` (kol başına dairesel kaydırma, 200 çekiliş, tohum
   20261205; gerçek değer ana koşunun doğrulama Sharpe'ı, ayrıca kaydırmasız `shift0`). Deneme yalnızca S11-01..08, d0, kontrolsüz.
   Duman kipi veriyi `ts < 2024-01-01` ile yükler, zorunlu çıkış yapmaz; eğitim dilimi tam koşununkiyle son gün hariç aynıdır (2024-01-01 00:00 yuvası yok).
+- **S12, seviye dokunma alarmından kaldıraçlı işlem** (`s12-alerts.ts`, `s12-cache.ts`, `strategies/s12-alert-trade.ts`; ön kayıt
+  `docs/research/2026-12-07-s12-on-kayit.md`). İki adım:
+  1. **Alarm listesi** (§2): uygulamanın kendi `LevelEngine` + `AlertEngine`'i bellek içi DB'de, 1m mumlar 2020-01-01'den tek tek
+     (`upsertCandles` + `candle1m:stored`), 1H `radar.db` `candles_1h`'den saat başında (yalnız kapanmış, `synthetic = 0`, < 2026); alarm
+     motoru 2020-08-31'de başlar. `node scripts/research/s12-alerts.ts generate --cache [--level-shift f]` ->
+     `data/research/s12/alerts[.shift<f>].json` (commit, kirlilik, süre, `prevClose` ile). Kaydırılmış kontroller için listeler baştan
+     üretilir (`--level-shift -0.02|-0.01|0.01|0.02`; `AlertEngine` `levelShift`, canlıda 0). `--cache` davranışı değiştirmeyen
+     önbellektir (deyim önbelleği, `profiles`/`deep_extremes` sonuç önbelleği yazımda geçersizlenir, 1m JS aynası, kapanmış aralık
+     `ohlcRange`); kanıtı `s12-alerts.ts cache-check` (eğitimde rastgele 30 gün, önbellekli ↔ önbelleksiz birebir) ve §2.3(a).
+     Hız (radar.db 2025-10-29..12-31, önceki ay tam olan Aralık dahil): önbelleksiz ~18 ms, önbellekli ~3.5 ms / (sembol × dakika),
+     RSS ~600 MB; tam liste (6.3M olay) önbellekli ≥ ~6 saat (alt sınır: geçmiş büyüdükçe artan sorgular bu pencerede ölçülmedi).
+     Çapraz kontroller (§2.3, işlem simülasyonu yok): `crosscheck-a` (`replaySignals` alarm kipi ↔ üretici, ikisi de radar.db 1m,
+     2025-10-29 ısınma, 2025-11..12 birebir), `crosscheck-b` (radar.db ↔ candles1m.db: mum raporu, ≥ %95 eşleşme ve öznitelik),
+     `crosscheck-c --full <liste>` (ısınma etkisi, bilgi). Kırpma değişmezliği: `lookahead --full <liste> [--cuts 5]`.
+  2. **İşlem** (§4–§7): `run.ts --strategy s12-alert --split train|validate|trainval [--variant S12-01,..] [--delay 1] (G5 = d1)
+     [--entry-delay 0] (G0, sonek .g0) [--level-shift f] [--reverse] [--slippage-bps 4] [--independent] [--k7 200] [--smoke]
+     [--alerts-dir data/research/s12]`. Varyantlar S12-01..06 = L 3/5/10/20/25/50. Dolum alarm mumu ts + 3 dk açılışı (d0; motor
+     `delay` dakika), en çok 5 dk bekleme, başarısız dolum; `TradeIntent.leverage`: marj = %0.5 özsermaye (= 1R), notional = L × M,
+     P_liq dolumdan (mmr 0.4%, f_liq 0.05%), likidasyon önce, brüt −1R, çıkış ücreti yok; 72 saat; taker, funding `trades.ts` kurallarıyla.
+     Kararlar (§3): aynı dakikada çelişkili -> hepsi atlanır; aynı yönde önceki kapanışa en yakın bölge (diğerleri "aynı dakika");
+     sonra hedef yok. Muhasebe (alarm = işlem + her neden; `inactive`, `noTarget`, `conflict`, `sameMinute`, `pending`, `busy`,
+     `noData`, `windowEnd`) tutmazsa koşu durur. Sonuç `results/s12-alert/<id>.<split>.d0|d1[.g0][.shift<f>][.reverse][.slip<n>].json`
+     (`extra`: muhasebe, çıkış oranları, başabaş isabet, tutma süreleri, funding R, güven grubu/touchNo/dokunma×retest tanıları,
+     yıl/rejim/yön, R kovaları; çıkış `stop` = likidasyon), `.indep.json` (bağımsız simülasyon), `.k7.json` (zaman plasebosu, 200
+     çekiliş, tohum 20261205). Deneme yalnızca d0, kontrolsüz. Reality Check: `stats.ts` `studentizedRealityCheck` (K1) ve
+     `scaledRealityCheck` (geleneksel, c95 ile); aile (K = 104) sonuç dosyalarından elle kurulur.
 
 Testler: `npx vitest run test/research`.

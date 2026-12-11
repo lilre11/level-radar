@@ -9,13 +9,15 @@ import { DatabaseSync } from 'node:sqlite'
 import type { SQLInputValue } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { Bus } from '../src/server/bus.ts'
+import { AlertEngine } from '../src/server/alerts/engine.ts'
+import { listAlerts } from '../src/server/db/alerts.ts'
 import { firstCandleTs, getCandles, lastCandleTs, upsertCandles } from '../src/server/db/candles.ts'
 import { fillHourlyGaps } from '../src/server/db/candles1h.ts'
 import { openDb } from '../src/server/db/db.ts'
 import { kvGet, kvSet } from '../src/server/db/kv.ts'
 import { listSignals } from '../src/server/db/signals.ts'
 import { OkxRest, fetchInstrument } from '../src/server/feeds/okx/rest.ts'
-import { deepCheckedKey } from '../src/server/levels/deep.ts'
+import { deepCheckedKey, deepReadyKey } from '../src/server/levels/deep.ts'
 import { LevelEngine } from '../src/server/levels/engine.ts'
 import { SignalEngine } from '../src/server/signals/engine.ts'
 import { OutcomeTracker } from '../src/server/signals/outcome.ts'
@@ -27,6 +29,7 @@ import { DAY, HOUR, MIN } from '../src/shared/time.ts'
 import type { Candle, InstrumentInfo } from '../src/shared/types.ts'
 import { SIGNAL_TFS, TRIGGERS } from '../src/shared/signals.ts'
 import type { Reason, Signal, SignalTf } from '../src/shared/signals.ts'
+import type { LevelAlert } from '../src/shared/alerts.ts'
 
 export interface ReplayOptions {
   /** Salt okunur kullanılır; asla yazılmaz. */
@@ -43,6 +46,12 @@ export interface ReplayOptions {
   signalOverrides?: Partial<SignalSettings>
   /** Kontrol denemesi: her seviyenin fiyatı (1 + controlShift) ile çarpılır (bkz. snapshotAt); yoksa 0. */
   controlShift?: number
+  /**
+   * Alarm kipi (S12 §2.3(a) kod denkliği kaynağı): SignalEngine/OutcomeTracker yerine AlertEngine dinler (levelShift =
+   * controlShift). Mühür için kaynaktan yalnızca candles_1m ve candles_1h okunur: settings, levels_manual, seri tabloları ve
+   * 1 sn profiller kopyalanmaz; yalnızca deep1h:ready:<sembol> = true yazılır (DEFAULT_LEVEL_SETTINGS, manuel seviye yok).
+   */
+  alerts?: boolean
 }
 
 const WARM_CHUNK_MS = 30 * DAY
@@ -54,7 +63,7 @@ const WARM_CHUNK_MS = 30 * DAY
  * deep.onCandle, tracker.onStored) recompute'tan önce çalışır ve aynen sürer. Her mumda iki sembol için tüm seviyeleri
  * yeniden hesaplamak replay süresinin büyük kısmıydı.
  */
-class ReplayLevelEngine extends LevelEngine {
+export class ReplayLevelEngine extends LevelEngine {
   recompute(): void {}
 }
 
@@ -134,7 +143,7 @@ export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: 
  * "denetlendi" işareti (deepCheckedKey) gelecekten haber taşıdığı için silinir; dokunuşlar geçici DB'deki 1H+1m mumlardan gelir.
  * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
  */
-export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number; paramSettings: string[] }> {
+export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number; paramSettings: string[]; alerts?: LevelAlert[] }> {
   const db = openDb(':memory:')
   try {
     const warmFrom = o.fromTs - o.warmDays * DAY
@@ -143,24 +152,31 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
         upsertCandles(db, instId, getCandles(o.sourceDb, instId, t, Math.min(t + WARM_CHUNK_MS, o.fromTs)))
       }
     }
-    copyRows(o.sourceDb, db, 'settings', '', [])
-    if (o.signalOverrides) kvSet(db, 'signalSettings', { ...kvGet<Partial<SignalSettings>>(db, 'signalSettings'), ...o.signalOverrides })
-    for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
-    copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // pencere sonundan sonra eklenenler ileri bakış olur
-    for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
-    const profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
+    let profiles1s = 0
+    if (o.alerts) {
+      for (const { instId } of o.symbols) kvSet(db, deepReadyKey(instId), true)
+    } else {
+      copyRows(o.sourceDb, db, 'settings', '', [])
+      if (o.signalOverrides) kvSet(db, 'signalSettings', { ...kvGet<Partial<SignalSettings>>(db, 'signalSettings'), ...o.signalOverrides })
+      for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
+      copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // pencere sonundan sonra eklenenler ileri bakış olur
+      for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
+      profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
+    }
     let hourlyCopied = o.fromTs - (o.fromTs % HOUR) // 1H mumlar bu saat başına kadar kopyalı (fromTs saat ortasındaysa içinde bulunulan saat hariç)
     copyHourlyCandles(o.sourceDb, db, 0, o.fromTs)
 
     let now = o.fromTs
     const bus = new Bus()
     const levels = new ReplayLevelEngine({ db, bus, instruments: o.symbols, now: () => now })
-    const engine = new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now, levelShift: o.controlShift })
+    const engine = o.alerts ? null : new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now, levelShift: o.controlShift })
+    const alertEngine = o.alerts ? new AlertEngine({ db, bus, instruments: o.symbols, levels, levelShift: o.controlShift }) : null
     const outcome = new OutcomeTracker({ db, bus, rest: o.rest ?? noRest })
     levels.init() // canlı açılışla aynı: profiller + ilk seviye hesabı
-    levels.start() // seviye motoru sinyal motorundan önce dinler
-    engine.warmUp()
-    engine.start()
+    levels.start() // seviye motoru sinyal/alarm motorundan önce dinler
+    engine?.warmUp()
+    engine?.start()
+    alertEngine?.start()
 
     const feed: Array<{ symbol: string; candle: Candle }> = []
     for (const { instId } of o.symbols) {
@@ -183,8 +199,10 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
         bus.emit('candle1m:stored', { symbol, candle, live: true })
       }
     }
-    engine.stop()
+    engine?.stop()
+    alertEngine?.stop()
     levels.stop()
+    if (o.alerts) return { signals: [], profiles1s, paramSettings: [], alerts: listAlerts(db, { limit: 100_000_000 }).reverse() }
     // Sonuçlar yalnızca mumlardan türetilir ve sinyal kararları sonuç durumuna bakmaz (tekrar kuralı yalnızca `sent`
     // satırlarını okur): her dakika çözmek yerine tüm mumlar yazıldıktan sonra tek geçişte çözülür (aynı sonuç, çok daha hızlı).
     await outcome.resolveAll()

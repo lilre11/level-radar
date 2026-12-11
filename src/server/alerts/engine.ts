@@ -9,7 +9,8 @@ import type { LevelEngine } from '../levels/engine.ts'
 import { snapshotAt } from '../signals/snapshot.ts'
 import { ALERT_DEDUP_HOURS, TOUCH_WINDOW_HOURS, detectTouches, neighbourMids, touchPrice } from './touch.ts'
 
-interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine }
+/** levelShift: yalnızca araştırma oynatıcısının kontrol denemesi (S12 kaydırılmış seviyeler, bkz. snapshotAt); canlıda verilmez, varsayılan 0. */
+interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; levelShift?: number }
 
 /**
  * Seviye dokunma alarmı: her kapanmış 1m mumda, önceki mumun kapanışındaki bölgelerden birine dokunulduysa
@@ -20,6 +21,7 @@ export class AlertEngine {
   private readonly db: DatabaseSync
   private readonly bus: Bus
   private readonly levels: LevelEngine
+  private readonly levelShift: number
   private readonly instruments = new Map<string, InstrumentInfo>()
   private unsubs: Array<() => void> = []
 
@@ -27,6 +29,7 @@ export class AlertEngine {
     this.db = d.db
     this.bus = d.bus
     this.levels = d.levels
+    this.levelShift = d.levelShift ?? 0
     for (const inst of d.instruments) this.instruments.set(inst.instId, inst)
   }
 
@@ -49,6 +52,7 @@ export class AlertEngine {
     if (!prev) return []
     const snap = snapshotAt({
       db: this.db, symbol, inst, tracker: this.levels.trackerFor(symbol), deep: this.levels.deepFor(symbol), settings: this.levels.settings(),
+      levelShift: this.levelShift,
     }, prev.ts, candle.ts)
 
     const out: LevelAlert[] = []

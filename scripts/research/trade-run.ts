@@ -31,7 +31,8 @@ export interface Sleeve {
 export interface SimulateOptions {
   from: number
   to: number
-  delay: 0 | 1
+  /** Ek gecikme (motor mumu; S12: dakika, bkz. EngineOptions.delay). */
+  delay: number
   levelShift: number
   costs?: CostConfig
   resolver?: IntrabarResolver
