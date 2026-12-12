@@ -80,6 +80,9 @@ function makeSource(tail: (db: Db) => void): { path: string; open: () => Databas
   history(db)
   reactionBar(db)
   addManualLevel(db, SYM, 95, 'destek')
+  // created_at = Date.now() olur; replay pencere sonundan sonra eklenen seviyeyi ileri bakış sayıp atar. Sabit tarihli
+  // fikstürde bu, takvim 7 Ara 2026'yı geçince seviyeyi düşürürdü: seviye pencereden önce eklenmiş sayılır.
+  db.prepare('UPDATE levels_manual SET created_at = ?').run(NOV30)
   tail(db)
   db.close()
   return { path, open: () => new DatabaseSync(path, { readOnly: true }) }
