@@ -10,4 +10,3 @@ data/logs/
 *.pem
 *.key
 secrets/
-data/research/
