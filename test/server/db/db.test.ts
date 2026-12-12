@@ -17,7 +17,7 @@ describe('openDb', () => {
       a.close()
       const b = openDb(path)
       const rows = b.prepare('SELECT version FROM schema_version').all()
-      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }])
+      expect(rows).toEqual([{ version: 1 }, { version: 2 }, { version: 3 }, { version: 4 }, { version: 5 }, { version: 6 }, { version: 7 }])
       b.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })
@@ -39,7 +39,30 @@ describe('openDb', () => {
       old.close()
       const db = openDb(path)
       expect(db.prepare('SELECT source FROM profiles').all()).toEqual([{ source: '1m' }])
-      expect(db.prepare('SELECT MAX(version) AS v FROM schema_version').get()).toEqual({ v: 6 })
+      expect(db.prepare('SELECT MAX(version) AS v FROM schema_version').get()).toEqual({ v: 7 })
+      db.close()
+    } finally {
+      rmSync(dir, { recursive: true, force: true })
+    }
+  })
+
+  it('007: eski alarm satırları plan olmadan kalır (sütunlar NULL), yeni satır plan alır', () => {
+    const dir = mkdtempSync(join(tmpdir(), 'radar-'))
+    try {
+      const path = join(dir, 'radar.db')
+      const old = new DatabaseSync(path)
+      old.exec('CREATE TABLE schema_version (version INTEGER PRIMARY KEY)')
+      for (const [v, f] of [[1, '001_init.sql'], [2, '002_signals.sql'], [3, '003_profile_source.sql'], [4, '004_deep_levels.sql'], [5, '005_level_alerts.sql'], [6, '006_alert_touches.sql']] as const) {
+        old.exec(readFileSync(join(MIGRATIONS, f), 'utf8'))
+        old.prepare('INSERT INTO schema_version (version) VALUES (?)').run(v)
+      }
+      old.prepare(`INSERT INTO level_alerts (ts, symbol, side, price, zone_low, zone_high, members, sent)
+        VALUES (1, 'BTC-USDT-SWAP', 'from_below', 100, 100, 100, '[]', 1)`).run()
+      old.close()
+      const db = openDb(path)
+      expect(db.prepare('SELECT MAX(version) AS v FROM schema_version').get()).toEqual({ v: 7 })
+      expect(db.prepare('SELECT plan_dir, plan_entry, plan_tp, plan_sl, plan_fee_r, plan_skip, outcome, outcome_ts, r_net, telegram_msg_id FROM level_alerts').all())
+        .toEqual([{ plan_dir: null, plan_entry: null, plan_tp: null, plan_sl: null, plan_fee_r: null, plan_skip: null, outcome: null, outcome_ts: null, r_net: null, telegram_msg_id: null }])
       db.close()
     } finally {
       rmSync(dir, { recursive: true, force: true })

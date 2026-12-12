@@ -1,7 +1,9 @@
 import { describe, it, expect } from 'vitest'
 import { openDb } from '../../../src/server/db/db.ts'
-import { getAlert, hasRecentAlert, insertAlert, listAlerts, markAlertSent, zoneTouchHistory } from '../../../src/server/db/alerts.ts'
-import type { LevelAlert } from '../../../src/shared/alerts.ts'
+import {
+  getAlert, hasRecentAlert, insertAlert, listAlerts, listOpenPlans, markAlertSent, saveAlertOutcome, setAlertTelegramMsgId, zoneTouchHistory,
+} from '../../../src/server/db/alerts.ts'
+import type { AlertPlan, LevelAlert } from '../../../src/shared/alerts.ts'
 import type { Level } from '../../../src/shared/types.ts'
 
 const lvl = (id: string, price: number): Level => ({ id, symbol: 'BTC-USDT-SWAP', kind: 'PDL', family: 'daily', price, label: id })
@@ -9,7 +11,7 @@ const lvl = (id: string, price: number): Level => ({ id, symbol: 'BTC-USDT-SWAP'
 function mk(over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> {
   return {
     ts: 1_000, symbol: 'BTC-USDT-SWAP', side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
-    members: [lvl('b', 100.5), lvl('a', 100)], nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false,
+    members: [lvl('b', 100.5), lvl('a', 100)], nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false, plan: null, outcome: null, telegramMsgId: null,
     ...over,
   }
 }
@@ -79,6 +81,58 @@ describe('level_alerts deposu', () => {
     const db = openDb(':memory:')
     const id = insertAlert(db, mk({ touchNo: 3, retest: true }))
     expect(getAlert(db, id)).toMatchObject({ touchNo: 3, retest: true })
+  })
+
+  describe('işlem planı', () => {
+    const open: AlertPlan = { dir: 'long', entry: 99, tp: 110, sl: 77, feeR: 0.05, skip: null }
+    const skip: AlertPlan = { dir: 'short', entry: 99, skip: 'fee_over_cap', feeR: 0.12 }
+
+    it('açık plan, işlem yok planı ve plansız (eski) satır gidiş dönüşü', () => {
+      const db = openDb(':memory:')
+      const a = mk({ plan: open })
+      const b = mk({ plan: skip })
+      const ia = insertAlert(db, a)
+      const ib = insertAlert(db, b)
+      const ic = insertAlert(db, mk())
+      expect(getAlert(db, ia)).toEqual({ id: ia, ...a })
+      expect(getAlert(db, ib)).toEqual({ id: ib, ...b })
+      expect(getAlert(db, ic)).toMatchObject({ plan: null, outcome: null, telegramMsgId: null })
+      // işlem yok planında tp/sl sütunları boş: açık plan sayılmaz
+      const row = db.prepare('SELECT plan_dir, plan_entry, plan_tp, plan_sl, plan_fee_r, plan_skip FROM level_alerts WHERE id = ?').get(ib)
+      expect(row).toEqual({ plan_dir: 'short', plan_entry: 99, plan_tp: null, plan_sl: null, plan_fee_r: 0.12, plan_skip: 'fee_over_cap' })
+    })
+
+    it('listOpenPlans: yalnızca açık planlar, ts < beforeTs, sembol süzgeci, eski başta', () => {
+      const db = openDb(':memory:')
+      const late = insertAlert(db, mk({ ts: 300, plan: open }))
+      const early = insertAlert(db, mk({ ts: 100, plan: open }))
+      insertAlert(db, mk({ ts: 150, plan: skip }))
+      insertAlert(db, mk({ ts: 160 }))
+      insertAlert(db, mk({ ts: 170, plan: open, outcome: { result: 'sl', ts: 180, rNet: -1.05 } }))
+      const eth = insertAlert(db, mk({ ts: 200, plan: open, symbol: 'ETH-USDT-SWAP' }))
+      const ids = (sym: string | null, before: number) => listOpenPlans(db, sym, before).map(x => x.id)
+      expect(ids('BTC-USDT-SWAP', 1_000)).toEqual([early, late])
+      expect(ids('BTC-USDT-SWAP', 300)).toEqual([early]) // ts < beforeTs: dokunan mum hariç
+      expect(ids('BTC-USDT-SWAP', 100)).toEqual([])
+      expect(ids(null, 1_000)).toEqual([early, eth, late])
+    })
+
+    it('saveAlertOutcome: bir kez yazar; ikinci çağrı false ve değiştirmez', () => {
+      const db = openDb(':memory:')
+      const id = insertAlert(db, mk({ plan: open }))
+      expect(saveAlertOutcome(db, id, { result: 'tp', ts: 500, rNet: 0.45 })).toBe(true)
+      expect(getAlert(db, id)!.outcome).toEqual({ result: 'tp', ts: 500, rNet: 0.45 })
+      expect(saveAlertOutcome(db, id, { result: 'sl', ts: 600, rNet: -1.05 })).toBe(false)
+      expect(getAlert(db, id)!.outcome).toEqual({ result: 'tp', ts: 500, rNet: 0.45 })
+      expect(listOpenPlans(db, null, 1_000)).toEqual([])
+    })
+
+    it('setAlertTelegramMsgId', () => {
+      const db = openDb(':memory:')
+      const id = insertAlert(db, mk())
+      setAlertTelegramMsgId(db, id, 4242)
+      expect(getAlert(db, id)!.telegramMsgId).toBe(4242)
+    })
   })
 
   it('zoneTouchHistory: yön fark etmez; sayı + en yeninin yönü; since hariç; sembol ve bölge süzgeci; üye paylaşımı', () => {

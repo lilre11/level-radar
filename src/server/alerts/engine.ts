@@ -6,7 +6,9 @@ import type { Bus } from '../bus.ts'
 import { getAlert, hasRecentAlert, insertAlert, zoneTouchHistory } from '../db/alerts.ts'
 import { getCandles } from '../db/candles.ts'
 import type { LevelEngine } from '../levels/engine.ts'
+import { loadPositionSettings } from '../signals/settings.ts'
 import { snapshotAt } from '../signals/snapshot.ts'
+import { alertPlan } from './plan.ts'
 import { ALERT_DEDUP_HOURS, TOUCH_WINDOW_HOURS, detectTouches, neighbourMids, touchPrice } from './touch.ts'
 
 /** levelShift: yalnızca araştırma oynatıcısının kontrol denemesi (S12 kaydırılmış seviyeler, bkz. snapshotAt); canlıda verilmez, varsayılan 0. */
@@ -14,7 +16,8 @@ interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; leve
 
 /**
  * Seviye dokunma alarmı: her kapanmış 1m mumda, önceki mumun kapanışındaki bölgelerden birine dokunulduysa
- * (bölge puanı ≥ 1) bir alarm saklar ve 'alert:new' yayınlar. Sinyal motorundan bağımsızdır; işlem planı yoktur.
+ * (bölge puanı ≥ 1) bir alarm saklar ve 'alert:new' yayınlar. Sinyal motorundan bağımsızdır; alarma sabit bir işlem planı
+ * (ya da işlem yok nedeni) yazılır, bkz. plan.ts; açık planları AlertOutcomeTracker sonuçlandırır.
  * Geri doldurulan (canlı olmayan) mumlar da saklanır; Telegram'a yalnızca yeni olanlar gider (bkz. TelegramNotifier).
  */
 export class AlertEngine {
@@ -67,6 +70,11 @@ export class AlertEngine {
       const id = insertAlert(this.db, {
         ts: candle.ts, symbol, side, price: touchPrice(candle, side), zoneLow: zone.low, zoneHigh: zone.high,
         members: zone.members, nextAbove, nextBelow, sent: false, touchNo, retest,
+        plan: alertPlan({
+          side, retest, entry: candle.c, zoneLow: zone.low, zoneHigh: zone.high,
+          staticZones: snap.staticZones, feePct: loadPositionSettings(this.db).feePct,
+        }),
+        outcome: null, telegramMsgId: null,
       })
       const alert = getAlert(this.db, id)!
       out.push(alert)

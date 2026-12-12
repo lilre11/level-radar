@@ -25,6 +25,8 @@ export interface BusEvents {
   'signal:update': { signal: Signal; update: SignalUpdate }
   /** Seviye dokunma alarmı, kayıttan sonra (Telegram yalnızca yeni olanları gönderir). */
   'alert:new': LevelAlert
+  /** Alarmın işlem planı sonuçlandı (TP ya da SL), kayıttan sonra; alert.outcome dolu. */
+  'alert:resolved': LevelAlert
 }
 
 type Listener<K extends keyof BusEvents> = (p: BusEvents[K]) => void

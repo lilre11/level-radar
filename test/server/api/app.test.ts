@@ -693,7 +693,7 @@ describe('GET /api/alerts', () => {
   const alertRow = (over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> => ({
     ts: 1000, symbol: BTC, side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
     members: [{ id: 'MANUAL:1', symbol: BTC, kind: 'MANUAL', family: 'manual', price: 100, label: 'destek' }],
-    nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false, ...over,
+    nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false, plan: null, outcome: null, telegramMsgId: null, ...over,
   })
   const aids = async (path: string) => (await (await call(path)).json() as LevelAlert[]).map(a => a.id)
 
@@ -706,6 +706,17 @@ describe('GET /api/alerts', () => {
     const body = await res.json() as LevelAlert[]
     expect(body.map(x => x.id)).toEqual([b, c, a])
     expect(body[0]).toEqual({ id: b, ...alertRow({ ts: 300, sent: true }) })
+  })
+
+  it('plan, sonuç ve Telegram kimliği döner (eski satırlarda null)', async () => {
+    const plan = { dir: 'long', entry: 99, tp: 110, sl: 77, feeR: 0.05, skip: null } as const
+    const old = insertAlert(db, alertRow({ ts: 100 }))
+    const withPlan = insertAlert(db, alertRow({ ts: 200, plan, outcome: { result: 'tp', ts: 260, rNet: 0.45 }, telegramMsgId: 77 }))
+    const skipped = insertAlert(db, alertRow({ ts: 300, plan: { dir: 'short', entry: 99, skip: 'no_key_level', feeR: null } }))
+    const body = await (await call('/api/alerts')).json() as LevelAlert[]
+    expect(body.find(x => x.id === old)).toMatchObject({ plan: null, outcome: null, telegramMsgId: null })
+    expect(body.find(x => x.id === withPlan)).toMatchObject({ plan, outcome: { result: 'tp', ts: 260, rNet: 0.45 }, telegramMsgId: 77 })
+    expect(body.find(x => x.id === skipped)!.plan).toEqual({ dir: 'short', entry: 99, skip: 'no_key_level', feeR: null })
   })
 
   it('süzgeçler: symbol, from/to (to hariç), limit', async () => {

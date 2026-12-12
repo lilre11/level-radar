@@ -5,13 +5,13 @@ import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalUpdate } from '../../shared/signals.ts'
 import type { LevelAlert } from '../../shared/alerts.ts'
 import type { Bus } from '../bus.ts'
-import { markAlertSent } from '../db/alerts.ts'
+import { getAlert, markAlertSent, setAlertTelegramMsgId } from '../db/alerts.ts'
 import { kvGet, kvSet } from '../db/kv.ts'
 import { getSignal, listSignals, setTelegramMsgId, setUserAction } from '../db/signals.ts'
 import { loadPositionSettings } from '../signals/settings.ts'
 import type { PositionSettings } from '../signals/settings.ts'
 import { MIN } from '../../shared/time.ts'
-import { MUTE_USAGE, UNMUTE_REPLY, alertMessage, floodNotice, muteReply, signalMessage, startReply, updateMessage } from './format.ts'
+import { MUTE_USAGE, UNMUTE_REPLY, alertMessage, alertOutcomeMessage, floodNotice, muteReply, signalMessage, startReply, updateMessage } from './format.ts'
 import { SendQueue } from './queue.ts'
 import type { SendJob } from './queue.ts'
 
@@ -89,6 +89,7 @@ export class TelegramNotifier {
         this.d.bus.on('signal:new', s => this.onSignal(s)),
         this.d.bus.on('signal:update', ({ signal, update }) => this.onUpdate(signal, update)),
         this.d.bus.on('alert:new', a => this.onAlert(a)),
+        this.d.bus.on('alert:resolved', a => this.onAlertResolved(a)),
         this.d.bus.on('ticker', t => this.lastPrice.set(t.symbol, { price: t.last, at: this.now() })),
       )
     }
@@ -271,12 +272,28 @@ export class TelegramNotifier {
         // "Şu an" fiyatı gönderim anında okunur; son ticker 1 dk'dan eskiyse (akış kopuk) gösterilmez.
         const last = this.lastPrice.get(a.symbol)
         const price = last !== undefined && this.now() - last.at <= MIN ? last.price : null
+        // İşlem yok alarmı her zaman sessiz gider; taşma sayacına girmez (ses çıkarmayan mesaj sigortayı tüketmesin).
+        if (a.plan?.skip) return { text: alertMessage(a, { inst, price }), silent: true }
         return { text: alertMessage(a, { inst, price }), silent: this.floodGuardSilent('alert', this.now()) }
       },
-      onSent: () => {
-        this.alertSentAt.push(this.now())
+      onSent: id => {
+        if (!a.plan?.skip) this.alertSentAt.push(this.now())
         markAlertSent(this.d.db, a.id)
+        setAlertTelegramMsgId(this.d.db, a.id, id)
       },
+    })
+  }
+
+  /** Plan sonuçlandı: alarm mesajına sessiz yanıt; alarm hiç gönderilmediyse (kimlik yok) yanıt da gitmez. */
+  private onAlertResolved(a: LevelAlert): void {
+    if (this.d.chatId === null) return
+    const text = alertOutcomeMessage(a)
+    if (text === null) return
+    this.queue.push({
+      priority: 2, chatId: this.d.chatId, text, silent: true,
+      // Gönderim anında: alarm mesajı kuyrukta bekliyorsa kimliği o zamana kadar kaydedilmiş olur; hiç gitmediyse yanıt da gitmez.
+      resolve: () => getAlert(this.d.db, a.id)?.telegramMsgId == null ? null : { text, silent: true },
+      replyTo: () => getAlert(this.d.db, a.id)?.telegramMsgId ?? undefined,
     })
   }
 

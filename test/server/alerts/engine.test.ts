@@ -238,6 +238,53 @@ describe('AlertEngine', () => {
     })
   })
 
+  describe('işlem planı', () => {
+    it('alttan dokunuş → long: giriş = mum kapanışı, TP üstteki bölgenin ortası, SL = giriş − 2 × mesafe; alarmla saklanır', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 100, 'destek')
+      addManualLevel(db, SYM, 110, 'direnç')
+      put(T0, flat(98))
+      store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+      const plan = emitted[0]!.plan!
+      expect(plan).toMatchObject({ dir: 'long', entry: 99, tp: 110, sl: 77, skip: null })
+      expect((plan as { feeR: number }).feeR).toBeCloseTo(2 * 0.0005 * 99 / 22, 12) // varsayılan feePct 0,05
+      expect(listAlerts(db, { limit: 10 })[0]!.plan).toEqual(plan)
+      expect(emitted[0]).toMatchObject({ outcome: null, telegramMsgId: null })
+    })
+
+    it('yukarıdan dokunuş → short; retest long\'a çevirir', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 90, 'alt')
+      addManualLevel(db, SYM, 100, 'a')
+      put(T0, flat(102))
+      store(T0 + MIN, { o: 102, h: 102.1, l: 99.9, c: 101 }) // yukarıdan, ilk dokunuş
+      expect(emitted[0]!.plan).toMatchObject({ dir: 'short', entry: 101, tp: 90, sl: 123, skip: null })
+      put(T0 + 2 * MIN, flat(98))
+      store(T0 + 3 * MIN, { o: 98, h: 100.05, l: 97.9, c: 99 }) // alttan, zıt yön = retest → short
+      expect(emitted[1]).toMatchObject({ side: 'from_below', retest: true })
+      expect(emitted[1]!.plan).toMatchObject({ dir: 'short', entry: 99, tp: 90 })
+    })
+
+    it('yön tarafında bölge yoksa işlem yok (no_key_level)', () => {
+      const { db, emitted, put, store } = setup()
+      addManualLevel(db, SYM, 100, 'a')
+      put(T0, flat(98))
+      store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+      expect(emitted[0]!.plan).toEqual({ dir: 'long', entry: 99, skip: 'no_key_level', feeR: null })
+    })
+
+    it('ücret yüzdesi kayıtlı pozisyon ayarından okunur: yüksekse fee_over_cap', () => {
+      const { db, emitted, put, store } = setup()
+      kvSet(db, 'positionSettings', { feePct: 5 })
+      addManualLevel(db, SYM, 100, 'a')
+      addManualLevel(db, SYM, 110, 'b')
+      put(T0, flat(98))
+      store(T0 + MIN, { o: 98, h: 100.5, l: 97.9, c: 99 })
+      expect(emitted[0]!.plan).toMatchObject({ dir: 'long', skip: 'fee_over_cap' })
+      expect(listAlerts(db, { limit: 1 })[0]!.plan).toEqual(emitted[0]!.plan)
+    })
+  })
+
   describe('levelShift (S12 kontrol denemesi)', () => {
     /** Aynı mum dizisi: verilen levelShift ile kurulan motorun alarmları. */
     function run(levelShift?: number): LevelAlert[] {

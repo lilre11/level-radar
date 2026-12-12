@@ -1,6 +1,6 @@
 import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
-import type { LevelAlert } from '../../shared/alerts.ts'
+import type { AlertPlan, LevelAlert, PlanSkip } from '../../shared/alerts.ts'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
 import { positionSize, rMultiple } from '../signals/plan.ts'
 import type { PositionSettings } from '../signals/settings.ts'
@@ -97,11 +97,36 @@ export function signalMessage(
 
 const MAX_ALERT_LABELS = 4
 
+const SKIP_TEXT: Record<PlanSkip, string> = {
+  no_key_level: 'yön tarafında VWAP-dışı bölge yok',
+  tp_behind_entry: 'hedef girişin yanlış tarafında',
+  fee_over_cap: 'ücret R\'si sınırı aşıyor',
+}
+
+const feeText = (feeR: number): string => feeR.toFixed(2).replace('.', ',')
+
+/** Plan satırı: açık planda yön, giriş, TP/SL (girişe göre %) ve ücret R'si; işlem yoksa nedeni. */
+function planLine(p: AlertPlan, tick: number): string {
+  if (p.skip !== null) return `➡️ İşlem yok (${SKIP_TEXT[p.skip]}${p.skip === 'fee_over_cap' && p.feeR !== null ? `: ${feeText(p.feeR)}R` : ''})`
+  const pct = (price: number): string => formatPct((price - p.entry) / p.entry)
+  return `➡️ ${p.dir === 'long' ? 'Long' : 'Short'} · Giriş ${formatPrice(p.entry, tick)} · TP ${formatPrice(p.tp, tick)} (${pct(p.tp)}) · SL ${formatPrice(p.sl, tick)} (${pct(p.sl)}) · ücret ${feeText(p.feeR)}R`
+}
+
+/** Plan sonucu: alarm mesajına sessiz yanıt. Net R iki ondalık. */
+export function alertOutcomeMessage(a: LevelAlert): string | null {
+  const o = a.outcome
+  if (!o) return null
+  const body = Math.abs(o.rNet).toFixed(2).replace('.', ',')
+  const r = `${o.rNet < 0 && body !== '0,00' ? '−' : '+'}${body}R net`
+  return `${o.result === 'tp' ? '🎯 TP geldi' : '🛑 Stop oldu'} · ${r}`
+}
+
 /**
- * Seviye dokunma alarmı (işlem planı yok): hangi bölgeye hangi yönden dokunuldu (kaçıncı dokunuş, retest mi),
- * üyeler, komşu bölgeler. Yön ya da güven önerisi yok (S12: kuralların kenarı çıkmadı).
+ * Seviye dokunma alarmı: hangi bölgeye hangi yönden dokunuldu (kaçıncı dokunuş, retest mi), üyeler, komşu bölgeler.
+ * Güven satırı yok; işlem planı sabit kurallıdır ve kenarı kanıtlanmamıştır (docs/alarm-ileri-test.md).
  * `price`: gönderim anındaki son fiyat; verilirse ikinci satırda bölgeye uzaklığıyla gösterilir.
  * `test: true`: başa "🧪 TEST" satırı.
+ * Planı olan alarmda başlıktan sonra plan satırı (açık plan ya da işlem yok nedeni); eski satırlarda (plan yok) mesaj aynıdır.
  */
 export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: boolean; price?: number | null }): string {
   const tick = o.inst.tickSz
@@ -118,6 +143,7 @@ export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: bo
   ].filter(x => x !== null)
   const head = `🔔 ${shortSymbol(a.symbol)} ${zone} ${a.zoneLow === a.zoneHigh ? 'seviyesine' : 'bölgesine'} ${a.side === 'from_below' ? 'aşağıdan' : 'yukarıdan'} dokundu (${shown.join(', ')}) — ${a.touchNo}. dokunma${a.retest ? ', retest' : ''}`
   const lines = [...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head]
+  if (a.plan) lines.push(planLine(a.plan, tick))
   if (o.price != null) lines.push(`💲 Şu an: ${formatPrice(o.price, tick)} · ${priceVsZone(o.price, a.zoneLow, a.zoneHigh, tick)}`)
   return fit(lines.join('\n'))
 }

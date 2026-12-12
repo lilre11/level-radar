@@ -4,13 +4,13 @@ import type { Transformer } from 'grammy'
 import { Bus } from '../../../src/server/bus.ts'
 import { openDb } from '../../../src/server/db/db.ts'
 import { kvGet } from '../../../src/server/db/kv.ts'
-import { getAlert, insertAlert } from '../../../src/server/db/alerts.ts'
+import { getAlert, insertAlert, saveAlertOutcome } from '../../../src/server/db/alerts.ts'
 import { getSignal, insertSignal, updateSignalOutcome } from '../../../src/server/db/signals.ts'
 import { TelegramNotifier } from '../../../src/server/notify/telegram.ts'
 import type { InstrumentInfo } from '../../../src/shared/types.ts'
 import type { Level } from '../../../src/shared/types.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
-import type { LevelAlert } from '../../../src/shared/alerts.ts'
+import type { AlertPlan, LevelAlert } from '../../../src/shared/alerts.ts'
 
 // Gerçek ağ yok: gerçek grammy Bot'u, tüm API çağrılarını yakalayan sahte transformer ile.
 const TOKEN = '123456:FAKE-TEST-TOKEN-NOT-REAL'
@@ -646,6 +646,89 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL) — 1. dokunma. Üstte: 95.000,0')
     expect(p.disable_notification).toBeFalsy()
     expect(p.reply_markup).toBeUndefined()
+  })
+
+  describe('işlem planı', () => {
+    const open: AlertPlan = { dir: 'long', entry: 94205, tp: 95000, sl: 92615, feeR: 0.05, skip: null }
+    const skipPlan: AlertPlan = { dir: 'long', entry: 94205, skip: 'no_key_level', feeR: null }
+
+    it('plan satırı mesajda; sesli gider, Telegram kimliği alarma yazılır', async () => {
+      const n = make()
+      await n.start()
+      const a = addAlert({ plan: open })
+      clock = ALERT_TS + MIN + 10_000
+      bus.emit('alert:new', a)
+      await vi.waitFor(() => expect(getAlert(db, a.id)!.telegramMsgId).toBe(1000))
+      const p = sends()[0]!.payload
+      expect(p.text.split('\n')[1]).toBe('➡️ Long · Giriş 94.205,0 · TP 95.000,0 (+%0,84) · SL 92.615,0 (−%1,69) · ücret 0,05R')
+      expect(p.disable_notification).toBeFalsy()
+      expect(getAlert(db, a.id)!.sent).toBe(true)
+    })
+
+    it('işlem yok alarmı sessiz gider (sigorta ya da /sessiz olmasa da) ve taşma sayacına girmez', async () => {
+      const n = make()
+      await n.start()
+      clock = ALERT_TS + MIN
+      // 14 işlem yok alarmı: sigorta (12) tetiklenmez, taşma uyarısı yok
+      for (let i = 0; i < 14; i++) bus.emit('alert:new', addAlert({ ts: ALERT_TS + 10 * MIN, plan: skipPlan }))
+      await vi.waitFor(() => expect(sends()).toHaveLength(14))
+      expect(sends().every(c => c.payload.disable_notification === true)).toBe(true)
+      expect(sends()[0]!.payload.text.split('\n')[1]).toBe('➡️ İşlem yok (yön tarafında VWAP-dışı bölge yok)')
+      // sonraki planlı alarm hâlâ sesli
+      bus.emit('alert:new', addAlert({ ts: ALERT_TS + 10 * MIN, plan: open }))
+      await vi.waitFor(() => expect(sends()).toHaveLength(15))
+      expect(sends()[14]!.payload.disable_notification).toBeFalsy()
+      expect(getAlert(db, 1)!.telegramMsgId).toBe(1000)
+    })
+
+    it('plan sonuçlanınca alarm mesajına sessiz yanıt gider', async () => {
+      const n = make()
+      await n.start()
+      const a = addAlert({ plan: open })
+      clock = ALERT_TS + MIN + 10_000
+      bus.emit('alert:new', a)
+      await vi.waitFor(() => expect(getAlert(db, a.id)!.telegramMsgId).toBe(1000))
+      saveAlertOutcome(db, a.id, { result: 'tp', ts: ALERT_TS + 5 * MIN, rNet: 0.45 })
+      bus.emit('alert:resolved', getAlert(db, a.id)!)
+      await vi.waitFor(() => expect(sends()).toHaveLength(2))
+      const r = sends()[1]!.payload
+      expect(r.text).toBe('🎯 TP geldi · +0,45R net')
+      expect(r.disable_notification).toBe(true)
+      expect(r.reply_parameters).toMatchObject({ message_id: 1000 })
+    })
+
+    it('stop sonucu; mesajı daha önce gönderilmiş alarmın kayıtlı kimliğine yanıt', async () => {
+      const n = make()
+      await n.start()
+      const a = addAlert({ plan: open, telegramMsgId: 55 })
+      saveAlertOutcome(db, a.id, { result: 'sl', ts: ALERT_TS + 5 * MIN, rNet: -1.05 })
+      bus.emit('alert:resolved', getAlert(db, a.id)!)
+      await vi.waitFor(() => expect(sends()).toHaveLength(1))
+      expect(sends()[0]!.payload.text).toBe('🛑 Stop oldu · −1,05R net')
+      expect(sends()[0]!.payload.reply_parameters).toMatchObject({ message_id: 55 })
+    })
+
+    it('alarm hiç gönderilmediyse (mesaj kimliği yok) yanıt da gitmez', async () => {
+      const n = make()
+      await n.start()
+      const a = addAlert({ plan: open })
+      saveAlertOutcome(db, a.id, { result: 'tp', ts: ALERT_TS + 5 * MIN, rNet: 0.45 })
+      bus.emit('alert:resolved', getAlert(db, a.id)!)
+      // ardından bir sinyal: kuyruk çalışıyor ve yanıt hiç gitmedi
+      bus.emit('signal:new', addSignal())
+      await vi.waitFor(() => expect(sends()).toHaveLength(1))
+      expect(sends()[0]!.payload.text).toContain('LONG')
+    })
+
+    it('eski alarm (plan yok): mesaj değişmez, yine de kimlik kaydedilir', async () => {
+      const n = make()
+      await n.start()
+      const a = addAlert()
+      clock = ALERT_TS + MIN + 10_000
+      bus.emit('alert:new', a)
+      await vi.waitFor(() => expect(getAlert(db, a.id)!.telegramMsgId).toBe(1000))
+      expect(sends()[0]!.payload.text.split('\n')).toHaveLength(1)
+    })
   })
 
   it('son ticker taze ise "Şu an" satırı eklenir; 1 dk\'dan eskiyse eklenmez', async () => {

@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest'
-import type { LevelAlert } from '../../src/shared/alerts.ts'
+import type { AlertOutcome, AlertPlan, LevelAlert } from '../../src/shared/alerts.ts'
 import { alertMarkers } from '../../src/web/chart/alertOverlays.ts'
-import { alertQuery, formatNextZone, formatZoneRange, memberTags, SIDE_LABEL } from '../../src/web/alertFormat.ts'
+import { alertQuery, formatFeeR, formatNextZone, formatZoneRange, memberTags, planStatus, SIDE_LABEL, summarizeAlerts } from '../../src/web/alertFormat.ts'
 
 const SHIFT = 3 * 3_600_000
 const T0 = Date.UTC(2026, 11, 1, 20, 7) // 20:07 UTC (1m mum açılışı)
@@ -31,6 +31,43 @@ describe('alert biçimleri', () => {
   it('sorgu: sembol boşsa eklenmez', () => {
     expect(alertQuery('', 200).toString()).toBe('limit=200')
     expect(alertQuery('ETH-USDT-SWAP', 50).toString()).toBe('symbol=ETH-USDT-SWAP&limit=50')
+  })
+})
+
+const open: AlertPlan = { dir: 'long', entry: 100, tp: 101, sl: 98, feeR: 0.05, skip: null }
+const skip: AlertPlan = { dir: 'short', entry: 100, skip: 'no_key_level', feeR: null }
+const out = (result: 'tp' | 'sl', rNet: number): AlertOutcome => ({ result, ts: T0, rNet })
+
+describe('alert planı', () => {
+  it('ücret R biçimi', () => {
+    expect(formatFeeR(0.049)).toBe('0,05')
+    expect(formatFeeR(null)).toBe('—')
+  })
+  it('plan durumu', () => {
+    expect(planStatus({ plan: null, outcome: null })).toBe('none')
+    expect(planStatus({})).toBe('none')
+    expect(planStatus({ plan: skip, outcome: null })).toBe('skip')
+    expect(planStatus({ plan: open, outcome: null })).toBe('open')
+    expect(planStatus({ plan: open, outcome: out('tp', 0.45) })).toBe('tp')
+    expect(planStatus({ plan: open, outcome: out('sl', -1.05) })).toBe('sl')
+  })
+  it('özet: eski satırlar sayılmaz, işlem yok ayrı, ortalama kapananlar üzerinden', () => {
+    const s = summarizeAlerts([
+      alert({ plan: null }),
+      alert({ plan: skip }),
+      alert({ plan: open }),
+      alert({ plan: open, outcome: out('tp', 0.45) }),
+      alert({ plan: open, outcome: out('sl', -1.05) }),
+      alert({ plan: open, outcome: out('tp', 0.5) }),
+    ])
+    expect(s).toMatchObject({ planned: 4, closed: 3, open: 1, wins: 2, skipped: 1 })
+    expect(s.winPct).toBeCloseTo(66.667, 2)
+    expect(s.totalR).toBeCloseTo(-0.1, 10)
+    expect(s.avgR).toBeCloseTo(-0.1 / 3, 10)
+  })
+  it('özet: kapanan yoksa oran ve ortalama null', () => {
+    expect(summarizeAlerts([alert({ plan: open })])).toMatchObject({ planned: 1, closed: 0, open: 1, winPct: null, avgR: null, totalR: 0 })
+    expect(summarizeAlerts([])).toMatchObject({ planned: 0, skipped: 0, winPct: null })
   })
 })
 

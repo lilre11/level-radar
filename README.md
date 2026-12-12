@@ -1,6 +1,6 @@
 # Seviye Radar
 
-OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Varsayılanda işlem sinyali üretmez; bunun yerine kapanan 1 dakikalık mumun aralığı herhangi bir seviye bölgesine (tek seviyeler dahil) dokunduğunda "seviye dokunma alarmı" verir (giriş, stop ve TP yoktur) ve isteğe bağlı olarak Telegram'a gönderir. Eski işlem sinyalleri (tepki/CRT/kırılım) doğrulamayı geçmediği için kapalıdır (bkz. `docs/research/*-sonuclar.md`). Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
+OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Varsayılanda işlem sinyali üretmez; bunun yerine kapanan 1 dakikalık mumun aralığı herhangi bir seviye bölgesine (tek seviyeler dahil) dokunduğunda "seviye dokunma alarmı" verir (her alarma sabit kurallı bir işlem planı yazılır; kenarı kanıtlanmamış bir ileri testtir) ve isteğe bağlı olarak Telegram'a gönderir. Eski işlem sinyalleri (tepki/CRT/kırılım) geriye dönük testlerde doğrulamayı geçmediği için kapalıdır. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
 
 ## Gereksinimler
 
@@ -90,11 +90,23 @@ Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağl
 
 Kapanan 1m mumun [düşük, yüksek] aralığı, bir önceki mum anındaki bir bölgeye dokunursa alarm üretilir. Yön bir önceki 1m kapanışa göre belirlenir: bölgenin altındaysa "aşağıdan dokundu", üstündeyse "yukarıdan dokundu"; kapanış zaten bölgenin içindeyse alarm yoktur. Mesaj bölgenin seviye etiketlerini ve üstteki/alttaki sonraki bölgeyi listeler. Tekrar koruması: aynı sembol + aynı yön + fiyat aralığı ya da seviyelerinden biri son 4 saatteki bir alarmla ortak olan bölge için yeni alarm gelmez (hareketli VWAP gibi tek seviyelik bölgeler her dakika yeniden alarm vermesin diye seviye ortaklığı da sayılır).
 
-Her alarm, aynı bölgeye son 24 saatte (iki yönden) kaçıncı dokunma olduğunu ve önceki dokunma ters yöndense **retest** olduğunu da kaydeder (`touch_no`, `retest`; migration 006). Telegram mesajı yön ya da güven önermez: S12 çalışması (`docs/research/2026-12-11-s12-sonuclar.md`) bu tür yön/güven kurallarında bir kenar bulamadı, bu yüzden alarm yalnızca olguyu bildirir (hangi bölge, hangi yönden, kaçıncı dokunma, retest mi). İkinci satır gönderim anındaki son fiyatı ve bölgeye uzaklığını gösterir; son ticker 1 dk'dan eskiyse satır eklenmez.
+Her alarm, aynı bölgeye son 24 saatte (iki yönden) kaçıncı dokunma olduğunu ve önceki dokunma ters yöndense **retest** olduğunu da kaydeder (`touch_no`, `retest`; migration 006). Telegram mesajı güven puanı vermez, ama artık sabit kurallı bir işlem planı önerir (aşağıdaki "İşlem planı (ileri test)" başlığı): hangi bölge, hangi yönden, kaçıncı dokunma, retest mi, ardından plan satırı (yön, giriş, TP, SL, ücret R'si ya da "İşlem yok" ve nedeni). Plan satırı geriye dönük testlerle doğrulanmış bir kenara dayanmaz. Son satır gönderim anındaki son fiyatı ve bölgeye uzaklığını gösterir; son ticker 1 dk'dan eskiyse satır eklenmez.
 
 Telegram'da alarmların kendi taşma sınırı vardır (30 dk'da 12; fazlası sessiz gönderilir, düşürülmez); işlem sinyallerinde 30 dk'da 6 kalır. `/sessiz` ve `/ac` ikisine de uygulanır. Mumu 5 dk'dan eski alarmlar (uyku/tamamlama sonrası) kaydedilir ama gönderilmez; uykuda REST ile tamamlanan dakikalar alarm üretmez.
 
-Web'de yeni "Alarmlar" sekmesi son 200 alarmı gösterir (30 sn'de bir yenilenir); Panel grafiğinde kehribar işaretçiler görünür. API: `GET /api/alerts?symbol=<instId>&limit=N` (en çok 200, en yeni önce).
+### İşlem planı (ileri test)
+
+Her yeni alarma, mesaj gönderilmeden önce sabit kurallı bir plan yazılır (`plan`, `outcome`, `telegram_msg_id`; migration 007). **Bu bir ileri testtir ve kanıtlanmış bir kenar yoktur**: kurallar 100 kayıtlı alarm üzerinde sonuçlar görülerek seçildi, S12 (2020–2025) aynı yön kuralında kenar bulmadı. Tek geçerli kanıt bundan sonraki alarmlardır. Kurallar, değerlendirme ölçütü ve geçme koşulu [docs/alarm-ileri-test.md](docs/alarm-ileri-test.md) dosyasında sabittir; değişirse test baştan başlar.
+
+- **Yön:** normal dokunuşta aşağıdan → Long, yukarıdan → Short; retest yönü çevirir (aşağıdan retest → Short, yukarıdan retest → Long).
+- **Giriş:** dokunan 1m mumun kapanışı.
+- **TP:** yön tarafındaki, dokunulan bölgenin kesin üstündeki (Long) ya da altındaki (Short) en yakın VWAP-dışı bölgenin orta fiyatı.
+- **SL:** giriş ∓ 2 × |TP − giriş| (kazanç:risk = 0,5:1). TP'de brüt +0,5R, SL'de −1R.
+- **Ücret sınırı:** ücret R'si = 2 × ücret% × giriş / |giriş − SL|; ücret%, kayıtlı pozisyon ayarındaki `positionSettings.feePct` (varsayılan %0,05). Ücret R'si 0,1'i aşarsa işlem yok.
+- **İşlem yok nedenleri:** yön tarafında VWAP-dışı bölge yok; TP girişin yanlış tarafında; ücret R'si > 0,1. İşlem yok alarmları da gönderilir, ama her zaman sessiz (bildirim sesi çalmadan), "İşlem yok" satırıyla ve taşma sayacına girmeden.
+- **Sonuç takibi:** dokunan mumdan sonraki her 1m mum, açık planın TP/SL'sine bakılır; aynı mumda ikisi de görülürse stop sayılır; zaman sınırı yoktur. Uyku ya da yakalama sonrası REST ile tamamlanan mumlar da planları sonuçlandırır (açılışta ve her yakalama bitişinde açık planlar kayıtlı mumlardan baştan taranır). Net R = brüt R − ücret R. Plan kapanınca alarm mesajına sessiz bir takip yanıtı gider ("TP geldi" / "Stop oldu" ve net R).
+
+Web'de "Alarmlar" sekmesi son 200 alarmı gösterir (30 sn'de bir yenilenir; Panel grafiğinde kehribar işaretçiler görünür). Listede Yön, Giriş, TP, SL, Ücret R, Sonuç (TP / Stop / Açık) ve Net R sütunları vardır; planı olmayan eski alarmlar "—" gösterir, işlem yok satırlarında neden yazar. Listenin üstündeki özet şeridi yüklü alarmlardan (seçili sembol süzgeciyle) planlı işlem, kapanan/açık, kazanç %, toplam ve ortalama net R ile işlem yok sayısını hesaplar; "İleri test — kanıtlanmış kenar yok" notunu taşır. Gerçek dolum, kayma ve funding hesaba katılmaz. API: `GET /api/alerts?symbol=<instId>&limit=N` (en çok 200, en yeni önce).
 
 ## Sinyaller sayfası
 

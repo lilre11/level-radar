@@ -3,7 +3,7 @@ import type { LevelAlert } from '../../shared/alerts.ts'
 import type { InstrumentInfo } from '../../shared/types.ts'
 import { alertQuery } from '../alertFormat.ts'
 import { getAlerts } from '../api.ts'
-import { AlertTable } from '../components/AlertTable.tsx'
+import { AlertSummaryStrip, AlertTable } from '../components/AlertTable.tsx'
 import type { StreamState } from '../useStream.ts'
 
 const LIMIT = 200
@@ -38,9 +38,10 @@ export function Alerts({ stream, instruments }: Props) {
         <div className="sg-head">
           <div className="sg-title">
             <h1>Alarmlar</h1>
-            <p>Fiyat bir seviye bölgesine dokununca üretilir; işlem planı içermez. Saatler Türkiye saati (TSİ).</p>
+            <p>Fiyat bir seviye bölgesine dokununca üretilir; her alarma sabit kurallı bir işlem planı (ya da işlem yok nedeni) yazılır. Saatler Türkiye saati (TSİ).</p>
           </div>
         </div>
+        <AlertSummaryStrip rows={rows} />
         <AlertTable
           rows={rows} symbol={symbol} onSymbol={setSymbol} loading={loading} failed={failed}
           tickSzOf={s => instruments.find(i => i.instId === s)?.tickSz ?? null}

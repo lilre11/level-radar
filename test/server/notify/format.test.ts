@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { alertMessage, escapeHtml, signalMessage, updateMessage, startReply } from '../../../src/server/notify/format.ts'
+import { alertMessage, alertOutcomeMessage, escapeHtml, signalMessage, updateMessage, startReply } from '../../../src/server/notify/format.ts'
 import type { Level, InstrumentInfo } from '../../../src/shared/types.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
 import type { LevelAlert } from '../../../src/shared/alerts.ts'
@@ -183,5 +183,52 @@ describe('alertMessage (seviye dokunma alarmı)', () => {
     expect(text.split('\n')[0]).toBe('🧪 TEST')
     expect(text).toContain('(A&lt;B, L1, L2, L3, +2)')
     expect(text.split('\n')).toHaveLength(2)
+  })
+})
+
+describe('alertMessage: işlem planı', () => {
+  const alert = (over: Partial<LevelAlert> = {}): LevelAlert => ({
+    id: 1, ts: 0, symbol: SYM, side: 'from_below', price: 97310, zoneLow: 97250, zoneHigh: 97310,
+    members: [lvl('W:1', 'WO', 'weekly', 97250, 'Haftalık açılış')], nextAbove: 98000, nextBelow: null, sent: false, touchNo: 1, retest: false, ...over,
+  })
+  const HEAD = '🔔 BTC 97.250,0–97.310,0 bölgesine aşağıdan dokundu (Haftalık açılış) — 1. dokunma. Üstte: 98.000,0'
+
+  it('açık plan: başlıktan sonra yön, giriş, TP/SL (girişe göre %) ve ücret R', () => {
+    const plan = { dir: 'long', entry: 97123.4, tp: 98000, sl: 95370.2, feeR: 0.05, skip: null } as const
+    expect(alertMessage(alert({ plan }), { inst })).toBe(
+      `${HEAD}\n➡️ Long · Giriş 97.123,4 · TP 98.000,0 (+%0,90) · SL 95.370,2 (−%1,81) · ücret 0,05R`,
+    )
+  })
+
+  it('short: TP girişin altında, SL üstünde; "Şu an" satırı plan satırından sonra', () => {
+    const plan = { dir: 'short', entry: 100, tp: 90, sl: 120, feeR: 0.0123, skip: null } as const
+    const lines = alertMessage(alert({ plan }), { inst, price: 97300 }).split('\n')
+    expect(lines[1]).toBe('➡️ Short · Giriş 100,0 · TP 90,0 (−%10,00) · SL 120,0 (+%20,00) · ücret 0,01R')
+    expect(lines[2]).toMatch(/^💲 Şu an/)
+  })
+
+  it('işlem yok: neden Türkçe yazılır', () => {
+    const line = (skip: 'no_key_level' | 'tp_behind_entry' | 'fee_over_cap', feeR: number | null) =>
+      alertMessage(alert({ plan: { dir: 'long', entry: 97300, skip, feeR } }), { inst }).split('\n')[1]
+    expect(line('no_key_level', null)).toBe('➡️ İşlem yok (yön tarafında VWAP-dışı bölge yok)')
+    expect(line('tp_behind_entry', null)).toBe('➡️ İşlem yok (hedef girişin yanlış tarafında)')
+    expect(line('fee_over_cap', 0.123)).toBe('➡️ İşlem yok (ücret R\'si sınırı aşıyor: 0,12R)')
+  })
+
+  it('eski satır (plan yok / null): mesaj değişmez', () => {
+    expect(alertMessage(alert(), { inst })).toBe(HEAD)
+    expect(alertMessage(alert({ plan: null }), { inst })).toBe(HEAD)
+  })
+})
+
+describe('alertOutcomeMessage', () => {
+  const base: LevelAlert = { id: 1, ts: 0, symbol: SYM, side: 'from_below', price: 1, zoneLow: 1, zoneHigh: 1, members: [], nextAbove: null, nextBelow: null, sent: true, touchNo: 1, retest: false }
+  it('TP ve SL, net R iki ondalıkla', () => {
+    expect(alertOutcomeMessage({ ...base, outcome: { result: 'tp', ts: 1, rNet: 0.45 } })).toBe('🎯 TP geldi · +0,45R net')
+    expect(alertOutcomeMessage({ ...base, outcome: { result: 'sl', ts: 1, rNet: -1.05 } })).toBe('🛑 Stop oldu · −1,05R net')
+  })
+  it('sonuç yoksa null', () => {
+    expect(alertOutcomeMessage({ ...base })).toBeNull()
+    expect(alertOutcomeMessage({ ...base, outcome: null })).toBeNull()
   })
 })
