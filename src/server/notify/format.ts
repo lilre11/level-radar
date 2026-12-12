@@ -2,7 +2,6 @@ import type { InstrumentInfo } from '../../shared/types.ts'
 import type { Signal, SignalState, SignalUpdate, Trigger } from '../../shared/signals.ts'
 import type { LevelAlert } from '../../shared/alerts.ts'
 import { formatPct, formatPrice, formatTR } from '../../shared/format.ts'
-import { touchDirection, touchReliability, touchReliabilityReason } from '../alerts/touch.ts'
 import { positionSize, rMultiple } from '../signals/plan.ts'
 import type { PositionSettings } from '../signals/settings.ts'
 
@@ -100,8 +99,8 @@ const MAX_ALERT_LABELS = 4
 
 /**
  * Seviye dokunma alarmı (işlem planı yok): hangi bölgeye hangi yönden dokunuldu (kaçıncı dokunuş, retest mi),
- * üyeler, komşu bölgeler; ikinci satırda yön ipucu, güven ve nedeni.
- * `price`: gönderim anındaki son fiyat; verilirse üçüncü satırda bölgeye uzaklığıyla gösterilir.
+ * üyeler, komşu bölgeler. Yön ya da güven önerisi yok (S12: kuralların kenarı çıkmadı).
+ * `price`: gönderim anındaki son fiyat; verilirse ikinci satırda bölgeye uzaklığıyla gösterilir.
  * `test: true`: başa "🧪 TEST" satırı.
  */
 export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: boolean; price?: number | null }): string {
@@ -118,8 +117,7 @@ export function alertMessage(a: LevelAlert, o: { inst: InstrumentInfo; test?: bo
     a.nextBelow === null ? null : `Altta: ${formatPrice(a.nextBelow, tick)}`,
   ].filter(x => x !== null)
   const head = `🔔 ${shortSymbol(a.symbol)} ${zone} ${a.zoneLow === a.zoneHigh ? 'seviyesine' : 'bölgesine'} ${a.side === 'from_below' ? 'aşağıdan' : 'yukarıdan'} dokundu (${shown.join(', ')}) — ${a.touchNo}. dokunma${a.retest ? ', retest' : ''}`
-  const hint = `➡️ ${touchDirection(a.side, a.retest) === 'long' ? 'Long' : 'Short'} düşün · Güven: ${touchReliability(a.touchNo, a.retest)} (${touchReliabilityReason(a.touchNo, a.retest, a.side)})`
-  const lines = [...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head, hint]
+  const lines = [...(o.test ? ['🧪 TEST'] : []), neighbours.length > 0 ? `${head}. ${neighbours.join(' · ')}` : head]
   if (o.price != null) lines.push(`💲 Şu an: ${formatPrice(o.price, tick)} · ${priceVsZone(o.price, a.zoneLow, a.zoneHigh, tick)}`)
   return fit(lines.join('\n'))
 }

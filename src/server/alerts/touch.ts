@@ -7,36 +7,6 @@ export const ALERT_DEDUP_HOURS = 4
 /** Dokunuş sayısı/retest için bakılan pencere (saat): aynı bölgeye bu süre içindeki önceki alarmlar sayılır. */
 export const TOUCH_WINDOW_HOURS = 24
 
-export type TouchDirection = 'long' | 'short'
-export type TouchReliability = 'Düşük' | 'Orta' | 'Yüksek'
-
-/**
- * Yön ipucu (kırılım mantığı): normal dokunuşta alttan → Long, yukarıdan → Short.
- * Retest, olmuş kırılımı izler: alttan retest → Short, yukarıdan retest → Long.
- */
-export function touchDirection(side: TouchSide, retest: boolean): TouchDirection {
-  const short = (side === 'from_above') !== retest
-  return short ? 'short' : 'long'
-}
-
-/** Güven: retest her zaman Yüksek; değilse dokunuş sayısına göre 1 → Düşük, 2 → Orta, ≥3 → Yüksek. */
-export function touchReliability(touchNo: number, retest: boolean): TouchReliability {
-  if (retest || touchNo >= 3) return 'Yüksek'
-  return touchNo === 2 ? 'Orta' : 'Düşük'
-}
-
-/** Güvenin nedeni (mesajda gösterilir); touchReliability ile aynı kurallar. */
-export function touchReliabilityReason(touchNo: number, retest: boolean, side: TouchSide): string {
-  if (retest) {
-    return side === 'from_below'
-      ? 'seviye aşağı kırıldı, şimdi aşağıdan geri test ediliyor'
-      : 'seviye yukarı kırıldı, şimdi yukarıdan geri test ediliyor'
-  }
-  if (touchNo === 1) return 'son 24 saatte ilk dokunma, seviye henüz sınanmadı'
-  if (touchNo === 2) return 'son 24 saatte 2. dokunma'
-  return `son 24 saatte ${touchNo}. dokunma, seviye sık sınanıyor ve zayıflıyor`
-}
-
 export interface ZoneTouch { zone: Zone; side: TouchSide }
 
 /**

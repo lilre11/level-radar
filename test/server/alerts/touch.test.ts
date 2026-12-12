@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { ALERT_DEDUP_HOURS, detectTouches, neighbourMids, touchDirection, touchPrice, touchReliability, touchReliabilityReason } from '../../../src/server/alerts/touch.ts'
+import { ALERT_DEDUP_HOURS, detectTouches, neighbourMids, touchPrice } from '../../../src/server/alerts/touch.ts'
 import type { Level, Zone } from '../../../src/shared/types.ts'
 
 const lvl = (id: string, price: number): Level => ({ id, symbol: 'BTC-USDT-SWAP', kind: 'PDL', family: 'daily', price, label: id })
@@ -66,34 +66,4 @@ describe('neighbourMids', () => {
 
 it('dedup süresi 4 saat', () => {
   expect(ALERT_DEDUP_HOURS).toBe(4)
-})
-
-describe('touchDirection', () => {
-  it('normal dokunuş: alttan Long, yukarıdan Short; retest ters (kırılımı izler)', () => {
-    expect(touchDirection('from_below', false)).toBe('long')
-    expect(touchDirection('from_above', false)).toBe('short')
-    expect(touchDirection('from_below', true)).toBe('short')
-    expect(touchDirection('from_above', true)).toBe('long')
-  })
-})
-
-describe('touchReliability', () => {
-  it('retest her zaman Yüksek; değilse 1 → Düşük, 2 → Orta, ≥3 → Yüksek', () => {
-    expect(touchReliability(1, false)).toBe('Düşük')
-    expect(touchReliability(2, false)).toBe('Orta')
-    expect(touchReliability(3, false)).toBe('Yüksek')
-    expect(touchReliability(7, false)).toBe('Yüksek')
-    expect(touchReliability(1, true)).toBe('Yüksek')
-    expect(touchReliability(2, true)).toBe('Yüksek')
-  })
-})
-
-describe('touchReliabilityReason', () => {
-  it('retestte kırılım yönü, değilse dokunma sayısı', () => {
-    expect(touchReliabilityReason(2, true, 'from_below')).toBe('seviye aşağı kırıldı, şimdi aşağıdan geri test ediliyor')
-    expect(touchReliabilityReason(2, true, 'from_above')).toBe('seviye yukarı kırıldı, şimdi yukarıdan geri test ediliyor')
-    expect(touchReliabilityReason(1, false, 'from_above')).toBe('son 24 saatte ilk dokunma, seviye henüz sınanmadı')
-    expect(touchReliabilityReason(2, false, 'from_above')).toBe('son 24 saatte 2. dokunma')
-    expect(touchReliabilityReason(4, false, 'from_below')).toBe('son 24 saatte 4. dokunma, seviye sık sınanıyor ve zayıflıyor')
-  })
 })

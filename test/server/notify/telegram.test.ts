@@ -643,7 +643,7 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     expect(sends()).toHaveLength(1)
     const p = sends()[0]!.payload
     expect(p.chat_id).toBe(OWNER)
-    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL) — 1. dokunma. Üstte: 95.000,0\n➡️ Long düşün · Güven: Düşük (son 24 saatte ilk dokunma, seviye henüz sınanmadı)')
+    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL) — 1. dokunma. Üstte: 95.000,0')
     expect(p.disable_notification).toBeFalsy()
     expect(p.reply_markup).toBeUndefined()
   })
@@ -657,7 +657,7 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     clock += 10_000
     bus.emit('alert:new', a)
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
-    expect(sends()[0]!.payload.text.split('\n')[2]).toBe('💲 Şu an: 94.100,0 · bölgenin 100,0 altında (%0,11)')
+    expect(sends()[0]!.payload.text.split('\n')[1]).toBe('💲 Şu an: 94.100,0 · bölgenin 100,0 altında (%0,11)')
 
     const b = addAlert({ ts: ALERT_TS + 2 * MIN })
     clock = ALERT_TS + 3 * MIN + 10_000 // son ticker ~2 dk önce
