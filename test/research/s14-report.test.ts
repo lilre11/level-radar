@@ -423,7 +423,7 @@ describe('K1: Reality Check ailesi (rc)', () => {
   function family(root: string): Record<string, number[]> {
     const rng = makeRng(42)
     const spec: [string, string, string, number][] = [
-      ['eskiA', 'p1', '2021-12-01', 0.0004], ['eskiA', 'p2', '2021-12-01', 0], ['eskiB', 'q1', '2022-02-01', 0.0002],
+      ['eskiA', 'p1', '2021-12-01', 0.0004], ['eskiA', 'p2', '2021-12-01', 0], ['eskiB', 'q1-skip0.05', '2022-02-01', 0.0002],
       ['s14-div', 'S14-01', '2020-09-01', 0.0001], ['s14-div', 'S14-02', '2020-09-01', 0.0008], ['s14-div', 'S14-03', '2020-09-01', -1],
     ]
     const series: Record<string, number[]> = {}
@@ -445,7 +445,7 @@ describe('K1: Reality Check ailesi (rc)', () => {
   it('loadFamily yalnızca <id>.trainval.<d0|d1>.json; aile sayıları beklenenden farklıysa hata (--force ile geçer)', () => {
     const root = tmp()
     family(root)
-    expect(loadFamily(root, 'd0').map((s) => s.key)).toEqual(['eskiA/p1', 'eskiA/p2', 'eskiB/q1', 's14-div/S14-01', 's14-div/S14-02', 's14-div/S14-03'])
+    expect(loadFamily(root, 'd0').map((s) => s.key)).toEqual(['eskiA/p1', 'eskiA/p2', 'eskiB/q1-skip0.05', 's14-div/S14-01', 's14-div/S14-02', 's14-div/S14-03'])
     expect(loadFamily(root, 'd1')).toHaveLength(6)
     const o = { vkey: 's14-div/S14-02', draws: 100, block: 20, seed: 20261205, force: false, exclude: [], expected: { eski: 3, 's14-div': 3 } }
     expect(() => computeRc(root, { ...o, expected: { eski: 46, 's14-div': 12 } })).toThrow(/aile sayıları/)
@@ -466,8 +466,8 @@ describe('K1: Reality Check ailesi (rc)', () => {
     expect(r.K).toBe(5)
     expect(r.vstar).toBe('S14-02')
     // Aynı pencere dilimiyle doğrudan hesap
-    const keys = ['eskiA/p1', 'eskiA/p2', 'eskiB/q1', 's14-div/S14-01', 's14-div/S14-02']
-    const cut = (k: string): number[] => { const ds = dates(k.startsWith('s14') ? '2020-09-01' : k === 'eskiB/q1' ? '2022-02-01' : '2021-12-01', '2025-12-31'); const i0 = ds.indexOf('2022-02-01'); return series[k].slice(i0) }
+    const keys = ['eskiA/p1', 'eskiA/p2', 'eskiB/q1-skip0.05', 's14-div/S14-01', 's14-div/S14-02']
+    const cut = (k: string): number[] => { const ds = dates(k.startsWith('s14') ? '2020-09-01' : k === 'eskiB/q1-skip0.05' ? '2022-02-01' : '2021-12-01', '2025-12-31'); const i0 = ds.indexOf('2022-02-01'); return series[k].slice(i0) }
     const direct = studentizedRealityCheck(keys.map(cut), { reps: 200, meanBlock: 20, seed: 20261205 })
     expect(r.studentized.c95).toBeCloseTo(direct.c95, 12)
     expect(r.studentized.T).toBeCloseTo(direct.stats[4], 12)

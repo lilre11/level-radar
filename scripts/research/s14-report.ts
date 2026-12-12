@@ -623,9 +623,10 @@ export const RC_EXPECTED: Record<string, number> = { eski: 46, 's8-breakout': 12
 
 export interface RcSeries { key: string; family: string; dates: string[]; daily: number[] }
 
-/** `<root>/<dizin>/<id>.trainval.<d0|d1>.json` (kimlikte nokta yok: .shift/.slip/.k7/.indep/.candidates/.bench dışarıda). */
+/** `<root>/<dizin>/<id>.trainval.<d0|d1>.json`. Kimlikte nokta olabilir (s1-1d `DC-1D-20-flip0.05`); ek dosyalar (.shift/.slip/
+ * .k7/.indep/.candidates/.bench/.reverse=1) gecikmeden sonra ek taşıdığı için dışarıda kalır. */
 export function loadFamily(root: string, delay: 'd0' | 'd1'): RcSeries[] {
-  const re = new RegExp(`^([^.]+)\\.trainval\\.${delay}\\.json$`)
+  const re = new RegExp(`^(.+)\\.trainval\\.${delay}\\.json$`)
   const out: RcSeries[] = []
   for (const d of readdirSync(root, { withFileTypes: true }).filter((e) => e.isDirectory()).map((e) => e.name).sort()) {
     for (const f of readdirSync(join(root, d)).sort()) {
