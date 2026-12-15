@@ -1,5 +1,12 @@
 # Seviye Radar
 
+> **Durum: kapatıldı (2026-12-15).** Proje canlı kullanımdan ve aktif araştırmadan kaldırıldı; gelir hedefiyle
+> çalıştırılmamalıdır. Sunucu durduruldu, yerel `.env` silindi; veri ve belgeler korunuyor. Kapanış gerekçesi ve
+> yapılacaklar: [docs/kapanis.md](docs/kapanis.md).
+>
+> **Portfolio / case study (English):** [PORTFOLIO.md](PORTFOLIO.md) — problem, architecture, S15 research results
+> and why the project was closed.
+
 OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Varsayılanda işlem sinyali üretmez; bunun yerine kapanan 1 dakikalık mumun aralığı herhangi bir seviye bölgesine (tek seviyeler dahil) dokunduğunda "seviye dokunma alarmı" verir (her alarma sabit kurallı bir işlem planı yazılır; kenarı kanıtlanmamış bir ileri testtir) ve isteğe bağlı olarak Telegram'a gönderir. Eski işlem sinyalleri (tepki/CRT/kırılım) geriye dönük testlerde doğrulamayı geçmediği için kapalıdır. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
 
 ## Gereksinimler

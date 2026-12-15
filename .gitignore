@@ -2,9 +2,15 @@ node_modules/
 dist/
 data/*.db*
 data/logs/
+data/research/
 .env
 .playwright-mcp/
 .impeccable/
+.remember/
+.superpowers/
+.kilo/
+.kilocode/
+hdr.txt
 .env.*
 !.env.example
 *.pem

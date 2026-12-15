@@ -1,0 +1,3508 @@
+{
+  "generatedAt": "2026-12-15T13:42:14.395Z",
+  "prereg": "docs/research/2026-12-15-s15-on-kayit.md",
+  "meta": {
+    "variants": [
+      "H0",
+      "H1",
+      "H2",
+      "H3",
+      "H4",
+      "H5",
+      "H6",
+      "H7",
+      "H8",
+      "H9",
+      "H10"
+    ],
+    "splitTs": 1784160000000,
+    "evalFrom": 1761696000000,
+    "evalTo": 1797338700000,
+    "bootstrapB": 2000,
+    "bootstrapSeed": 20261215,
+    "files": [
+      {
+        "symbol": "BTC-USDT-SWAP",
+        "alertCount": 6404,
+        "cache": true,
+        "durationSec": 2510.35,
+        "actualLastTs": 1797341880000
+      },
+      {
+        "symbol": "ETH-USDT-SWAP",
+        "alertCount": 7016,
+        "cache": true,
+        "durationSec": 2438.248,
+        "actualLastTs": 1797341760000
+      }
+    ],
+    "candidateRule": "holdout.resolved >= 100 && avgNetR > 0 && bootstrap.lower > 0",
+    "candidates": []
+  },
+  "results": {
+    "H0": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 5479,
+          "open": 0,
+          "skipped": 2670,
+          "skipReasons": {
+            "no-plan": 2670
+          },
+          "winRate": 0.6645373243292572,
+          "avgNetR": -0.05217108439008759,
+          "sumNetR": -285.8453713732899,
+          "medianNetR": 0.4311048466864309,
+          "avgGrossR": -0.0034809668555359735,
+          "avgFeeR": 0.04869011753455073,
+          "avgFundingR": 0,
+          "avgHoldMin": 2332.4608505201677,
+          "exitCounts": {
+            "tp": 3641,
+            "sl": 1838,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 299.9039037421417,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.07528854755237563,
+            "upper": -0.0298937621304747
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 3257,
+          "open": 28,
+          "skipped": 1986,
+          "skipReasons": {
+            "no-plan": 1986
+          },
+          "winRate": 0.6776174393613755,
+          "avgNetR": -0.03473377873673993,
+          "sumNetR": -113.12791734556197,
+          "medianNetR": 0.42807848329647913,
+          "avgGrossR": 0.016073489596732903,
+          "avgFeeR": 0.05113674309764706,
+          "avgFundingR": -0.00032947476417433846,
+          "avgHoldMin": 2143.727970525023,
+          "exitCounts": {
+            "tp": 2207,
+            "sl": 1050,
+            "time": 0,
+            "open": 28
+          },
+          "maxDrawdownR": 121.65625561225,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06599704794442106,
+            "upper": -0.0029130814818415533
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 8736,
+          "open": 28,
+          "skipped": 4656,
+          "skipReasons": {
+            "no-plan": 4656
+          },
+          "winRate": 0.6694139194139194,
+          "avgNetR": -0.045670019313053124,
+          "sumNetR": -398.9732887188321,
+          "medianNetR": 0.4298625417123175,
+          "avgGrossR": 0.0038094251619823264,
+          "avgFeeR": 0.049602280934162316,
+          "avgFundingR": -0.00012283645912497944,
+          "avgHoldMin": 2262.096497252747,
+          "exitCounts": {
+            "tp": 5848,
+            "sl": 2888,
+            "time": 0,
+            "open": 28
+          },
+          "maxDrawdownR": 417.57263472871523,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06429673594615477,
+            "upper": -0.026955007765826832
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 2454,
+            "open": 0,
+            "skipped": 1484,
+            "skipReasons": {
+              "no-plan": 1484
+            },
+            "winRate": 0.6442542787286064,
+            "avgNetR": -0.08395358535030205,
+            "sumNetR": -206.02209844964122,
+            "medianNetR": 0.4277923091615631,
+            "avgGrossR": -0.03372708559282054,
+            "avgFeeR": 0.05022649975748083,
+            "avgFundingR": 0,
+            "avgHoldMin": 2678.373675631622,
+            "exitCounts": {
+              "tp": 1581,
+              "sl": 873,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 218.0469175470746,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11769739370740191,
+              "upper": -0.05065936073508244
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1435,
+            "open": 15,
+            "skipped": 1016,
+            "skipReasons": {
+              "no-plan": 1016
+            },
+            "winRate": 0.6613240418118467,
+            "avgNetR": -0.059377444745718155,
+            "sumNetR": -85.20663321010555,
+            "medianNetR": 0.4266702429609465,
+            "avgGrossR": -0.008171267184386063,
+            "avgFeeR": 0.05196883347641423,
+            "avgFundingR": -0.0007626559150819694,
+            "avgHoldMin": 2716.784668989547,
+            "exitCounts": {
+              "tp": 949,
+              "sl": 486,
+              "time": 0,
+              "open": 15
+            },
+            "maxDrawdownR": 95.03322572302082,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.10799262898466892,
+              "upper": -0.012331731554530878
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3889,
+            "open": 15,
+            "skipped": 2500,
+            "skipReasons": {
+              "no-plan": 2500
+            },
+            "winRate": 0.6505528413473901,
+            "avgNetR": -0.0748852485625473,
+            "sumNetR": -291.2287316597465,
+            "medianNetR": 0.4274392240905429,
+            "avgGrossR": -0.024297258023753016,
+            "avgFeeR": 0.05086940253111663,
+            "avgFundingR": -0.0002814119923226089,
+            "avgHoldMin": 2692.5469272306505,
+            "exitCounts": {
+              "tp": 2530,
+              "sl": 1359,
+              "time": 0,
+              "open": 15
+            },
+            "maxDrawdownR": 305.04773696566997,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.1039041348981433,
+              "upper": -0.04579162082116708
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 3025,
+            "open": 0,
+            "skipped": 1186,
+            "skipReasons": {
+              "no-plan": 1186
+            },
+            "winRate": 0.6809917355371901,
+            "avgNetR": -0.026387858817733797,
+            "sumNetR": -79.82327292364474,
+            "medianNetR": 0.433856162484404,
+            "avgGrossR": 0.021055884510181797,
+            "avgFeeR": 0.04744374332791605,
+            "avgFundingR": 0,
+            "avgHoldMin": 2051.842644628099,
+            "exitCounts": {
+              "tp": 2060,
+              "sl": 965,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 90.57716310434058,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05450055094477076,
+              "upper": 0.0005742722573212917
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1822,
+            "open": 13,
+            "skipped": 970,
+            "skipReasons": {
+              "no-plan": 970
+            },
+            "winRate": 0.6904500548847421,
+            "avgNetR": -0.015324524772478242,
+            "sumNetR": -27.921284135455355,
+            "medianNetR": 0.42912361965163304,
+            "avgGrossR": 0.03516856422950227,
+            "avgFeeR": 0.050481392003502636,
+            "avgFundingR": 0.000011696998477941535,
+            "avgHoldMin": 1692.390779363337,
+            "exitCounts": {
+              "tp": 1258,
+              "sl": 564,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 48.69436969228759,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.04759955083707799,
+              "upper": 0.01649027232061684
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 4847,
+            "open": 13,
+            "skipped": 2156,
+            "skipReasons": {
+              "no-plan": 2156
+            },
+            "winRate": 0.6845471425624098,
+            "avgNetR": -0.022229122562224406,
+            "sumNetR": -107.7445570591017,
+            "medianNetR": 0.4317946064139708,
+            "avgGrossR": 0.02636087779439924,
+            "avgFeeR": 0.04858560342424759,
+            "avgFundingR": 0.000004396932376069626,
+            "avgHoldMin": 1916.7237466474107,
+            "exitCounts": {
+              "tp": 3318,
+              "sl": 1529,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 136.23351431426087,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.04266634451324075,
+              "upper": -0.0012950757949129169
+            }
+          }
+        }
+      }
+    },
+    "H1": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 4154,
+          "open": 0,
+          "skipped": 3995,
+          "skipReasons": {
+            "no-plan": 2670,
+            "entry-beyond-sl": 1325
+          },
+          "winRate": 0.091478093403948,
+          "avgNetR": -4.465613684731889,
+          "sumNetR": -18550.159246376268,
+          "medianNetR": -2.207509922818512,
+          "avgGrossR": 0.3659558831615075,
+          "avgFeeR": 4.831569567893364,
+          "avgFundingR": 0,
+          "avgHoldMin": 45.9908521906596,
+          "exitCounts": {
+            "tp": 380,
+            "sl": 3774,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 18555.51028158247,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -6.531612009425698,
+            "upper": -3.0100160365024036
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 2516,
+          "open": 1,
+          "skipped": 2754,
+          "skipReasons": {
+            "no-plan": 1986,
+            "entry-beyond-sl": 768
+          },
+          "winRate": 0.0910174880763116,
+          "avgNetR": -3.4538187487978735,
+          "sumNetR": -8689.80797197545,
+          "medianNetR": -2.3059042028023677,
+          "avgGrossR": 0.975508670293469,
+          "avgFeeR": 4.42912792275589,
+          "avgFundingR": 0.00019949633545542468,
+          "avgHoldMin": 53.631160572337045,
+          "exitCounts": {
+            "tp": 229,
+            "sl": 2287,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 8689.807971975473,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -5.06550853027954,
+            "upper": -1.6307758324227875
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 6670,
+          "open": 1,
+          "skipped": 6749,
+          "skipReasons": {
+            "no-plan": 4656,
+            "entry-beyond-sl": 2093
+          },
+          "winRate": 0.09130434782608696,
+          "avgNetR": -4.083953106199654,
+          "sumNetR": -27239.96721835169,
+          "medianNetR": -2.2380667759610953,
+          "avgGrossR": 0.5958861398967433,
+          "avgFeeR": 4.679763993805518,
+          "avgFundingR": 0.00007525229085544955,
+          "avgHoldMin": 48.87286356821589,
+          "exitCounts": {
+            "tp": 609,
+            "sl": 6061,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 27245.318253557947,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -5.477375774395202,
+            "upper": -2.9164589294889716
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 1952,
+            "open": 0,
+            "skipped": 1986,
+            "skipReasons": {
+              "no-plan": 1484,
+              "entry-beyond-sl": 502
+            },
+            "winRate": 0.07889344262295082,
+            "avgNetR": -5.30868742913004,
+            "sumNetR": -10362.557861661839,
+            "medianNetR": -2.3168731687752215,
+            "avgGrossR": 0.34588439616520206,
+            "avgFeeR": 5.654571825295225,
+            "avgFundingR": 0,
+            "avgHoldMin": 44.84733606557377,
+            "exitCounts": {
+              "tp": 154,
+              "sl": 1798,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 10399.796340311095,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -9.43508055641394,
+              "upper": -2.6832211629430165
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1153,
+            "open": 1,
+            "skipped": 1312,
+            "skipReasons": {
+              "no-plan": 1016,
+              "entry-beyond-sl": 296
+            },
+            "winRate": 0.09019947961838681,
+            "avgNetR": -4.5069949551845205,
+            "sumNetR": -5196.5651833277525,
+            "medianNetR": -2.374315280967508,
+            "avgGrossR": 0.3183686005646048,
+            "avgFeeR": 4.825437801284196,
+            "avgFundingR": -0.00007424553506447488,
+            "avgHoldMin": 66.99392888117953,
+            "exitCounts": {
+              "tp": 104,
+              "sl": 1049,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 5196.565183327757,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -6.106602527095302,
+              "upper": -2.959228798847784
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3105,
+            "open": 1,
+            "skipped": 3298,
+            "skipReasons": {
+              "no-plan": 2500,
+              "entry-beyond-sl": 798
+            },
+            "winRate": 0.08309178743961353,
+            "avgNetR": -5.010989708531277,
+            "sumNetR": -15559.123044989614,
+            "medianNetR": -2.344035981569289,
+            "avgGrossR": 0.33566677544781554,
+            "avgFeeR": 5.346684054060207,
+            "avgFundingR": -0.000027570081136663298,
+            "avgHoldMin": 53.07117552334944,
+            "exitCounts": {
+              "tp": 258,
+              "sl": 2847,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 15596.361523638841,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -7.569492665739905,
+              "upper": -3.2487857853703166
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 2202,
+            "open": 0,
+            "skipped": 2009,
+            "skipReasons": {
+              "no-plan": 1186,
+              "entry-beyond-sl": 823
+            },
+            "winRate": 0.10263396911898275,
+            "avgNetR": -3.7182567596341105,
+            "sumNetR": -8187.601384714311,
+            "medianNetR": -2.120888788665075,
+            "avgGrossR": 0.3837485909802125,
+            "avgFeeR": 4.10200535061434,
+            "avgFundingR": 0,
+            "avgHoldMin": 47.00454132606721,
+            "exitCounts": {
+              "tp": 226,
+              "sl": 1976,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 8187.601384714349,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -5.133873155024816,
+              "upper": -2.6544263347486208
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1363,
+            "open": 0,
+            "skipped": 1442,
+            "skipReasons": {
+              "entry-beyond-sl": 472,
+              "no-plan": 970
+            },
+            "winRate": 0.09170946441672781,
+            "avgNetR": -2.5629074017958207,
+            "sumNetR": -3493.2427886477035,
+            "medianNetR": -2.2261755836576698,
+            "avgGrossR": 1.5314019207684375,
+            "avgFeeR": 4.093878260288452,
+            "avgFundingR": 0.0004310622758145182,
+            "avgHoldMin": 42.327219369038886,
+            "exitCounts": {
+              "tp": 125,
+              "sl": 1238,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 3493.242788647716,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -4.968040127443783,
+              "upper": 0.39723307994908547
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 3565,
+            "open": 0,
+            "skipped": 3451,
+            "skipReasons": {
+              "no-plan": 2156,
+              "entry-beyond-sl": 1295
+            },
+            "winRate": 0.09845722300140253,
+            "avgNetR": -3.276534129975336,
+            "sumNetR": -11680.844173362073,
+            "medianNetR": -2.166214195103886,
+            "avgGrossR": 0.8225288121587112,
+            "avgFeeR": 4.0988981348740285,
+            "avgFundingR": 0.00016480726000987048,
+            "avgHoldMin": 45.21626928471248,
+            "exitCounts": {
+              "tp": 351,
+              "sl": 3214,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 11680.844173362053,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -4.493460443128532,
+              "upper": -1.9231013698558028
+            }
+          }
+        }
+      }
+    },
+    "H2": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 4121,
+          "open": 0,
+          "skipped": 4028,
+          "skipReasons": {
+            "no-plan": 2670,
+            "rr-filter": 1358
+          },
+          "winRate": 0.08905605435573889,
+          "avgNetR": -3.0059410087431164,
+          "sumNetR": -12387.482897030382,
+          "medianNetR": -2.2146995075482123,
+          "avgGrossR": 0.3733596523048962,
+          "avgFeeR": 3.379300661048002,
+          "avgFundingR": 0,
+          "avgHoldMin": 46.094637223974765,
+          "exitCounts": {
+            "tp": 367,
+            "sl": 3754,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 12392.833932236661,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -3.5876458890487406,
+            "upper": -2.4682310063636326
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 2505,
+          "open": 1,
+          "skipped": 2765,
+          "skipReasons": {
+            "no-plan": 1986,
+            "rr-filter": 779
+          },
+          "winRate": 0.08982035928143713,
+          "avgNetR": -2.9012631799672377,
+          "sumNetR": -7267.664265817931,
+          "medianNetR": -2.3091689250980014,
+          "avgGrossR": 0.984609607316791,
+          "avgFeeR": 3.885673710712836,
+          "avgFundingR": 0.0001990765712010285,
+          "avgHoldMin": 53.7189620758483,
+          "exitCounts": {
+            "tp": 225,
+            "sl": 2280,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 7267.664265817956,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -4.168139239150655,
+            "upper": -1.139283628888833
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 6626,
+          "open": 1,
+          "skipped": 6793,
+          "skipReasons": {
+            "no-plan": 4656,
+            "rr-filter": 2137
+          },
+          "winRate": 0.08934500452761847,
+          "avgNetR": -2.9663669125940904,
+          "sumNetR": -19655.147162848443,
+          "medianNetR": -2.245341738619195,
+          "avgGrossR": 0.6044464523810816,
+          "avgFeeR": 3.5707381028545684,
+          "avgFundingR": 0.00007526212056422825,
+          "avgHoldMin": 48.97706006640507,
+          "exitCounts": {
+            "tp": 592,
+            "sl": 6034,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 19660.4981980546,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -3.600063215357178,
+            "upper": -2.2024654447601417
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 1942,
+            "open": 0,
+            "skipped": 1996,
+            "skipReasons": {
+              "no-plan": 1484,
+              "rr-filter": 512
+            },
+            "winRate": 0.07672502574665294,
+            "avgNetR": -3.1615992714175754,
+            "sumNetR": -6139.825785092931,
+            "medianNetR": -2.3215121442061113,
+            "avgGrossR": 0.35039258560921765,
+            "avgFeeR": 3.511991857026804,
+            "avgFundingR": 0,
+            "avgHoldMin": 44.877445932028834,
+            "exitCounts": {
+              "tp": 149,
+              "sl": 1793,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 6177.064263742242,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -4.197222850214356,
+              "upper": -2.1806411730792905
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1149,
+            "open": 1,
+            "skipped": 1316,
+            "skipReasons": {
+              "no-plan": 1016,
+              "rr-filter": 300
+            },
+            "winRate": 0.09051348999129678,
+            "avgNetR": -4.518592824180877,
+            "sumNetR": -5191.863154983828,
+            "medianNetR": -2.3795360910310066,
+            "avgGrossR": 0.3229591205681229,
+            "avgFeeR": 4.841626448754167,
+            "avgFundingR": -0.00007450400516043476,
+            "avgHoldMin": 67.14534377719757,
+            "exitCounts": {
+              "tp": 104,
+              "sl": 1045,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 5191.863154983832,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -6.13340641316032,
+              "upper": -2.9627861042195622
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3091,
+            "open": 1,
+            "skipped": 3312,
+            "skipReasons": {
+              "no-plan": 2500,
+              "rr-filter": 812
+            },
+            "winRate": 0.08185053380782918,
+            "avgNetR": -3.666026832765059,
+            "sumNetR": -11331.688940076798,
+            "medianNetR": -2.3485825685907376,
+            "avgGrossR": 0.34019489834547956,
+            "avgFeeR": 4.00624942606424,
+            "avgFundingR": -0.00002769495371379474,
+            "avgHoldMin": 53.15496603041087,
+            "exitCounts": {
+              "tp": 253,
+              "sl": 2838,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 11368.927418726067,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -4.534035426136729,
+              "upper": -2.8226245617732593
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 2179,
+            "open": 0,
+            "skipped": 2032,
+            "skipReasons": {
+              "no-plan": 1186,
+              "rr-filter": 846
+            },
+            "winRate": 0.10004589261128959,
+            "avgNetR": -2.8672129930873638,
+            "sumNetR": -6247.657111937366,
+            "medianNetR": -2.1308982473721247,
+            "avgGrossR": 0.393828694766121,
+            "avgFeeR": 3.2610416878534916,
+            "avgFundingR": 0,
+            "avgHoldMin": 47.17944011014227,
+            "exitCounts": {
+              "tp": 218,
+              "sl": 1961,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 6247.657111937387,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -3.54418880118732,
+              "upper": -2.2350201440503845
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1356,
+            "open": 0,
+            "skipped": 1449,
+            "skipReasons": {
+              "rr-filter": 479,
+              "no-plan": 970
+            },
+            "winRate": 0.08923303834808259,
+            "avgNetR": -1.5308267779012696,
+            "sumNetR": -2075.8011108341216,
+            "medianNetR": -2.2263171719026627,
+            "avgGrossR": 1.545255926840553,
+            "avgFeeR": 3.075651811000832,
+            "avgFundingR": 0.00043089374099403844,
+            "avgHoldMin": 42.342182890855455,
+            "exitCounts": {
+              "tp": 121,
+              "sl": 1235,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 2075.8011108341284,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -3.1620164112371207,
+              "upper": 1.0055404828675616
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 3535,
+            "open": 0,
+            "skipped": 3481,
+            "skipReasons": {
+              "no-plan": 2156,
+              "rr-filter": 1325
+            },
+            "winRate": 0.0958981612446959,
+            "avgNetR": -2.354585070090935,
+            "sumNetR": -8323.458222771455,
+            "medianNetR": -2.1759086944857553,
+            "avgGrossR": 0.8355077122181513,
+            "avgFeeR": 3.189927494639285,
+            "avgFundingR": 0.00016528766981270613,
+            "avgHoldMin": 45.323903818953326,
+            "exitCounts": {
+              "tp": 339,
+              "sl": 3196,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 8323.458222771505,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -3.1569447592647104,
+              "upper": -1.223291638369653
+            }
+          }
+        }
+      }
+    },
+    "H3": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 5479,
+          "open": 0,
+          "skipped": 2670,
+          "skipReasons": {
+            "no-plan": 2670
+          },
+          "winRate": 0.47107136338747946,
+          "avgNetR": -0.05081456440000126,
+          "sumNetR": -278.4129983476069,
+          "medianNetR": -0.021959795221848225,
+          "avgGrossR": -0.0021205897597966227,
+          "avgFeeR": 0.048693974640204626,
+          "avgFundingR": 0,
+          "avgHoldMin": 185.96313195838655,
+          "exitCounts": {
+            "tp": 1520,
+            "sl": 454,
+            "time": 3505,
+            "open": 0
+          },
+          "maxDrawdownR": 281.50841171990976,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06459414814889314,
+            "upper": -0.03772594294361929
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 3280,
+          "open": 5,
+          "skipped": 1986,
+          "skipReasons": {
+            "no-plan": 1986
+          },
+          "winRate": 0.4814024390243902,
+          "avgNetR": -0.035141001778527726,
+          "sumNetR": -115.26248583357093,
+          "medianNetR": -0.01377676056952817,
+          "avgGrossR": 0.01564251107793624,
+          "avgFeeR": 0.050815775813676654,
+          "avgFundingR": -0.00003226295721265495,
+          "avgHoldMin": 189.44146341463414,
+          "exitCounts": {
+            "tp": 927,
+            "sl": 227,
+            "time": 2126,
+            "open": 5
+          },
+          "maxDrawdownR": 120.30633555282716,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.051837588427795886,
+            "upper": -0.018586338632461317
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 8759,
+          "open": 5,
+          "skipped": 4656,
+          "skipReasons": {
+            "no-plan": 4656
+          },
+          "winRate": 0.4749400616508734,
+          "avgNetR": -0.044945254501790134,
+          "sumNetR": -393.6754841811798,
+          "medianNetR": -0.019305175176883436,
+          "avgGrossR": 0.004531193634171179,
+          "avgFeeR": 0.04948852970916092,
+          "avgFundingR": -0.00001208157319985252,
+          "avgHoldMin": 187.26566959698596,
+          "exitCounts": {
+            "tp": 2447,
+            "sl": 681,
+            "time": 5631,
+            "open": 5
+          },
+          "maxDrawdownR": 399.3447103671098,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.05551950661998049,
+            "upper": -0.03453065707061643
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 2454,
+            "open": 0,
+            "skipped": 1484,
+            "skipReasons": {
+              "no-plan": 1484
+            },
+            "winRate": 0.44987775061124696,
+            "avgNetR": -0.06241715331532093,
+            "sumNetR": -153.17169423579756,
+            "medianNetR": -0.032301494059153696,
+            "avgGrossR": -0.012185096234878012,
+            "avgFeeR": 0.05023205708044305,
+            "avgFundingR": 0,
+            "avgHoldMin": 195.9441727791361,
+            "exitCounts": {
+              "tp": 582,
+              "sl": 171,
+              "time": 1701,
+              "open": 0
+            },
+            "maxDrawdownR": 154.54027679118207,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.07995296980314508,
+              "upper": -0.045038343536392245
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1447,
+            "open": 3,
+            "skipped": 1016,
+            "skipReasons": {
+              "no-plan": 1016
+            },
+            "winRate": 0.4512785072563925,
+            "avgNetR": -0.04166009330658767,
+            "sumNetR": -60.28215501463236,
+            "medianNetR": -0.030135206751067536,
+            "avgGrossR": 0.009867307166643382,
+            "avgFeeR": 0.0515889516962638,
+            "avgFundingR": -0.00006155122303290949,
+            "avgHoldMin": 199.0276434001382,
+            "exitCounts": {
+              "tp": 340,
+              "sl": 71,
+              "time": 1036,
+              "open": 3
+            },
+            "maxDrawdownR": 62.90347211478071,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.06601533856703054,
+              "upper": -0.019508661505638923
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3901,
+            "open": 3,
+            "skipped": 2500,
+            "skipReasons": {
+              "no-plan": 2500
+            },
+            "winRate": 0.4503973340169187,
+            "avgNetR": -0.05471772603189668,
+            "sumNetR": -213.45384925042896,
+            "medianNetR": -0.030842756741822644,
+            "avgGrossR": -0.004005186539414935,
+            "avgFeeR": 0.05073537072030273,
+            "avgFundingR": -0.000022831227820717775,
+            "avgHoldMin": 197.0879261727762,
+            "exitCounts": {
+              "tp": 922,
+              "sl": 242,
+              "time": 2737,
+              "open": 3
+            },
+            "maxDrawdownR": 216.52022457517396,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.06903565441276652,
+              "upper": -0.04032306984995147
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 3025,
+            "open": 0,
+            "skipped": 1186,
+            "skipReasons": {
+              "no-plan": 1186
+            },
+            "winRate": 0.48826446280991737,
+            "avgNetR": -0.041402084003903536,
+            "sumNetR": -125.24130411180819,
+            "medianNetR": -0.01156102223564407,
+            "avgGrossR": 0.006044137145938853,
+            "avgFeeR": 0.047446221149842795,
+            "avgFundingR": 0,
+            "avgHoldMin": 177.86611570247933,
+            "exitCounts": {
+              "tp": 938,
+              "sl": 283,
+              "time": 1804,
+              "open": 0
+            },
+            "maxDrawdownR": 130.58865173818415,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05683833484552388,
+              "upper": -0.02635923186636957
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1833,
+            "open": 2,
+            "skipped": 970,
+            "skipReasons": {
+              "no-plan": 970
+            },
+            "winRate": 0.5051827605019095,
+            "avgNetR": -0.029994724942137767,
+            "sumNetR": -54.980330818938526,
+            "medianNetR": 0.004279335179161544,
+            "avgGrossR": 0.020201550935896324,
+            "avgFeeR": 0.050205418202054264,
+            "avgFundingR": -0.000009142324020124486,
+            "avgHoldMin": 181.87397708674305,
+            "exitCounts": {
+              "tp": 587,
+              "sl": 156,
+              "time": 1090,
+              "open": 2
+            },
+            "maxDrawdownR": 60.607257257225505,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05222471392471162,
+              "upper": -0.009249429343374981
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 4858,
+            "open": 2,
+            "skipped": 2156,
+            "skipReasons": {
+              "no-plan": 2156
+            },
+            "winRate": 0.4946480032935364,
+            "avgNetR": -0.037097907560878586,
+            "sumNetR": -180.22163493074817,
+            "medianNetR": -0.0047964996338537985,
+            "avgGrossR": 0.011385952600239377,
+            "avgFeeR": 0.04848730970412514,
+            "avgFundingR": -0.0000034495430071815937,
+            "avgHoldMin": 179.37834499794155,
+            "exitCounts": {
+              "tp": 1525,
+              "sl": 439,
+              "time": 2894,
+              "open": 2
+            },
+            "maxDrawdownR": 187.10210217992758,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.04952439324120454,
+              "upper": -0.024926282874406146
+            }
+          }
+        }
+      }
+    },
+    "H4": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 4288,
+          "open": 0,
+          "skipped": 3861,
+          "skipReasons": {
+            "no-plan": 2670,
+            "no-confirm": 1160,
+            "entry-beyond-tp": 5,
+            "confirm-invalidated": 26
+          },
+          "winRate": 0.6902985074626866,
+          "avgNetR": -0.05374596628403442,
+          "sumNetR": -230.4627034259396,
+          "medianNetR": 0.3563368233085953,
+          "avgGrossR": -0.006901217801440586,
+          "avgFeeR": 0.046844748482592825,
+          "avgFundingR": 0,
+          "avgHoldMin": 2250.842817164179,
+          "exitCounts": {
+            "tp": 2965,
+            "sl": 1323,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 239.61229413891118,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.0782312961765403,
+            "upper": -0.0292377037044632
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 2537,
+          "open": 25,
+          "skipped": 2709,
+          "skipReasons": {
+            "no-confirm": 701,
+            "no-plan": 1986,
+            "confirm-invalidated": 17,
+            "entry-beyond-tp": 5
+          },
+          "winRate": 0.7059519117067402,
+          "avgNetR": -0.03411009886274407,
+          "sumNetR": -86.53732081478171,
+          "medianNetR": 0.3561403956604875,
+          "avgGrossR": 0.01386684529795204,
+          "avgFeeR": 0.04840951945914276,
+          "avgFundingR": -0.0004325752984464715,
+          "avgHoldMin": 2151.6022861647616,
+          "exitCounts": {
+            "tp": 1794,
+            "sl": 743,
+            "time": 0,
+            "open": 25
+          },
+          "maxDrawdownR": 91.84887318258554,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06932382446169068,
+            "upper": 0.0021084381856115945
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 6825,
+          "open": 25,
+          "skipped": 6570,
+          "skipReasons": {
+            "no-plan": 4656,
+            "no-confirm": 1861,
+            "entry-beyond-tp": 10,
+            "confirm-invalidated": 43
+          },
+          "winRate": 0.6961172161172161,
+          "avgNetR": -0.04644688999864108,
+          "sumNetR": -317.00002424072534,
+          "medianNetR": 0.3563151363318563,
+          "avgGrossR": 0.0008187200862017445,
+          "avgFeeR": 0.04742640767197126,
+          "avgFundingR": -0.0001607975871294796,
+          "avgHoldMin": 2213.952967032967,
+          "exitCounts": {
+            "tp": 4759,
+            "sl": 2066,
+            "time": 0,
+            "open": 25
+          },
+          "maxDrawdownR": 329.83679010368286,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06742607783984621,
+            "upper": -0.02617666138292825
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 1931,
+            "open": 0,
+            "skipped": 2007,
+            "skipReasons": {
+              "no-plan": 1484,
+              "no-confirm": 516,
+              "entry-beyond-tp": 2,
+              "confirm-invalidated": 5
+            },
+            "winRate": 0.6675297773174521,
+            "avgNetR": -0.0840197581085836,
+            "sumNetR": -162.24215290767492,
+            "medianNetR": 0.3563151363318563,
+            "avgGrossR": -0.03547609949375246,
+            "avgFeeR": 0.048543658614830634,
+            "avgFundingR": 0,
+            "avgHoldMin": 2528.352667011911,
+            "exitCounts": {
+              "tp": 1291,
+              "sl": 640,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 170.55868519773617,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.12058125371791224,
+              "upper": -0.04627789909136792
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1115,
+            "open": 14,
+            "skipped": 1337,
+            "skipReasons": {
+              "no-confirm": 316,
+              "no-plan": 1016,
+              "confirm-invalidated": 4,
+              "entry-beyond-tp": 1
+            },
+            "winRate": 0.683408071748879,
+            "avgNetR": -0.06273524271260213,
+            "sumNetR": -69.94979562455137,
+            "medianNetR": 0.35750977636563486,
+            "avgGrossR": -0.014101654857630921,
+            "avgFeeR": 0.04955671355278443,
+            "avgFundingR": -0.0009231256978133217,
+            "avgHoldMin": 2738.060986547085,
+            "exitCounts": {
+              "tp": 762,
+              "sl": 353,
+              "time": 0,
+              "open": 14
+            },
+            "maxDrawdownR": 74.26922030636082,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11518061520835517,
+              "upper": -0.01159773281289521
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3046,
+            "open": 14,
+            "skipped": 3344,
+            "skipReasons": {
+              "no-plan": 2500,
+              "no-confirm": 832,
+              "entry-beyond-tp": 3,
+              "confirm-invalidated": 9
+            },
+            "winRate": 0.6733420879842417,
+            "avgNetR": -0.07622847949186656,
+            "sumNetR": -232.19194853222555,
+            "medianNetR": 0.35636329514829546,
+            "avgGrossR": -0.027651901933254966,
+            "avgFeeR": 0.04891449126611704,
+            "avgFundingR": -0.000337913707505533,
+            "avgHoldMin": 2605.1172028890346,
+            "exitCounts": {
+              "tp": 2053,
+              "sl": 993,
+              "time": 0,
+              "open": 14
+            },
+            "maxDrawdownR": 241.5437860099357,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.10840833869304897,
+              "upper": -0.04441975661967003
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 2357,
+            "open": 0,
+            "skipped": 1854,
+            "skipReasons": {
+              "no-confirm": 644,
+              "no-plan": 1186,
+              "confirm-invalidated": 21,
+              "entry-beyond-tp": 3
+            },
+            "winRate": 0.7089520577004667,
+            "avgNetR": -0.02894380590507412,
+            "sumNetR": -68.2205505182597,
+            "medianNetR": 0.3572134937804153,
+            "avgGrossR": 0.016509090449664244,
+            "avgFeeR": 0.04545289635473928,
+            "avgFundingR": 0,
+            "avgHoldMin": 2023.489605430632,
+            "exitCounts": {
+              "tp": 1674,
+              "sl": 683,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 74.00900759057879,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.06073697469530933,
+              "upper": 0.0006465830364128975
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1422,
+            "open": 11,
+            "skipped": 1372,
+            "skipReasons": {
+              "no-confirm": 385,
+              "no-plan": 970,
+              "confirm-invalidated": 13,
+              "entry-beyond-tp": 4
+            },
+            "winRate": 0.7236286919831224,
+            "avgNetR": -0.011664926294114728,
+            "sumNetR": -16.587525190231144,
+            "medianNetR": 0.3561093450423919,
+            "avgGrossR": 0.03579713902050826,
+            "avgFeeR": 0.047509996664198716,
+            "avgFundingR": -0.00004793134957584177,
+            "avgHoldMin": 1691.7559774964839,
+            "exitCounts": {
+              "tp": 1032,
+              "sl": 390,
+              "time": 0,
+              "open": 11
+            },
+            "maxDrawdownR": 32.15219644508758,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.04579700567264937,
+              "upper": 0.02359143962273519
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 3779,
+            "open": 11,
+            "skipped": 3226,
+            "skipReasons": {
+              "no-confirm": 1029,
+              "no-plan": 2156,
+              "confirm-invalidated": 34,
+              "entry-beyond-tp": 7
+            },
+            "winRate": 0.7144747287642234,
+            "avgNetR": -0.022441935884755626,
+            "sumNetR": -84.80807570849151,
+            "medianNetR": 0.3561403956604875,
+            "avgGrossR": 0.023766990705747948,
+            "avgFeeR": 0.04622696267917741,
+            "avgFundingR": -0.000018036088673418097,
+            "avgHoldMin": 1898.6615506747817,
+            "exitCounts": {
+              "tp": 2706,
+              "sl": 1073,
+              "time": 0,
+              "open": 11
+            },
+            "maxDrawdownR": 103.18979097717458,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.047260785652049664,
+              "upper": 0.0005074814621117826
+            }
+          }
+        }
+      }
+    },
+    "H5": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 4608,
+          "open": 0,
+          "skipped": 3541,
+          "skipReasons": {
+            "no-plan": 2670,
+            "stopped-zone-24h": 871
+          },
+          "winRate": 0.65625,
+          "avgNetR": -0.0634282342937465,
+          "sumNetR": -292.2773036255839,
+          "medianNetR": 0.43191110084810785,
+          "avgGrossR": -0.01589410400758606,
+          "avgFeeR": 0.04753413028615976,
+          "avgFundingR": 0,
+          "avgHoldMin": 2590.6959635416665,
+          "exitCounts": {
+            "tp": 3024,
+            "sl": 1584,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 305.1661064417359,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.08938584644081213,
+            "upper": -0.03650540360876602
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 2744,
+          "open": 27,
+          "skipped": 2500,
+          "skipReasons": {
+            "no-plan": 1986,
+            "stopped-zone-24h": 514
+          },
+          "winRate": 0.6760204081632653,
+          "avgNetR": -0.03649317054765291,
+          "sumNetR": -100.13725998275957,
+          "medianNetR": 0.428054883356271,
+          "avgGrossR": 0.013688397584768284,
+          "avgFeeR": 0.050637338734339433,
+          "avgFundingR": -0.0004557706019182141,
+          "avgHoldMin": 2319.95444606414,
+          "exitCounts": {
+            "tp": 1855,
+            "sl": 889,
+            "time": 0,
+            "open": 27
+          },
+          "maxDrawdownR": 113.24410250800153,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06902520019839119,
+            "upper": -0.005831077399318887
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 7352,
+          "open": 27,
+          "skipped": 6041,
+          "skipReasons": {
+            "no-plan": 4656,
+            "stopped-zone-24h": 1385
+          },
+          "winRate": 0.6636289445048966,
+          "avgNetR": -0.05337521267795671,
+          "sumNetR": -392.41456360833774,
+          "medianNetR": 0.43019944658037157,
+          "avgGrossR": -0.004852974468763895,
+          "avgFeeR": 0.04869234627933249,
+          "avgFundingR": -0.00017010807013922462,
+          "avgHoldMin": 2489.6466267682263,
+          "exitCounts": {
+            "tp": 4879,
+            "sl": 2473,
+            "time": 0,
+            "open": 27
+          },
+          "maxDrawdownR": 408.72870089573223,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.07481582486580753,
+            "upper": -0.03353758230916045
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 2117,
+            "open": 0,
+            "skipped": 1821,
+            "skipReasons": {
+              "no-plan": 1484,
+              "stopped-zone-24h": 337
+            },
+            "winRate": 0.634860651865848,
+            "avgNetR": -0.09709960085564319,
+            "sumNetR": -205.55985501139662,
+            "medianNetR": 0.4278046423694842,
+            "avgGrossR": -0.04781091361423963,
+            "avgFeeR": 0.0492886872414029,
+            "avgFundingR": 0,
+            "avgHoldMin": 2921.130845536136,
+            "exitCounts": {
+              "tp": 1344,
+              "sl": 773,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 214.46213974825315,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.135328755455227,
+              "upper": -0.06069575478893873
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1221,
+            "open": 14,
+            "skipped": 1231,
+            "skipReasons": {
+              "no-plan": 1016,
+              "stopped-zone-24h": 215
+            },
+            "winRate": 0.6609336609336609,
+            "avgNetR": -0.05918214799349698,
+            "sumNetR": -72.2614027000598,
+            "medianNetR": 0.42738422717686797,
+            "avgGrossR": -0.008756695283750976,
+            "avgFeeR": 0.05146466200340261,
+            "avgFundingR": -0.0010392092936565953,
+            "avgHoldMin": 2953.4701064701067,
+            "exitCounts": {
+              "tp": 807,
+              "sl": 414,
+              "time": 0,
+              "open": 14
+            },
+            "maxDrawdownR": 84.90572591200487,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11032543347153431,
+              "upper": -0.01229659283531603
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3338,
+            "open": 14,
+            "skipped": 3052,
+            "skipReasons": {
+              "no-plan": 2500,
+              "stopped-zone-24h": 552
+            },
+            "winRate": 0.6443978430197723,
+            "avgNetR": -0.08322985551571467,
+            "sumNetR": -277.8212577114556,
+            "medianNetR": 0.4277107467134418,
+            "avgGrossR": -0.033525353224327495,
+            "avgFeeR": 0.05008463247339862,
+            "avgFundingR": -0.0003801301820115946,
+            "avgHoldMin": 2932.9601557819055,
+            "exitCounts": {
+              "tp": 2151,
+              "sl": 1187,
+              "time": 0,
+              "open": 14
+            },
+            "maxDrawdownR": 288.9142922383907,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11342514060408553,
+              "upper": -0.05286204605029712
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 2491,
+            "open": 0,
+            "skipped": 1720,
+            "skipReasons": {
+              "no-plan": 1186,
+              "stopped-zone-24h": 534
+            },
+            "winRate": 0.67442794058611,
+            "avgNetR": -0.03481230373913463,
+            "sumNetR": -86.71744861418436,
+            "medianNetR": 0.4359291420118282,
+            "avgGrossR": 0.011230699660533363,
+            "avgFeeR": 0.04604300339966847,
+            "avgFundingR": 0,
+            "avgHoldMin": 2309.8727418707344,
+            "exitCounts": {
+              "tp": 1680,
+              "sl": 811,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 98.51639469316449,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.06700507410796612,
+              "upper": -0.0035522111200180684
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1523,
+            "open": 13,
+            "skipped": 1269,
+            "skipReasons": {
+              "no-plan": 970,
+              "stopped-zone-24h": 299
+            },
+            "winRate": 0.6881155613919895,
+            "avgNetR": -0.01830325494596207,
+            "sumNetR": -27.875857282700235,
+            "medianNetR": 0.42871199302240137,
+            "avgGrossR": 0.03168278917535398,
+            "avgFeeR": 0.04997406774843894,
+            "avgFundingR": 0.000011976372876642806,
+            "avgHoldMin": 1812.0604070912673,
+            "exitCounts": {
+              "tp": 1048,
+              "sl": 475,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 50.03401986990755,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.0565890951802191,
+              "upper": 0.0176066334532207
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 4014,
+            "open": 13,
+            "skipped": 2989,
+            "skipReasons": {
+              "no-plan": 2156,
+              "stopped-zone-24h": 833
+            },
+            "winRate": 0.6796213253612357,
+            "avgNetR": -0.0285484070495477,
+            "sumNetR": -114.59330589688447,
+            "medianNetR": 0.4324182607168815,
+            "avgGrossR": 0.01899067283718304,
+            "avgFeeR": 0.047534535787106875,
+            "avgFundingR": 0.000004544099624097408,
+            "avgHoldMin": 2120.99177877429,
+            "exitCounts": {
+              "tp": 2728,
+              "sl": 1286,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 140.68314253583478,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05173203449904716,
+              "upper": -0.004516300127770403
+            }
+          }
+        }
+      }
+    },
+    "H6": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 24,
+          "open": 0,
+          "skipped": 8125,
+          "skipReasons": {
+            "busy": 5455,
+            "no-plan": 2670
+          },
+          "winRate": 0.5416666666666666,
+          "avgNetR": -0.20990842754769853,
+          "sumNetR": -5.037802261144765,
+          "medianNetR": 0.42033367451293085,
+          "avgGrossR": -0.18758026731169788,
+          "avgFeeR": 0.022328160236000687,
+          "avgFundingR": 0,
+          "avgHoldMin": 14095.416666666666,
+          "exitCounts": {
+            "tp": 13,
+            "sl": 11,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 6.448520848641315,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.5613836458536394,
+            "upper": 0.09948346806891685
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 10,
+          "open": 1,
+          "skipped": 5260,
+          "skipReasons": {
+            "busy": 3274,
+            "no-plan": 1986
+          },
+          "winRate": 0.4,
+          "avgNetR": -0.44972211852578275,
+          "sumNetR": -4.497221185257827,
+          "medianNetR": -1.0142949948293216,
+          "avgGrossR": -0.4002387106615447,
+          "avgFeeR": 0.049483407864238174,
+          "avgFundingR": 0,
+          "avgHoldMin": 4035.5,
+          "exitCounts": {
+            "tp": 4,
+            "sl": 6,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 4.497221185257828,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.8314150088259985,
+            "upper": -0.16807338510297284
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 34,
+          "open": 1,
+          "skipped": 13385,
+          "skipReasons": {
+            "busy": 8729,
+            "no-plan": 4656
+          },
+          "winRate": 0.5,
+          "avgNetR": -0.28044186607066457,
+          "sumNetR": -9.535023446402596,
+          "medianNetR": -0.294407353935749,
+          "avgGrossR": -0.25012686829694697,
+          "avgFeeR": 0.030314997773717593,
+          "avgFundingR": 0,
+          "avgHoldMin": 11136.617647058823,
+          "exitCounts": {
+            "tp": 17,
+            "sl": 17,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 10.44838201245981,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.539431328144519,
+            "upper": -0.032135248883629966
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 19,
+            "open": 0,
+            "skipped": 3919,
+            "skipReasons": {
+              "busy": 2435,
+              "no-plan": 1484
+            },
+            "winRate": 0.42105263157894735,
+            "avgNetR": -0.3930508440194734,
+            "sumNetR": -7.467966036369995,
+            "medianNetR": -1.004837672486193,
+            "avgGrossR": -0.3684612348654966,
+            "avgFeeR": 0.024589609153976778,
+            "avgFundingR": 0,
+            "avgHoldMin": 14210.78947368421,
+            "exitCounts": {
+              "tp": 8,
+              "sl": 11,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 8.38132460242721,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.7541819226054381,
+              "upper": -0.05000532374219117
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 4,
+            "open": 0,
+            "skipped": 2462,
+            "skipReasons": {
+              "busy": 1446,
+              "no-plan": 1016
+            },
+            "winRate": 0.25,
+            "avgNetR": -0.6850270707162309,
+            "sumNetR": -2.7401082828649237,
+            "medianNetR": -1.0396586504250265,
+            "avgGrossR": -0.6251312909819002,
+            "avgFeeR": 0.05989577973433058,
+            "avgFundingR": 0,
+            "avgHoldMin": 6946,
+            "exitCounts": {
+              "tp": 1,
+              "sl": 3,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 2.7401082828649233,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -1.0791007941091553,
+              "upper": 0.05688792627227868
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 23,
+            "open": 0,
+            "skipped": 6381,
+            "skipReasons": {
+              "busy": 3881,
+              "no-plan": 2500
+            },
+            "winRate": 0.391304347826087,
+            "avgNetR": -0.4438293182276052,
+            "sumNetR": -10.20807431923492,
+            "medianNetR": -1.006140413672981,
+            "avgGrossR": -0.41309950549443636,
+            "avgFeeR": 0.030729812733168743,
+            "avgFundingR": 0,
+            "avgHoldMin": 12947.347826086956,
+            "exitCounts": {
+              "tp": 9,
+              "sl": 14,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 11.121432885292132,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.7596046361862681,
+              "upper": -0.12871685857765328
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 5,
+            "open": 0,
+            "skipped": 4206,
+            "skipReasons": {
+              "busy": 3020,
+              "no-plan": 1186
+            },
+            "winRate": 1,
+            "avgNetR": 0.4860327550450457,
+            "sumNetR": 2.4301637752252283,
+            "medianNetR": 0.4931055297382223,
+            "avgGrossR": 0.4997674093927372,
+            "avgFeeR": 0.01373465434769155,
+            "avgFundingR": 0,
+            "avgHoldMin": 13657,
+            "exitCounts": {
+              "tp": 5,
+              "sl": 0,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 0,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": 0.47700722921231087,
+              "upper": 0.49518375810733745
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 6,
+            "open": 1,
+            "skipped": 2798,
+            "skipReasons": {
+              "busy": 1828,
+              "no-plan": 970
+            },
+            "winRate": 0.5,
+            "avgNetR": -0.29285215039881757,
+            "sumNetR": -1.7571129023929055,
+            "medianNetR": -0.2845420553157527,
+            "avgGrossR": -0.25031032378130763,
+            "avgFeeR": 0.04254182661750991,
+            "avgFundingR": 0,
+            "avgHoldMin": 2095.1666666666665,
+            "exitCounts": {
+              "tp": 3,
+              "sl": 3,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 2.2302914588490266,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -1.0598361311789324,
+              "upper": 0.4731785564561212
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 11,
+            "open": 1,
+            "skipped": 7004,
+            "skipReasons": {
+              "busy": 4848,
+              "no-plan": 2156
+            },
+            "winRate": 0.7272727272727273,
+            "avgNetR": 0.061186442984756624,
+            "sumNetR": 0.6730508728323229,
+            "medianNetR": 0.4728862813160282,
+            "avgGrossR": 0.09063410038871278,
+            "avgFeeR": 0.029447657403956107,
+            "avgFundingR": 0,
+            "avgHoldMin": 7350.545454545455,
+            "exitCounts": {
+              "tp": 8,
+              "sl": 3,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 2.2302914588490266,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.3571594074761712,
+              "upper": 0.4868285018170374
+            }
+          }
+        }
+      }
+    },
+    "H7": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 3324,
+          "open": 0,
+          "skipped": 4825,
+          "skipReasons": {
+            "vwap-zone": 2155,
+            "no-plan": 2670
+          },
+          "winRate": 0.6678700361010831,
+          "avgNetR": -0.04355357855150205,
+          "sumNetR": -144.77209510519282,
+          "medianNetR": 0.4364534401930136,
+          "avgGrossR": 0.0015552870122428643,
+          "avgFeeR": 0.045108865563744,
+          "avgFundingR": 0,
+          "avgHoldMin": 2833.48495788207,
+          "exitCounts": {
+            "tp": 2220,
+            "sl": 1104,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 159.95541760478278,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.07364328430553828,
+            "upper": -0.01382383732793523
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 1973,
+          "open": 25,
+          "skipped": 3273,
+          "skipReasons": {
+            "vwap-zone": 1287,
+            "no-plan": 1986
+          },
+          "winRate": 0.6776482513938166,
+          "avgNetR": -0.032213316634721295,
+          "sumNetR": -63.55687372030511,
+          "medianNetR": 0.43079882409989173,
+          "avgGrossR": 0.016134649592079386,
+          "avgFeeR": 0.04842223620185481,
+          "avgFundingR": -0.0000742699750539193,
+          "avgHoldMin": 2523.0618347693867,
+          "exitCounts": {
+            "tp": 1337,
+            "sl": 636,
+            "time": 0,
+            "open": 25
+          },
+          "maxDrawdownR": 81.20963266139397,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.07090005188666285,
+            "upper": 0.008440406724923319
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 5297,
+          "open": 25,
+          "skipped": 8098,
+          "skipReasons": {
+            "vwap-zone": 3442,
+            "no-plan": 4656
+          },
+          "winRate": 0.6715121767037946,
+          "avgNetR": -0.039329614654615624,
+          "sumNetR": -208.32896882549895,
+          "medianNetR": 0.43454509458865104,
+          "avgGrossR": 0.006985734882738906,
+          "avgFeeR": 0.046343013245260474,
+          "avgFundingR": -0.00002766370790662314,
+          "avgHoldMin": 2717.8601094959413,
+          "exitCounts": {
+            "tp": 3557,
+            "sl": 1740,
+            "time": 0,
+            "open": 25
+          },
+          "maxDrawdownR": 239.90699257770288,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.06265580658300321,
+            "upper": -0.015604508302833255
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 1481,
+            "open": 0,
+            "skipped": 2457,
+            "skipReasons": {
+              "vwap-zone": 973,
+              "no-plan": 1484
+            },
+            "winRate": 0.6515867656988521,
+            "avgNetR": -0.06949679001825376,
+            "sumNetR": -102.92474601703383,
+            "medianNetR": 0.4337500218626895,
+            "avgGrossR": -0.02270368117055363,
+            "avgFeeR": 0.04679310884769996,
+            "avgFundingR": 0,
+            "avgHoldMin": 3087.3598919648884,
+            "exitCounts": {
+              "tp": 965,
+              "sl": 516,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 109.95002219671457,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11117676191090842,
+              "upper": -0.030193499398952255
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 856,
+            "open": 12,
+            "skipped": 1598,
+            "skipReasons": {
+              "vwap-zone": 582,
+              "no-plan": 1016
+            },
+            "winRate": 0.6728971962616822,
+            "avgNetR": -0.03962599654280302,
+            "sumNetR": -33.91985304063939,
+            "medianNetR": 0.4306319102207274,
+            "avgGrossR": 0.00919244952714629,
+            "avgFeeR": 0.049116574008038094,
+            "avgFundingR": -0.0002981279380888966,
+            "avgHoldMin": 3121.0595794392525,
+            "exitCounts": {
+              "tp": 576,
+              "sl": 280,
+              "time": 0,
+              "open": 12
+            },
+            "maxDrawdownR": 43.67179469400027,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.09625221890883899,
+              "upper": 0.014202385191832798
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 2337,
+            "open": 12,
+            "skipped": 4055,
+            "skipReasons": {
+              "vwap-zone": 1555,
+              "no-plan": 2500
+            },
+            "winRate": 0.6593923833975182,
+            "avgNetR": -0.05855566925873931,
+            "sumNetR": -136.84459905767378,
+            "medianNetR": 0.4326083764745706,
+            "avgGrossR": -0.011020716738704606,
+            "avgFeeR": 0.04764415128554742,
+            "avgFundingR": -0.00010919876551309178,
+            "avgHoldMin": 3099.7034659820283,
+            "exitCounts": {
+              "tp": 1541,
+              "sl": 796,
+              "time": 0,
+              "open": 12
+            },
+            "maxDrawdownR": 147.9708848246427,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.09171699229694523,
+              "upper": -0.025936482471632098
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 1843,
+            "open": 0,
+            "skipped": 2368,
+            "skipReasons": {
+              "vwap-zone": 1182,
+              "no-plan": 1186
+            },
+            "winRate": 0.6809549647314161,
+            "avgNetR": -0.02270610368320993,
+            "sumNetR": -41.8473490881559,
+            "medianNetR": 0.4395151852601634,
+            "avgGrossR": 0.021049335779861754,
+            "avgFeeR": 0.04375543946307166,
+            "avgFundingR": 0,
+            "avgHoldMin": 2629.475854584916,
+            "exitCounts": {
+              "tp": 1255,
+              "sl": 588,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 59.88742022716431,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05844430640221171,
+              "upper": 0.013334281144430409
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1117,
+            "open": 13,
+            "skipped": 1675,
+            "skipReasons": {
+              "vwap-zone": 705,
+              "no-plan": 970
+            },
+            "winRate": 0.6812891674127126,
+            "avgNetR": -0.02653269532646997,
+            "sumNetR": -29.637020679666957,
+            "medianNetR": 0.43083096842852225,
+            "avgGrossR": 0.02145472412706841,
+            "avgFeeR": 0.04789013847392921,
+            "avgFundingR": 0.0000972809796085167,
+            "avgHoldMin": 2064.7931960608776,
+            "exitCounts": {
+              "tp": 761,
+              "sl": 356,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 42.74805701741165,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.07009070518343775,
+              "upper": 0.018962311448755095
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 2960,
+            "open": 13,
+            "skipped": 4043,
+            "skipReasons": {
+              "vwap-zone": 1887,
+              "no-plan": 2156
+            },
+            "winRate": 0.6810810810810811,
+            "avgNetR": -0.024150124921561655,
+            "sumNetR": -71.4843697678225,
+            "medianNetR": 0.4366327873821608,
+            "avgGrossR": 0.02120231509872318,
+            "avgFeeR": 0.045315729596560904,
+            "avgFundingR": 0.00003671042372388958,
+            "avgHoldMin": 2416.3844594594593,
+            "exitCounts": {
+              "tp": 2016,
+              "sl": 944,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 96.75114248936656,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.05385740611359685,
+              "upper": 0.004666363746683452
+            }
+          }
+        }
+      }
+    },
+    "H8": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 185,
+          "open": 0,
+          "skipped": 7964,
+          "skipReasons": {
+            "no-htf-level": 5294,
+            "no-plan": 2670
+          },
+          "winRate": 0.7081081081081081,
+          "avgNetR": 0.0259448189284827,
+          "sumNetR": 4.799791501769299,
+          "medianNetR": 0.4508821612982552,
+          "avgGrossR": 0.06189122138786582,
+          "avgFeeR": 0.0359464024593833,
+          "avgFundingR": 0,
+          "avgHoldMin": 4548.637837837838,
+          "exitCounts": {
+            "tp": 131,
+            "sl": 54,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 8.326890728943813,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.09690597471516808,
+            "upper": 0.13134204280968845
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 69,
+          "open": 1,
+          "skipped": 5201,
+          "skipReasons": {
+            "no-htf-level": 3215,
+            "no-plan": 1986
+          },
+          "winRate": 0.6956521739130435,
+          "avgNetR": 0.021297335404017455,
+          "sumNetR": 1.4695161428772043,
+          "medianNetR": 0.47830336666170997,
+          "avgGrossR": 0.04312292756899798,
+          "avgFeeR": 0.022219568772393696,
+          "avgFundingR": -0.0003939766074132727,
+          "avgHoldMin": 6608.811594202899,
+          "exitCounts": {
+            "tp": 48,
+            "sl": 21,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 6.747750822908758,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.21896883314732715,
+            "upper": 0.22349346363437597
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 254,
+          "open": 1,
+          "skipped": 13165,
+          "skipReasons": {
+            "no-htf-level": 8509,
+            "no-plan": 4656
+          },
+          "winRate": 0.7047244094488189,
+          "avgNetR": 0.02468231356160019,
+          "sumNetR": 6.269307644646449,
+          "medianNetR": 0.4554233737766117,
+          "avgGrossR": 0.05679274787014188,
+          "avgFeeR": 0.03221745944992547,
+          "avgFundingR": -0.00010702514138392053,
+          "avgHoldMin": 5108.291338582677,
+          "exitCounts": {
+            "tp": 179,
+            "sl": 75,
+            "time": 0,
+            "open": 1
+          },
+          "maxDrawdownR": 8.563367624457115,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.08224195294879101,
+            "upper": 0.11912080368283151
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 67,
+            "open": 0,
+            "skipped": 3871,
+            "skipReasons": {
+              "no-htf-level": 2387,
+              "no-plan": 1484
+            },
+            "winRate": 0.7164179104477612,
+            "avgNetR": 0.038900792629432114,
+            "sumNetR": 2.6063531061719516,
+            "medianNetR": 0.443915496062983,
+            "avgGrossR": 0.07450638253116794,
+            "avgFeeR": 0.035605589901735825,
+            "avgFundingR": 0,
+            "avgHoldMin": 6241.522388059701,
+            "exitCounts": {
+              "tp": 48,
+              "sl": 19,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 6.338908504933405,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.17554841682751254,
+              "upper": 0.2121154029670345
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 30,
+            "open": 0,
+            "skipped": 2436,
+            "skipReasons": {
+              "no-htf-level": 1420,
+              "no-plan": 1016
+            },
+            "winRate": 0.6333333333333333,
+            "avgNetR": -0.07222744162150023,
+            "sumNetR": -2.1668232486450067,
+            "medianNetR": 0.4793420302439827,
+            "avgGrossR": -0.050226195854000184,
+            "avgFeeR": 0.021168012168821606,
+            "avgFundingR": 0.0008332335986784596,
+            "avgHoldMin": 7859.966666666666,
+            "exitCounts": {
+              "tp": 19,
+              "sl": 11,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 6.52222576971908,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.3907762434141621,
+              "upper": 0.20911192365005077
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 97,
+            "open": 0,
+            "skipped": 6307,
+            "skipReasons": {
+              "no-htf-level": 3807,
+              "no-plan": 2500
+            },
+            "winRate": 0.6907216494845361,
+            "avgNetR": 0.00453123564460771,
+            "sumNetR": 0.43952985752694784,
+            "medianNetR": 0.4484795098549134,
+            "avgGrossR": 0.03592929643266234,
+            "avgFeeR": 0.03114035967506132,
+            "avgFundingR": 0.00025770111299333804,
+            "avgHoldMin": 6742.072164948454,
+            "exitCounts": {
+              "tp": 67,
+              "sl": 30,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 8.082891113277334,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.17342064725064554,
+              "upper": 0.15880778344526877
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 118,
+            "open": 0,
+            "skipped": 4093,
+            "skipReasons": {
+              "no-htf-level": 2907,
+              "no-plan": 1186
+            },
+            "winRate": 0.7033898305084746,
+            "avgNetR": 0.018588460979638455,
+            "sumNetR": 2.1934383955973376,
+            "medianNetR": 0.45312937758960115,
+            "avgGrossR": 0.05472837565395704,
+            "avgFeeR": 0.03613991467431868,
+            "avgFundingR": 0,
+            "avgHoldMin": 3587.423728813559,
+            "exitCounts": {
+              "tp": 83,
+              "sl": 35,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 7.331281543149246,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.14228226182537682,
+              "upper": 0.15730540206540466
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 39,
+            "open": 1,
+            "skipped": 2765,
+            "skipReasons": {
+              "no-htf-level": 1795,
+              "no-plan": 970
+            },
+            "winRate": 0.7435897435897436,
+            "avgNetR": 0.09323947157749281,
+            "sumNetR": 3.6363393915222195,
+            "medianNetR": 0.47830336666170997,
+            "avgGrossR": 0.11492994558668886,
+            "avgFeeR": 0.023028458467449154,
+            "avgFundingR": -0.0013379844582530665,
+            "avgHoldMin": 5646.384615384615,
+            "exitCounts": {
+              "tp": 29,
+              "sl": 10,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 3.7298558902171046,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.18122538809039565,
+              "upper": 0.29088246050262956
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 157,
+            "open": 1,
+            "skipped": 6858,
+            "skipReasons": {
+              "no-htf-level": 4702,
+              "no-plan": 2156
+            },
+            "winRate": 0.7133757961783439,
+            "avgNetR": 0.037132342593118144,
+            "sumNetR": 5.829777787119549,
+            "medianNetR": 0.4560831488042516,
+            "avgGrossR": 0.06968290576463565,
+            "avgFeeR": 0.032882928737580384,
+            "avgFundingR": -0.0003323655660628637,
+            "avgHoldMin": 4098.885350318471,
+            "exitCounts": {
+              "tp": 112,
+              "sl": 45,
+              "time": 0,
+              "open": 1
+            },
+            "maxDrawdownR": 7.331281543149246,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.09557690318154982,
+              "upper": 0.15357651813956819
+            }
+          }
+        }
+      }
+    },
+    "H9": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 5479,
+          "open": 0,
+          "skipped": 2670,
+          "skipReasons": {
+            "no-plan": 2670
+          },
+          "winRate": 0.33546267567074284,
+          "avgNetR": -0.09157546679255134,
+          "sumNetR": -501.7419825563888,
+          "medianNetR": -1.0550881081505978,
+          "avgGrossR": 0.005781508019348104,
+          "avgFeeR": 0.09735697481190152,
+          "avgFundingR": 0,
+          "avgHoldMin": 2332.4608505201677,
+          "exitCounts": {
+            "tp": 1838,
+            "sl": 3641,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 541.0239349564238,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.13550321287939268,
+            "upper": -0.046124168639241604
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 3257,
+          "open": 28,
+          "skipped": 1986,
+          "skipReasons": {
+            "no-plan": 1986
+          },
+          "winRate": 0.3223825606386245,
+          "avgNetR": -0.13640789119988098,
+          "sumNetR": -444.28050163801237,
+          "medianNetR": -1.0641252627890674,
+          "avgGrossR": -0.0334959003236856,
+          "avgFeeR": 0.10225301053140788,
+          "avgFundingR": 0.0006589803447902432,
+          "avgHoldMin": 2143.727970525023,
+          "exitCounts": {
+            "tp": 1050,
+            "sl": 2207,
+            "time": 0,
+            "open": 28
+          },
+          "maxDrawdownR": 475.7390054159802,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.20025454830212436,
+            "upper": -0.07448622363176131
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 8736,
+          "open": 28,
+          "skipped": 4656,
+          "skipReasons": {
+            "no-plan": 4656
+          },
+          "winRate": 0.3305860805860806,
+          "avgNetR": -0.1082901195277512,
+          "sumNetR": -946.0224841944345,
+          "medianNetR": -1.0578786319611908,
+          "avgGrossR": -0.008862095342975678,
+          "avgFeeR": 0.09918233977738124,
+          "avgFundingR": 0.00024568440739260785,
+          "avgHoldMin": 2262.096497252747,
+          "exitCounts": {
+            "tp": 2888,
+            "sl": 5848,
+            "time": 0,
+            "open": 28
+          },
+          "maxDrawdownR": 969.8882201234576,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.14597327352627718,
+            "upper": -0.07276636841251498
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 2454,
+            "open": 0,
+            "skipped": 1484,
+            "skipReasons": {
+              "no-plan": 1484
+            },
+            "winRate": 0.35574572127139364,
+            "avgNetR": -0.03349190230310146,
+            "sumNetR": -82.18912825181097,
+            "medianNetR": -1.0546381091450332,
+            "avgGrossR": 0.06694357874216159,
+            "avgFeeR": 0.10043548104526413,
+            "avgFundingR": 0,
+            "avgHoldMin": 2678.373675631622,
+            "exitCounts": {
+              "tp": 873,
+              "sl": 1581,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 108.39485792399554,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.10020122446426016,
+              "upper": 0.03402719151209738
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 1435,
+            "open": 15,
+            "skipped": 1016,
+            "skipReasons": {
+              "no-plan": 1016
+            },
+            "winRate": 0.3386759581881533,
+            "avgNetR": -0.08974744194008825,
+            "sumNetR": -128.78757918402664,
+            "medianNetR": -1.0668405384271658,
+            "avgGrossR": 0.01570593745008983,
+            "avgFeeR": 0.10392808383167122,
+            "avgFundingR": 0.0015252955585054217,
+            "avgHoldMin": 2716.784668989547,
+            "exitCounts": {
+              "tp": 486,
+              "sl": 949,
+              "time": 0,
+              "open": 15
+            },
+            "maxDrawdownR": 161.56638590131575,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.18673826452299597,
+              "upper": 0.008287437550194768
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 3889,
+            "open": 15,
+            "skipped": 2500,
+            "skipReasons": {
+              "no-plan": 2500
+            },
+            "winRate": 0.34944715865260995,
+            "avgNetR": -0.05424960335197531,
+            "sumNetR": -210.97670743583197,
+            "medianNetR": -1.057766107180495,
+            "avgGrossR": 0.048037429281086064,
+            "avgFeeR": 0.10172421465248806,
+            "avgFundingR": 0.0005628179805747699,
+            "avgHoldMin": 2692.5469272306505,
+            "exitCounts": {
+              "tp": 1359,
+              "sl": 2530,
+              "time": 0,
+              "open": 15
+            },
+            "maxDrawdownR": 239.8649383728414,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.11261217635792478,
+              "upper": 0.004406845061662337
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 3025,
+            "open": 0,
+            "skipped": 1186,
+            "skipReasons": {
+              "no-plan": 1186
+            },
+            "winRate": 0.31900826446280994,
+            "avgNetR": -0.13869515844779803,
+            "sumNetR": -419.55285430458906,
+            "medianNetR": -1.0558056797265372,
+            "avgGrossR": -0.043835590014960846,
+            "avgFeeR": 0.09485956843283663,
+            "avgFundingR": 0,
+            "avgHoldMin": 2051.842644628099,
+            "exitCounts": {
+              "tp": 965,
+              "sl": 2060,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 441.5209936346661,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.19155631781592716,
+              "upper": -0.08293432743270333
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 1822,
+            "open": 13,
+            "skipped": 970,
+            "skipReasons": {
+              "no-plan": 970
+            },
+            "winRate": 0.30954994511525796,
+            "avgNetR": -0.173157476648735,
+            "sumNetR": -315.49292245399516,
+            "medianNetR": -1.0616455857068758,
+            "avgGrossR": -0.07224707332333873,
+            "avgFeeR": 0.1009337294195096,
+            "avgFundingR": -0.000023326094112764863,
+            "avgHoldMin": 1692.390779363337,
+            "exitCounts": {
+              "tp": 564,
+              "sl": 1258,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 337.80395712874747,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.2353707617609321,
+              "upper": -0.11138741102011179
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 4847,
+            "open": 13,
+            "skipped": 2156,
+            "skipReasons": {
+              "no-plan": 2156
+            },
+            "winRate": 0.3154528574375903,
+            "avgNetR": -0.151649634156918,
+            "sumNetR": -735.0457767585816,
+            "medianNetR": -1.057893314073468,
+            "avgGrossR": -0.054515541033707385,
+            "avgFeeR": 0.09714286146310662,
+            "avgFundingR": -0.000008768339895493622,
+            "avgHoldMin": 1916.7237466474107,
+            "exitCounts": {
+              "tp": 1529,
+              "sl": 3318,
+              "time": 0,
+              "open": 13
+            },
+            "maxDrawdownR": 755.6746162682472,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.19342864999904322,
+              "upper": -0.11005988452263189
+            }
+          }
+        }
+      }
+    },
+    "H10": {
+      "windows": {
+        "dev": {
+          "alerts": 8149,
+          "resolved": 2742,
+          "open": 0,
+          "skipped": 5407,
+          "skipReasons": {
+            "no-plan": 2670,
+            "trend-filter": 2737
+          },
+          "winRate": 0.6564551422319475,
+          "avgNetR": -0.06129808844267261,
+          "sumNetR": -168.0793585098083,
+          "medianNetR": 0.43237149534242797,
+          "avgGrossR": -0.015596896918708077,
+          "avgFeeR": 0.04570119152396434,
+          "avgFundingR": 0,
+          "avgHoldMin": 3219.8045222465353,
+          "exitCounts": {
+            "tp": 1800,
+            "sl": 942,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 188.07926549624577,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.11051599191929937,
+            "upper": -0.010207831488347053
+          }
+        },
+        "holdout": {
+          "alerts": 5271,
+          "resolved": 1599,
+          "open": 19,
+          "skipped": 3653,
+          "skipReasons": {
+            "trend-filter": 1667,
+            "no-plan": 1986
+          },
+          "winRate": 0.6741713570981863,
+          "avgNetR": -0.036237233068016794,
+          "sumNetR": -57.94333567575885,
+          "medianNetR": 0.4308553579223172,
+          "avgGrossR": 0.010934124959880534,
+          "avgFeeR": 0.047208453404425574,
+          "avgFundingR": -0.00003709537652808517,
+          "avgHoldMin": 2751.464665415885,
+          "exitCounts": {
+            "tp": 1078,
+            "sl": 521,
+            "time": 0,
+            "open": 19
+          },
+          "maxDrawdownR": 113.89211286258345,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.10451349579652375,
+            "upper": 0.03225604498297425
+          }
+        },
+        "all": {
+          "alerts": 13420,
+          "resolved": 4341,
+          "open": 19,
+          "skipped": 9060,
+          "skipReasons": {
+            "no-plan": 4656,
+            "trend-filter": 4404
+          },
+          "winRate": 0.6629808799815711,
+          "avgNetR": -0.05206696479741157,
+          "sumNetR": -226.0226941855636,
+          "medianNetR": 0.43173700638101226,
+          "avgGrossR": -0.005824239930948703,
+          "avgFeeR": 0.04625638888559931,
+          "avgFundingR": -0.000013664019135777052,
+          "avgHoldMin": 3047.2923289564615,
+          "exitCounts": {
+            "tp": 2878,
+            "sl": 1463,
+            "time": 0,
+            "open": 19
+          },
+          "maxDrawdownR": 300.100365379674,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.09367751345949576,
+            "upper": -0.012531716046554495
+          }
+        }
+      },
+      "bySymbol": {
+        "BTC-USDT-SWAP": {
+          "dev": {
+            "alerts": 3938,
+            "resolved": 1255,
+            "open": 0,
+            "skipped": 2683,
+            "skipReasons": {
+              "no-plan": 1484,
+              "trend-filter": 1199
+            },
+            "winRate": 0.6350597609561753,
+            "avgNetR": -0.09428134764347663,
+            "sumNetR": -118.32309129256318,
+            "medianNetR": 0.42827230734565824,
+            "avgGrossR": -0.047534748398273825,
+            "avgFeeR": 0.04674659924520235,
+            "avgFundingR": 0,
+            "avgHoldMin": 3775.996015936255,
+            "exitCounts": {
+              "tp": 797,
+              "sl": 458,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 123.22425080887484,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.1624868750689396,
+              "upper": -0.030401113532814286
+            }
+          },
+          "holdout": {
+            "alerts": 2466,
+            "resolved": 717,
+            "open": 8,
+            "skipped": 1741,
+            "skipReasons": {
+              "trend-filter": 725,
+              "no-plan": 1016
+            },
+            "winRate": 0.6555090655509066,
+            "avgNetR": -0.0656831797231227,
+            "sumNetR": -47.094839861478974,
+            "medianNetR": 0.4269308660002284,
+            "avgGrossR": -0.01688486537687454,
+            "avgFeeR": 0.048693970770354346,
+            "avgFundingR": 0.00010434357589341241,
+            "avgHoldMin": 3571.803347280335,
+            "exitCounts": {
+              "tp": 470,
+              "sl": 247,
+              "time": 0,
+              "open": 8
+            },
+            "maxDrawdownR": 63.699256528894395,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.15017943631876188,
+              "upper": 0.014995990009533021
+            }
+          },
+          "all": {
+            "alerts": 6404,
+            "resolved": 1972,
+            "open": 8,
+            "skipped": 4424,
+            "skipReasons": {
+              "no-plan": 2500,
+              "trend-filter": 1924
+            },
+            "winRate": 0.6424949290060852,
+            "avgNetR": -0.08388333222821591,
+            "sumNetR": -165.41793115404178,
+            "medianNetR": 0.4279396938326354,
+            "avgGrossR": -0.0363907493484039,
+            "avgFeeR": 0.047454644571538,
+            "avgFundingR": 0.000037938308273619016,
+            "avgHoldMin": 3701.7535496957403,
+            "exitCounts": {
+              "tp": 1267,
+              "sl": 705,
+              "time": 0,
+              "open": 8
+            },
+            "maxDrawdownR": 185.06836106761563,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.1366569550169282,
+              "upper": -0.0311327315999139
+            }
+          }
+        },
+        "ETH-USDT-SWAP": {
+          "dev": {
+            "alerts": 4211,
+            "resolved": 1487,
+            "open": 0,
+            "skipped": 2724,
+            "skipReasons": {
+              "trend-filter": 1538,
+              "no-plan": 1186
+            },
+            "winRate": 0.6745124411566913,
+            "avgNetR": -0.033460838747306466,
+            "sumNetR": -49.75626721724471,
+            "medianNetR": 0.43542410303586115,
+            "avgGrossR": 0.01135804834481238,
+            "avgFeeR": 0.04481888709211932,
+            "avgFundingR": 0,
+            "avgHoldMin": 2750.389374579691,
+            "exitCounts": {
+              "tp": 1003,
+              "sl": 484,
+              "time": 0,
+              "open": 0
+            },
+            "maxDrawdownR": 87.9821427285982,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.09421050387509339,
+              "upper": 0.025190235878814297
+            }
+          },
+          "holdout": {
+            "alerts": 2805,
+            "resolved": 882,
+            "open": 11,
+            "skipped": 1912,
+            "skipReasons": {
+              "trend-filter": 942,
+              "no-plan": 970
+            },
+            "winRate": 0.6893424036281179,
+            "avgNetR": -0.01229988187560177,
+            "sumNetR": -10.848495814280762,
+            "medianNetR": 0.4352265287117391,
+            "avgGrossR": 0.03354888241050806,
+            "avgFeeR": 0.04600083894708884,
+            "avgFundingR": -0.00015207466097957477,
+            "avgHoldMin": 2084.590702947846,
+            "exitCounts": {
+              "tp": 608,
+              "sl": 274,
+              "time": 0,
+              "open": 11
+            },
+            "maxDrawdownR": 55.77574770714523,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.08784425263133734,
+              "upper": 0.05881484086973683
+            }
+          },
+          "all": {
+            "alerts": 7016,
+            "resolved": 2369,
+            "open": 11,
+            "skipped": 4636,
+            "skipReasons": {
+              "trend-filter": 2480,
+              "no-plan": 2156
+            },
+            "winRate": 0.6800337695230055,
+            "avgNetR": -0.025582424242940705,
+            "sumNetR": -60.60476303152653,
+            "medianNetR": 0.4353601648614945,
+            "avgGrossR": 0.019619895388266827,
+            "avgFeeR": 0.04525893839481384,
+            "avgFundingR": -0.000056618763606578704,
+            "avgHoldMin": 2502.506542845082,
+            "exitCounts": {
+              "tp": 1611,
+              "sl": 758,
+              "time": 0,
+              "open": 11
+            },
+            "maxDrawdownR": 138.66155736078088,
+            "bootstrap": {
+              "B": 2000,
+              "seed": 20261215,
+              "lower": -0.07188867398852787,
+              "upper": 0.018284534782568754
+            }
+          }
+        }
+      }
+    }
+  },
+  "closeEntry": {
+    "windows": {
+      "dev": {
+        "alerts": 8149,
+        "resolved": 5479,
+        "open": 0,
+        "skipped": 2670,
+        "skipReasons": {
+          "no-plan": 2670
+        },
+        "winRate": 0.6645373243292572,
+        "avgNetR": -0.05218230893568935,
+        "sumNetR": -285.90687065864194,
+        "medianNetR": 0.4310612096050167,
+        "avgGrossR": -0.003493073416625179,
+        "avgFeeR": 0.04868923551906373,
+        "avgFundingR": 0,
+        "avgHoldMin": 2332.4608505201677,
+        "exitCounts": {
+          "tp": 3641,
+          "sl": 1838,
+          "time": 0,
+          "open": 0
+        },
+        "maxDrawdownR": 299.9631533886035,
+        "bootstrap": {
+          "B": 2000,
+          "seed": 20261215,
+          "lower": -0.07529983707214973,
+          "upper": -0.02990857438583508
+        }
+      },
+      "holdout": {
+        "alerts": 5271,
+        "resolved": 3257,
+        "open": 28,
+        "skipped": 1986,
+        "skipReasons": {
+          "no-plan": 1986
+        },
+        "winRate": 0.6776174393613755,
+        "avgNetR": -0.03472606470127697,
+        "sumNetR": -113.10279273205909,
+        "medianNetR": 0.4282181325505283,
+        "avgGrossR": 0.01608136687727631,
+        "avgFeeR": 0.05113691748479969,
+        "avgFundingR": -0.00032948590624653243,
+        "avgHoldMin": 2143.727970525023,
+        "exitCounts": {
+          "tp": 2207,
+          "sl": 1050,
+          "time": 0,
+          "open": 28
+        },
+        "maxDrawdownR": 121.63504910701982,
+        "bootstrap": {
+          "B": 2000,
+          "seed": 20261215,
+          "lower": -0.06598424538574331,
+          "upper": -0.0029126407090238914
+        }
+      },
+      "all": {
+        "alerts": 13420,
+        "resolved": 8736,
+        "open": 28,
+        "skipped": 4656,
+        "skipReasons": {
+          "no-plan": 4656
+        },
+        "winRate": 0.6694139194139194,
+        "avgNetR": -0.045674183080435436,
+        "sumNetR": -399.00966339068395,
+        "medianNetR": 0.42991445764325553,
+        "avgGrossR": 0.003804769078479794,
+        "avgFeeR": 0.04960179277208614,
+        "avgFundingR": -0.00012284061316906547,
+        "avgHoldMin": 2262.096497252747,
+        "exitCounts": {
+          "tp": 5848,
+          "sl": 2888,
+          "time": 0,
+          "open": 28
+        },
+        "maxDrawdownR": 417.60879876269433,
+        "bootstrap": {
+          "B": 2000,
+          "seed": 20261215,
+          "lower": -0.06430602540284469,
+          "upper": -0.026967705526471295
+        }
+      }
+    },
+    "bySymbol": {
+      "BTC-USDT-SWAP": {
+        "dev": {
+          "alerts": 3938,
+          "resolved": 2454,
+          "open": 0,
+          "skipped": 1484,
+          "skipReasons": {
+            "no-plan": 1484
+          },
+          "winRate": 0.6442542787286064,
+          "avgNetR": -0.08397666165442608,
+          "sumNetR": -206.0787276999616,
+          "medianNetR": 0.42777398573089354,
+          "avgGrossR": -0.033751768000201014,
+          "avgFeeR": 0.050224893654225326,
+          "avgFundingR": 0,
+          "avgHoldMin": 2678.373675631622,
+          "exitCounts": {
+            "tp": 1581,
+            "sl": 873,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 218.10369386997849,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.11769663914059952,
+            "upper": -0.050684470365140184
+          }
+        },
+        "holdout": {
+          "alerts": 2466,
+          "resolved": 1435,
+          "open": 15,
+          "skipped": 1016,
+          "skipReasons": {
+            "no-plan": 1016
+          },
+          "winRate": 0.6613240418118467,
+          "avgNetR": -0.05937089269454901,
+          "sumNetR": -85.19723101667783,
+          "medianNetR": 0.42660726748597105,
+          "avgGrossR": -0.00816470808486949,
+          "avgFeeR": 0.05196884745044392,
+          "avgFundingR": -0.0007626628407645102,
+          "avgHoldMin": 2716.784668989547,
+          "exitCounts": {
+            "tp": 949,
+            "sl": 486,
+            "time": 0,
+            "open": 15
+          },
+          "maxDrawdownR": 95.02389365252435,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.10798119015742126,
+            "upper": -0.012321577887583517
+          }
+        },
+        "all": {
+          "alerts": 6404,
+          "resolved": 3889,
+          "open": 15,
+          "skipped": 2500,
+          "skipReasons": {
+            "no-plan": 2500
+          },
+          "winRate": 0.6505528413473901,
+          "avgNetR": -0.07489739231592614,
+          "sumNetR": -291.27595871663675,
+          "medianNetR": 0.4274455591348233,
+          "avgGrossR": -0.02431041264445387,
+          "avgFeeR": 0.05086839421929954,
+          "avgFundingR": -0.0002814145478264521,
+          "avgHoldMin": 2692.5469272306505,
+          "exitCounts": {
+            "tp": 2530,
+            "sl": 1359,
+            "time": 0,
+            "open": 15
+          },
+          "maxDrawdownR": 305.09566807851627,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.10390332984556386,
+            "upper": -0.04582247882737978
+          }
+        }
+      },
+      "ETH-USDT-SWAP": {
+        "dev": {
+          "alerts": 4211,
+          "resolved": 3025,
+          "open": 0,
+          "skipped": 1186,
+          "skipReasons": {
+            "no-plan": 1186
+          },
+          "winRate": 0.6809917355371901,
+          "avgNetR": -0.026389468746669895,
+          "sumNetR": -79.82814295867644,
+          "medianNetR": 0.43352570694087544,
+          "avgGrossR": 0.021053979974480667,
+          "avgFeeR": 0.04744344872115076,
+          "avgFundingR": 0,
+          "avgHoldMin": 2051.842644628099,
+          "exitCounts": {
+            "tp": 2060,
+            "sl": 965,
+            "time": 0,
+            "open": 0
+          },
+          "maxDrawdownR": 90.58112922838056,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.054497930675311286,
+            "upper": 0.0005766298890734323
+          }
+        },
+        "holdout": {
+          "alerts": 2805,
+          "resolved": 1822,
+          "open": 13,
+          "skipped": 970,
+          "skipReasons": {
+            "no-plan": 970
+          },
+          "winRate": 0.6904500548847421,
+          "avgNetR": -0.015315895562777427,
+          "sumNetR": -27.905561715380472,
+          "medianNetR": 0.4293360013699869,
+          "avgGrossR": 0.03517747970421337,
+          "avgFeeR": 0.050481692731397236,
+          "avgFundingR": 0.00001168253559391841,
+          "avgHoldMin": 1692.390779363337,
+          "exitCounts": {
+            "tp": 1258,
+            "sl": 564,
+            "time": 0,
+            "open": 13
+          },
+          "maxDrawdownR": 48.68618693911721,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.047586790533921994,
+            "upper": 0.01649939085358489
+          }
+        },
+        "all": {
+          "alerts": 7016,
+          "resolved": 4847,
+          "open": 13,
+          "skipped": 2156,
+          "skipReasons": {
+            "no-plan": 2156
+          },
+          "winRate": 0.6845471425624098,
+          "avgNetR": -0.022226883572118487,
+          "sumNetR": -107.7337046740583,
+          "medianNetR": 0.43181168631067773,
+          "avgGrossR": 0.02636304052896235,
+          "avgFeeR": 0.04858553260534073,
+          "avgFundingR": 0.000004391495740070011,
+          "avgHoldMin": 1916.7237466474107,
+          "exitCounts": {
+            "tp": 3318,
+            "sl": 1529,
+            "time": 0,
+            "open": 13
+          },
+          "maxDrawdownR": 136.2290682210166,
+          "bootstrap": {
+            "B": 2000,
+            "seed": 20261215,
+            "lower": -0.04266300335075522,
+            "upper": -0.0012918299564276027
+          }
+        }
+      }
+    }
+  },
+  "windows": {
+    "dev": [
+      1761696000000,
+      1784160000000
+    ],
+    "holdout": [
+      1784160000000,
+      1797338700000
+    ],
+    "all": [
+      1761696000000,
+      1797338700000
+    ]
+  }
+}
