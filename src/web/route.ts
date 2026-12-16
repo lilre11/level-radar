@@ -1,17 +1,17 @@
 export const SYMBOLS = ['BTC', 'ETH'] as const
 export type Sym = (typeof SYMBOLS)[number]
-export type TabId = 'panel' | 'alarmlar' | 'sinyaller' | 'sistem'
-const TABS: readonly TabId[] = ['panel', 'alarmlar', 'sinyaller', 'sistem']
+export type TabId = 'panel' | 'alerts' | 'signals' | 'system'
+const TABS: readonly TabId[] = ['panel', 'alerts', 'signals', 'system']
 export interface Route {
   sym: Sym
   tab: TabId
-  /** Seçili sinyal kimliği (`?sig=`): Sinyaller çekmecesi ve Panel çizgileri bunu izler. */
+  /** Selected signal id (`?sig=`): the Signals drawer and the Panel lines follow it. */
   sig: number | null
 }
 
 export const instId = (s: Sym) => `${s}-USDT-SWAP`
 
-/** `?s=ETH&t=sistem&sig=12` -> rota; geçersiz/eksik değerler BTC / panel / seçimsiz olur. */
+/** `?s=ETH&t=system&sig=12` -> route; invalid/missing values fall back to BTC / panel / no selection. */
 export function parseRoute(search: string): Route {
   const q = new URLSearchParams(search)
   const s = q.get('s')

@@ -15,13 +15,13 @@ import type { Candle } from '../../../src/shared/types.ts'
 import type { Signal } from '../../../src/shared/signals.ts'
 
 const SYM = 'BTC-USDT-SWAP'
-const T0 = Date.UTC(2026, 11, 1, 10, 0) // tetik mumunun (15m) kapanışı; tarama bu dakikadan başlar
+const T0 = Date.UTC(2026, 11, 1, 10, 0) // close of the trigger candle (15m); scanning starts from this minute
 const at = (i: number) => T0 + i * MIN
 const DEADLINE = T0 + 48 * 15 * MIN
 
 type P = Partial<Candle>
 
-/** LONG: giriş 100, SL 95 (risk 5), TP1 110 (R1 = 2), TP2 120 (R2 = 4). */
+/** LONG: entry 100, SL 95 (risk 5), TP1 110 (R1 = 2), TP2 120 (R2 = 4). */
 function mk(over: Partial<Omit<Signal, 'id'>> = {}): Omit<Signal, 'id'> {
   return {
     ts: T0, symbol: SYM, tf: '15m', trigger: 'reaction', direction: 'long',
@@ -33,11 +33,11 @@ function mk(over: Partial<Omit<Signal, 'id'>> = {}): Omit<Signal, 'id'> {
     ...over,
   }
 }
-/** SHORT aynası: giriş 100, SL 105, TP1 90, TP2 80. */
+/** SHORT mirror: entry 100, SL 105, TP1 90, TP2 80. */
 const mkShort = (over: Partial<Omit<Signal, 'id'>> = {}) =>
   mk({ direction: 'short', sl: 105, tp1: 90, tp2: 80, ...over })
 
-/** Varsayılan ücret %0,05: maliyet = 2 × 0,0005 × 100 / 5 = 0,02R. */
+/** Default fee 0.05%: cost = 2 × 0.0005 × 100 / 5 = 0.02R. */
 const net = (r: number, fee = 0.02) => r - fee
 
 function setup(fake: FakeOkxOpts = {}, fetchWrap?: (f: typeof fetch) => typeof fetch) {
@@ -50,7 +50,7 @@ function setup(fake: FakeOkxOpts = {}, fetchWrap?: (f: typeof fetch) => typeof f
   const tracker = new OutcomeTracker({ db, bus, rest })
   const emitted: Array<BusEvents['signal:update']> = []
   bus.on('signal:update', p => emitted.push(p))
-  /** i'inci dakikaya (ts = T0 + i dk) tek 1m mum; varsayılan o=h=l=c=100. */
+  /** A single 1m candle at the i-th minute (ts = T0 + i min); default o=h=l=c=100. */
   const put = (i: number, p: P = {}) => upsertCandles(db, SYM, makeCandles(at(i), 1, () => p))
   const flat = (from: number, n: number, price: number) =>
     upsertCandles(db, SYM, makeCandles(at(from), n, () => ({ o: price, h: price, l: price, c: price })))
@@ -59,8 +59,8 @@ function setup(fake: FakeOkxOpts = {}, fetchWrap?: (f: typeof fetch) => typeof f
 }
 
 /**
- * i'inci dakikanın 60 adet 1 sn mumu; `marks` saniye → kısmi OHLC. Diğer saniyeler `base` düz fiyatında
- * (LONG için girişin üstü, SHORT için altı: TP1 sonrası girişe değmiş sayılmasın).
+ * The 60 1 s candles of the i-th minute; `marks` second → partial OHLC. The other seconds sit at the flat `base` price
+ * (above the entry for LONG, below for SHORT: so the entry is not counted as touched after TP1).
  */
 function seconds(i: number, marks: Record<number, P>, base = 102): Map<string, Candle[]> {
   const rows = Array.from({ length: 60 }, (_, k) => ({
@@ -73,7 +73,7 @@ function seconds(i: number, marks: Record<number, P>, base = 102): Map<string, C
 afterEach(() => { vi.restoreAllMocks() })
 
 describe('OutcomeTracker — LONG', () => {
-  it('SL → −1R, net ücret düşülmüş; güncelleme kaydı ve olay', async () => {
+  it('SL → −1R, net with the fee deducted; update record and event', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 101, l: 99 })
@@ -91,16 +91,16 @@ describe('OutcomeTracker — LONG', () => {
     expect(listOpenSignals(t.db)).toEqual([])
   })
 
-  it('tarama tetik kapanışından sonraki ilk 1m mumdan başlar', async () => {
+  it('scanning starts from the first 1m candle after the trigger close', async () => {
     const t = setup()
     const id = t.add(mk())
-    t.put(-1, { l: 90 }) // tetik mumunun son dakikası: taranmaz
+    t.put(-1, { l: 90 }) // the last minute of the trigger candle: not scanned
     t.put(0)
     await t.tracker.resolveAll()
     expect(getSignal(t.db, id)).toMatchObject({ state: 'open', lastCheckedTs: at(0) })
   })
 
-  it('TP1 sonra TP2 → 0,5·R1 + 0,5·R2; iki güncelleme sırayla', async () => {
+  it('TP1 then TP2 → 0.5·R1 + 0.5·R2; two updates in order', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 110 })
@@ -118,7 +118,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(t.emitted[0]!.signal).toMatchObject({ state: 'tp1', tp1Hit: true, resolvedAt: null })
   })
 
-  it('TP1 sonra girişe dönüş → BE = 0,5·R1', async () => {
+  it('TP1 then a return to the entry → BE = 0.5·R1', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 111 })
@@ -130,7 +130,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(listSignalUpdates(t.db, id).map(u => [u.state, u.price])).toEqual([['tp1', 110], ['be', 100]])
   })
 
-  it('TP1 mumunda girişe değmek BE sayılmaz; BE kontrolü sonraki mumdan başlar', async () => {
+  it('touching the entry on the TP1 candle does not count as BE; the BE check starts from the next candle', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 110, l: 99 })
@@ -146,7 +146,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'be'])
   })
 
-  it('TP1 sonrası aynı mumda TP2 ve giriş → BE', async () => {
+  it('after TP1, TP2 and the entry in the same candle → BE', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 110 })
@@ -155,7 +155,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'be', rGross: 1 })
   })
 
-  it('1m TP1 mumunda (1 sn yok) TP2 ve giriş sayılmaz; sonraki mumlar karar verir', async () => {
+  it('on the 1m TP1 candle (no 1 s data) TP2 and the entry are not counted; the following candles decide', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 125, l: 99 })
@@ -167,7 +167,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'be'])
   })
 
-  it('1m TP1 mumunda yalnızca TP2 değerse çözülmez; sonraki mumda TP2 → tp2', async () => {
+  it('if only TP2 is touched on the 1m TP1 candle it is not resolved; TP2 on the next candle → tp2', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 125, l: 101 })
@@ -178,7 +178,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(1) })
   })
 
-  it('tek hedefli sinyalde TP1 → çözüldü, R = R1', async () => {
+  it('single-target signal: TP1 → resolved, R = R1', async () => {
     const t = setup()
     const id = t.add(mk({ tp2: null }))
     t.put(0, { h: 110.2 })
@@ -192,7 +192,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(listOpenSignals(t.db)).toEqual([])
   })
 
-  it('belirsiz dakika: tek 1 sn isteği, önce SL → sl', async () => {
+  it('ambiguous minute: a single 1 s request, SL first → sl', async () => {
     const t = setup({ seconds: seconds(3, { 10: { l: 94 }, 20: { h: 111 } }) })
     const id = t.add(mk())
     t.flat(0, 3, 100)
@@ -205,7 +205,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1, tp1Hit: false, resolvedAt: at(3) + 10_000 })
   })
 
-  it('belirsiz dakika: 1 sn önce TP1, dakikanın kalanında dokunuş yok → tp1, sonraki 1m mumdan devam', async () => {
+  it('ambiguous minute: 1 s data shows TP1 first, no touch in the rest of the minute → tp1, continue from the next 1m candle', async () => {
     const t = setup({ seconds: seconds(0, { 5: { h: 110 } }) })
     const id = t.add(mk())
     t.put(0, { h: 110, l: 94 })
@@ -219,7 +219,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3, resolvedAt: at(1) })
   })
 
-  it('belirsiz dakika: 1 sn önce TP1, aynı dakikada girişe düşüş → be (o saniyede)', async () => {
+  it('ambiguous minute: 1 s data shows TP1 first, a drop to the entry in the same minute → be (at that second)', async () => {
     const t = setup({ seconds: seconds(0, { 5: { h: 110 }, 30: { l: 94 }, 40: { h: 120 } }) })
     const id = t.add(mk())
     t.put(0, { h: 120, l: 94 })
@@ -228,7 +228,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(listSignalUpdates(t.db, id).map(u => [u.state, u.ts])).toEqual([['tp1', at(0) + 5000], ['be', at(0) + 30_000]])
   })
 
-  it('belirsiz dakika: 1 sn önce TP1, aynı dakikada TP2 → tp2; aynı saniyede giriş de varsa be', async () => {
+  it('ambiguous minute: 1 s data shows TP1 first, TP2 in the same minute → tp2; be if the entry is also in the same second', async () => {
     const a = setup({ seconds: seconds(0, { 5: { h: 110 }, 40: { h: 120 } }) })
     const ida = a.add(mk())
     a.put(0, { h: 120, l: 94 })
@@ -242,7 +242,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(b.db, idb)).toMatchObject({ state: 'be', rGross: 1, resolvedAt: at(0) + 40_000 })
   })
 
-  it('1 sn verisi yok → ambiguous (rGross −1, net de düşülür)', async () => {
+  it('no 1 s data → ambiguous (rGross −1, the fee is deducted from net too)', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 111, l: 94 })
@@ -254,7 +254,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(t.emitted.map(e => e.update.state)).toEqual(['ambiguous'])
   })
 
-  it('1 sn isteği hata verirse ya da aynı saniyede ikisi → ambiguous', async () => {
+  it('if the 1 s request fails, or both are in the same second → ambiguous', async () => {
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
     const err = setup({ failOnce: { path: '/api/v5/market/history-candles', page: 1, code: '51001' } })
     const a = err.add(mk())
@@ -270,14 +270,14 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(same.db, b)).toMatchObject({ state: 'ambiguous', rGross: -1 })
   })
 
-  it('zaman aşımı TP1 öncesi: 48 × 15m dolunca kapanıştaki R', async () => {
+  it('timeout before TP1: the R at the close when 48 × 15m are up', async () => {
     const t = setup()
     const id = t.add(mk())
     t.flat(0, 719, 101)
     await t.tracker.resolveAll()
     expect(getSignal(t.db, id)).toMatchObject({ state: 'open', lastCheckedTs: at(718) })
     t.put(719, { o: 101, h: 103, l: 101, c: 102 })
-    t.put(720, { l: 90 }) // süre dışı: taranmaz
+    t.put(720, { l: 90 }) // outside the period: not scanned
     await t.tracker.resolveAll()
     const s = getSignal(t.db, id)!
     expect(s).toMatchObject({ state: 'timeout', tp1Hit: false, resolvedAt: DEADLINE, lastCheckedTs: at(719) })
@@ -286,21 +286,21 @@ describe('OutcomeTracker — LONG', () => {
     expect(listSignalUpdates(t.db, id).at(-1)).toMatchObject({ ts: DEADLINE, state: 'timeout', price: 102 })
   })
 
-  it('1m sinyal: 48 bir dakikalık mum dolunca zaman aşımı', async () => {
+  it('1m signal: timeout when 48 one-minute candles are up', async () => {
     const t = setup()
     const id = t.add(mk({ tf: '1m' }))
     t.flat(0, 47, 101)
     await t.tracker.resolveAll()
     expect(getSignal(t.db, id)).toMatchObject({ state: 'open', lastCheckedTs: at(46) })
     t.put(47, { o: 101, h: 103, l: 101, c: 102 })
-    t.put(48, { l: 90 }) // süre dışı: taranmaz
+    t.put(48, { l: 90 }) // outside the period: not scanned
     await t.tracker.resolveAll()
     const s = getSignal(t.db, id)!
     expect(s).toMatchObject({ state: 'timeout', tp1Hit: false, resolvedAt: T0 + 48 * MIN, lastCheckedTs: at(47) })
     expect(s.rGross).toBeCloseTo(0.4, 12)
   })
 
-  it('zaman aşımı TP1 sonrası: 0,5·R1 + 0,5·R(kapanış)', async () => {
+  it('timeout after TP1: 0.5·R1 + 0.5·R(close)', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 110 })
@@ -312,7 +312,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'timeout'])
   })
 
-  it('MFE/MAE (R) her mumda güncellenir', async () => {
+  it('MFE/MAE (R) is updated on every candle', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 104, l: 98 })
@@ -324,7 +324,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(s.maeR).toBeCloseTo(-0.4, 12)
   })
 
-  it('netR ayardaki ücretle (%0,1 → 0,04R)', async () => {
+  it('netR uses the fee from the settings (0.1% → 0.04R)', async () => {
     const t = setup()
     kvSet(t.db, 'positionSettings', { feePct: 0.1 })
     const id = t.add(mk())
@@ -334,7 +334,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)!.rNet).toBeCloseTo(3 - 0.04, 12)
   })
 
-  it('genç 1m deliği (≤ 2 sa) taramayı durdurur; dakika sonradan dolunca kaldığı yerden tarar', async () => {
+  it('a young 1m hole (≤ 2 h) stops the scan; when the minute is filled in later it resumes where it left off', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0)
@@ -343,16 +343,16 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'open', lastCheckedTs: at(0) })
     t.put(1, { h: 111 })
     await t.tracker.resolveAll()
-    // 1. dakikada TP1, 2. dakikada girişin altı → BE (SL değil)
+    // TP1 in the 1st minute, below the entry in the 2nd → BE (not SL)
     expect(getSignal(t.db, id)).toMatchObject({ state: 'be', tp1Hit: true, rGross: 1, resolvedAt: at(2) })
     expect(t.emitted.map(e => e.update.state)).toEqual(['tp1', 'be'])
   })
 
-  it('genç delik: en yeni mum delikten tam 2 sa sonra → açık kalır; dakika gelince çözülür', async () => {
+  it('young hole: the newest candle exactly 2 h after the hole → stays open; resolved once the minute arrives', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0)
-    t.put(121) // en yeni − delik(1) = 120 dk: kalıcı sayılmaz
+    t.put(121) // newest − hole(1) = 120 min: not counted as permanent
     await t.tracker.resolveAll()
     expect(getSignal(t.db, id)).toMatchObject({ state: 'open', resolvedAt: null, lastCheckedTs: at(0) })
     t.put(1, { l: 94 })
@@ -360,11 +360,11 @@ describe('OutcomeTracker — LONG', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1, resolvedAt: at(1) })
   })
 
-  it('kalıcı delik (2 sa\'ten eski) → ambiguous, resolvedAt = delik dakikası', async () => {
+  it('permanent hole (older than 2 h) → ambiguous, resolvedAt = the hole minute', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { h: 104, l: 99 })
-    t.put(122) // en yeni − delik(1) = 121 dk
+    t.put(122) // newest − hole(1) = 121 min
     await t.tracker.resolveAll()
     const s = getSignal(t.db, id)!
     expect(s).toMatchObject({ state: 'ambiguous', tp1Hit: false, rGross: -1, resolvedAt: at(1), lastCheckedTs: at(0) })
@@ -377,7 +377,7 @@ describe('OutcomeTracker — LONG', () => {
     expect(listOpenSignals(t.db)).toEqual([])
   })
 
-  it('durum değişimi atomik: güncelleme satırı yazılamazsa sinyal satırı da değişmez, olay yok', async () => {
+  it('a state change is atomic: if the update row cannot be written the signal row does not change either, and there is no event', async () => {
     const t = setup()
     const id = t.add(mk())
     t.put(0, { l: 94 })
@@ -388,7 +388,7 @@ describe('OutcomeTracker — LONG', () => {
   })
 })
 
-describe('OutcomeTracker — SHORT aynaları', () => {
+describe('OutcomeTracker — SHORT mirrors', () => {
   it('SL → −1R', async () => {
     const t = setup()
     const id = t.add(mkShort())
@@ -397,7 +397,7 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1, resolvedAt: at(0) })
   })
 
-  it('TP1 sonra TP2 → 3R', async () => {
+  it('TP1 then TP2 → 3R', async () => {
     const t = setup()
     const id = t.add(mkShort())
     t.put(0, { l: 89 })
@@ -406,7 +406,7 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', tp1Hit: true, rGross: 3 })
   })
 
-  it('TP1 mumunda girişe değmek BE değil; sonraki mumda girişe dönüş → BE', async () => {
+  it('touching the entry on the TP1 candle is not BE; a return to the entry on the next candle → BE', async () => {
     const t = setup()
     const id = t.add(mkShort())
     t.put(0, { l: 90, h: 100.5 })
@@ -418,7 +418,7 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'be', rGross: 1 })
   })
 
-  it('tek hedef → R1; MFE/MAE ayna', async () => {
+  it('single target → R1; MFE/MAE mirrored', async () => {
     const t = setup()
     const id = t.add(mkShort({ tp2: null }))
     t.put(0, { l: 98, h: 102 })
@@ -430,7 +430,7 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(s.maeR).toBeCloseTo(-0.4, 12)
   })
 
-  it('belirsiz dakika, 1 sn: önce SL → sl; önce TP1 sonra girişe dönüş → be', async () => {
+  it('ambiguous minute, 1 s: SL first → sl; TP1 first then a return to the entry → be', async () => {
     const a = setup({ seconds: seconds(0, { 3: { h: 106 }, 9: { l: 89 } }, 98) })
     const ida = a.add(mkShort())
     a.put(0, { h: 106, l: 89 })
@@ -444,7 +444,7 @@ describe('OutcomeTracker — SHORT aynaları', () => {
     expect(getSignal(b.db, idb)).toMatchObject({ state: 'be', tp1Hit: true, rGross: 1, resolvedAt: at(0) + 9000 })
   })
 
-  it('zaman aşımı TP1 öncesi', async () => {
+  it('timeout before TP1', async () => {
     const t = setup()
     const id = t.add(mkShort())
     t.flat(0, 720, 101)
@@ -455,8 +455,8 @@ describe('OutcomeTracker — SHORT aynaları', () => {
   })
 })
 
-describe('OutcomeTracker — adaylar ve atlananlar', () => {
-  it('gönderilmemiş sl_too_wide adayı da sonuçlanır', async () => {
+describe('OutcomeTracker — candidates and skipped', () => {
+  it('an unsent sl_too_wide candidate is resolved too', async () => {
     const t = setup()
     const id = t.add(mk({ sent: false, reasons: ['sl_too_wide'], primaryState: 'sl_too_wide' }))
     t.put(0, { l: 95 })
@@ -464,7 +464,7 @@ describe('OutcomeTracker — adaylar ve atlananlar', () => {
     expect(getSignal(t.db, id)).toMatchObject({ state: 'sl', rGross: -1 })
   })
 
-  it('data_gap / no_target: işlem gibi çözülmez; resolvedAt = ts, güncelleme yok, bir daha listelenmez', async () => {
+  it('data_gap / no_target: not resolved like a trade; resolvedAt = ts, no update, not listed again', async () => {
     const t = setup()
     const gap = t.add(mk({ sent: false, reasons: ['data_gap'], primaryState: 'data_gap' }))
     const noTarget = t.add(mk({ sent: false, tp1: 100, tp2: null, reasons: ['no_target'], primaryState: 'no_target' }))
@@ -479,18 +479,18 @@ describe('OutcomeTracker — adaylar ve atlananlar', () => {
   })
 })
 
-describe('OutcomeTracker — tetikleme ve sıra', () => {
-  it("REST ile sonradan dolan mumlar: 'catchup:done' çözümü tetikler", async () => {
+describe('OutcomeTracker — triggering and ordering', () => {
+  it("candles filled in later by REST: 'catchup:done' triggers resolution", async () => {
     const t = setup()
     t.tracker.start()
     const id = t.add(mk())
-    t.put(0, { l: 94 }) // olay yayınlanmadan yazıldı (REST geri doldurma)
+    t.put(0, { l: 94 }) // written without an event being emitted (REST backfill)
     t.bus.emit('catchup:done', { reason: 'test', candlesOnly: true, at: 0 })
     await vi.waitFor(() => expect(getSignal(t.db, id)!.state).toBe('sl'))
     t.tracker.stop()
   })
 
-  it("'candle1m:stored' (canlı ya da değil) çözümü tetikler; stop() sonrası tetiklemez", async () => {
+  it("'candle1m:stored' (live or not) triggers resolution; after stop() it does not", async () => {
     const t = setup()
     t.tracker.start()
     const id = t.add(mk())
@@ -504,9 +504,9 @@ describe('OutcomeTracker — tetikleme ve sıra', () => {
     expect(getSignal(t.db, id)!.state).toBe('tp1')
   })
 
-  it('aynı anda iki resolveAll çağrısı tek tarama yapar', async () => {
+  it('two simultaneous resolveAll calls make a single scan', async () => {
     const t = setup({ seconds: seconds(0, { 10: { l: 94 }, 20: { h: 111 } }) }, f => async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
-      await new Promise(r => setTimeout(r, 10)) // istek sürerken ikinci çağrı gelsin
+      await new Promise(r => setTimeout(r, 10)) // let the second call arrive while the request is in flight
       return f(input, init)
     })
     const id = t.add(mk())
@@ -518,7 +518,7 @@ describe('OutcomeTracker — tetikleme ve sıra', () => {
     expect(getSignal(t.db, id)!.state).toBe('sl')
   })
 
-  it('çalışma sırasında gelen çağrı yeni mumları da tarar', async () => {
+  it('a call arriving during a run also scans the new candles', async () => {
     const t = setup({ seconds: seconds(0, { 10: { h: 111 } }) }, f => async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
       await new Promise(r => setTimeout(r, 10))
       return f(input, init)
@@ -526,13 +526,13 @@ describe('OutcomeTracker — tetikleme ve sıra', () => {
     const id = t.add(mk())
     t.put(0, { h: 111, l: 94 })
     const first = t.tracker.resolveAll()
-    t.put(1, { h: 121, l: 101 }) // ilk tarama 0. dakikayı okuduktan sonra geldi
+    t.put(1, { h: 121, l: 101 }) // arrived after the first scan read minute 0
     const second = t.tracker.resolveAll()
     await Promise.all([first, second])
     expect(getSignal(t.db, id)).toMatchObject({ state: 'tp2', rGross: 3 })
   })
 
-  it('reddedilen çalışma günlüğe yazılır, işlenmemiş ret olmaz', async () => {
+  it('a rejected run is logged, there is no unhandled rejection', async () => {
     const t = setup()
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     t.tracker.start()

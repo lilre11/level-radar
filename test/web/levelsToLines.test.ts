@@ -20,32 +20,32 @@ const payload = (zones: Zone[], price: number | null = 100): LevelsPayload =>
   ({ symbol: 'BTC-USDT-SWAP', levels: zones.flatMap(z => z.members), zones, tol: 1, price })
 
 describe('levelsToLines', () => {
-  it('kapalı ailenin çizgisi yok', () => {
+  it('no line for a disabled family', () => {
     const p = payload([zone([lv('a', 'daily', 100)]), zone([lv('b', 'weekly', 120)])])
     const lines = levelsToLines(p, { ...ALL, weekly: false }, COLORS)
     expect(lines.map(l => l.key)).toEqual(['lvl:a'])
   })
 
-  it('puanı 1 olan bölge için kesikli çizgi yok; düz çizgi etiketli ve aile renkli', () => {
+  it('no dashed line for a score-1 zone; solid line is labelled and family-coloured', () => {
     const lines = levelsToLines(payload([zone([lv('a', 'daily', 100, 'PDH')])]), ALL, COLORS)
     expect(lines).toEqual([{ price: 100, title: 'PDH', color: 'd', style: 'solid', key: 'lvl:a', axisLabel: true }])
   })
 
-  it('VWAP noktalı çizilir', () => {
+  it('VWAP is drawn dotted', () => {
     const lines = levelsToLines(payload([zone([lv('v', 'vwap', 100)])]), ALL, COLORS)
     expect(lines[0]!.style).toBe('dotted')
   })
 
-  it('puanı 3 olan bölge için low ve high\'da iki kesikli çizgi (nötr renk, üstte etiket)', () => {
-    const z = zone([lv('a', 'daily', 100, 'PDH'), lv('b', 'weekly', 101, 'PWH'), lv('c', 'vwap', 102, 'VWAP-G')])
+  it('score-3 zone gets two dashed lines at low and high (neutral colour, label on top)', () => {
+    const z = zone([lv('a', 'daily', 100, 'PDH'), lv('b', 'weekly', 101, 'PWH'), lv('c', 'vwap', 102, 'VWAP-D')])
     const dashed = levelsToLines(payload([z]), ALL, COLORS).filter(l => l.style === 'dashed')
     expect(dashed.map(l => l.price).sort()).toEqual([100, 102])
     expect(dashed.every(l => l.color === 'z')).toBe(true)
-    expect(dashed.find(l => l.price === 102)!.title).toMatch(/^bölge · 3 aile/)
+    expect(dashed.find(l => l.price === 102)!.title).toMatch(/^zone · 3 families/)
     expect(dashed.find(l => l.price === 100)!.title).toBe('')
   })
 
-  it('aile anahtarı bölgeyi yeniden sayar: VWAP kapanınca 2 aileli bölge kaybolur', () => {
+  it('family toggle recounts the zone: a 2-family zone disappears when VWAP is turned off', () => {
     const z = zone([lv('a', 'daily', 100), lv('v', 'vwap', 101)])
     const p = payload([z])
     expect(levelsToLines(p, ALL, COLORS).filter(l => l.style === 'dashed')).toHaveLength(2)
@@ -54,7 +54,7 @@ describe('levelsToLines', () => {
     expect(off.map(l => l.key)).toEqual(['lvl:a'])
   })
 
-  it('anahtarlar benzersiz ve iki çağrıda aynı', () => {
+  it('keys are unique and the same across two calls', () => {
     const p = payload([
       zone([lv('a', 'daily', 100), lv('b', 'weekly', 101), lv('c', 'vwap', 102)]),
       zone([lv('d', 'va', 110), lv('e', 'npoc', 110)]),
@@ -66,14 +66,14 @@ describe('levelsToLines', () => {
     expect(new Set(k1).size).toBe(k1.length)
   })
 
-  it('low === high olan bölgede tek kesikli çizgi', () => {
+  it('a single dashed line for a zone with low === high', () => {
     const z = zone([lv('d', 'va', 110), lv('e', 'npoc', 110)])
     expect(levelsToLines(payload([z]), ALL, COLORS).filter(l => l.style === 'dashed')).toHaveLength(1)
   })
 })
 
 describe('zonesToBands', () => {
-  it('yalnızca etkin üyelerde ≥ 2 aileli bölgeler; sınırlar etkin üyelerden', () => {
+  it('only zones with ≥ 2 families among active members; borders from active members', () => {
     const z = zone([lv('a', 'daily', 100), lv('b', 'weekly', 101), lv('c', 'vwap', 102)])
     const p = payload([z, zone([lv('x', 'va', 200)])])
     expect(zonesToBands(p, ALL)).toEqual([{ low: 100, high: 102, key: 'zone:100:102' }])
@@ -92,14 +92,14 @@ describe('nearbyZones', () => {
   ]
   const p = payload(zones)
 
-  it('±%10 dışını atar, her yönde en çok 5, en yakın önce', () => {
+  it('drops anything beyond ±10%, at most 5 per side, nearest first', () => {
     const r = nearbyZones(p, 100)
     expect(r.above.map(z => z.members[0]!.id)).toEqual(['u1', 'u2', 'u3', 'u4', 'u5'])
     expect(r.below.map(z => z.members[0]!.id)).toEqual(['d1', 'd2', 'd3', 'd4', 'd5'])
     expect(r.inside.map(z => z.members.map(m => m.id))).toEqual([['in-a', 'in-b']])
   })
 
-  it('sınırın içindeki en uzak bölge dahil, dışı hariç', () => {
+  it('the farthest zone within the limit is included, anything outside is excluded', () => {
     const r = nearbyZones(p, 100, 0.10, 20)
     const ids = [...r.above, ...r.below].map(z => z.members[0]!.id)
     expect(ids).not.toContain('far-up')
@@ -107,9 +107,9 @@ describe('nearbyZones', () => {
     expect(ids).toContain('u7')
   })
 
-  it('kapalı ailenin üyeleri listeden düşer', () => {
+  it('members of a disabled family drop out of the list', () => {
     const r = nearbyZones(p, 100, 0.10, 5, { ...ALL, daily: false })
-    // in-a (99,9) kapalı ailede; in-b (100,1) artık tek başına fiyatın üstünde
+    // in-a (99.9) is in the disabled family; in-b (100.1) is now alone above the price
     expect(r.above.map(z => z.members[0]!.id)).toEqual(['in-b'])
     expect(r.inside).toEqual([])
   })

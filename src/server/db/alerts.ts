@@ -4,7 +4,7 @@ import type { AlertOutcome, AlertPlan, LevelAlert, TouchSide } from '../../share
 type Row = Record<string, any>
 
 function planFromRow(r: Row): AlertPlan | null {
-  if (r.plan_dir === null) return null // eski satır: plan yok
+  if (r.plan_dir === null) return null // old row: no plan
   if (r.plan_skip !== null) return { dir: r.plan_dir, entry: r.plan_entry, skip: r.plan_skip, feeR: r.plan_fee_r }
   return { dir: r.plan_dir, entry: r.plan_entry, tp: r.plan_tp, sl: r.plan_sl, feeR: r.plan_fee_r, skip: null }
 }
@@ -39,7 +39,7 @@ export function getAlert(db: DatabaseSync, id: number): LevelAlert | null {
 
 export interface AlertQuery { symbol?: string; fromTs?: number; toTs?: number; limit: number }
 
-/** En yeni başta; `toTs` hariç. */
+/** Newest first; `toTs` excluded. */
 export function listAlerts(db: DatabaseSync, q: AlertQuery): LevelAlert[] {
   const where: string[] = []
   const args: SQLInputValue[] = []
@@ -51,9 +51,9 @@ export function listAlerts(db: DatabaseSync, q: AlertQuery): LevelAlert[] {
 }
 
 /**
- * Aynı sembol + yön için `sinceTs`'den sonra (hariç) kayıtlı alarm var mı (dedup)? Şunlardan biri yeterli:
- * - [zoneLow, zoneHigh] aralığı kesişir (uçlar dahil): bölgeye VWAP katılması ya da nPOC'un düşmesi yeni alarm sayılmaz;
- * - üyelerden biri ortak: hareketli seviye (VWAP) tek başına bölge olduğunda her dakika başka fiyatta, kesişmeyen bir bölge verir.
+ * Is there a recorded alert for the same symbol + direction after `sinceTs` (exclusive) (dedup)? Either is enough:
+ * - the [zoneLow, zoneHigh] range overlaps (ends included): a VWAP joining the zone or an nPOC dropping out is not a new alert;
+ * - a member is shared: when a moving level (VWAP) is a zone by itself it yields a non-overlapping zone at a different price every minute.
  */
 export function hasRecentAlert(
   db: DatabaseSync, symbol: string, side: TouchSide, zoneLow: number, zoneHigh: number, memberIds: string[], sinceTs: number,
@@ -67,8 +67,8 @@ export function hasRecentAlert(
 }
 
 /**
- * Aynı sembol + bölge için `sinceTs`'den sonra (hariç) kayıtlı alarmlar, yön fark etmeksizin: sayı ve en yeninin yönü.
- * Bölge eşleşmesi hasRecentAlert ile aynıdır (aralık kesişimi, uçlar dahil, ya da ortak üye).
+ * Alerts recorded for the same symbol + zone after `sinceTs` (exclusive), regardless of direction: the count and the direction of the newest.
+ * Zone matching is the same as hasRecentAlert (range overlap, ends included, or a shared member).
  */
 export function zoneTouchHistory(
   db: DatabaseSync, symbol: string, zoneLow: number, zoneHigh: number, memberIds: string[], sinceTs: number,
@@ -86,19 +86,19 @@ export function markAlertSent(db: DatabaseSync, id: number): void {
   db.prepare('UPDATE level_alerts SET sent = 1 WHERE id = ?').run(id)
 }
 
-/** Alarm mesajının Telegram kimliği (yanıtlar bu mesaja gider). */
+/** Telegram ID of the alert message (replies go to this message). */
 export function setAlertTelegramMsgId(db: DatabaseSync, id: number, msgId: number): void {
   db.prepare('UPDATE level_alerts SET telegram_msg_id = ? WHERE id = ?').run(msgId, id)
 }
 
-/** Açık planlar (işlem açılmış, sonuç yok), `ts < beforeTs`: dokunan mumun kendisi hariç kalır. `symbol` null ise hepsi; eski alarm başta. */
+/** Open plans (trade opened, no outcome), `ts < beforeTs`: the touching candle itself is excluded. All symbols if `symbol` is null; oldest alert first. */
 export function listOpenPlans(db: DatabaseSync, symbol: string | null, beforeTs: number): LevelAlert[] {
   const sql = `SELECT * FROM level_alerts WHERE plan_tp IS NOT NULL AND outcome IS NULL AND ts < ?${symbol === null ? '' : ' AND symbol = ?'} ORDER BY ts, id`
   const rows = (symbol === null ? db.prepare(sql).all(beforeTs) : db.prepare(sql).all(beforeTs, symbol)) as Row[]
   return rows.map(fromRow)
 }
 
-/** Planı sonuçlandırır; zaten sonuçlanmışsa dokunmaz ve false döner (yinelenen olay ikinci kez yayınlanmasın). */
+/** Settles the plan; if already settled it leaves it alone and returns false (so a duplicate event is not published twice). */
 export function saveAlertOutcome(db: DatabaseSync, id: number, o: AlertOutcome): boolean {
   const res = db.prepare('UPDATE level_alerts SET outcome = ?, outcome_ts = ?, r_net = ? WHERE id = ? AND outcome IS NULL')
     .run(o.result, o.ts, o.rNet, id)

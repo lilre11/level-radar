@@ -10,13 +10,13 @@ import type { CandleIngest } from '../market/ingest.ts'
 import { DAY, MIN, tfStart } from '../../shared/time.ts'
 import type { InstrumentInfo } from '../../shared/types.ts'
 
-/** Sonradan geri alınamayan akışlar: çevrimdışı kalınan süre gap olarak kaydedilir. */
+/** Feeds that cannot be recovered later: the time spent offline is recorded as a gap. */
 export const UNRECOVERABLE_STREAMS = ['okx:liquidations', 'okx:funding-predicted', 'okx:oi-1m', 'okx:trades-taker']
 const OFFLINE_GAP_MIN_MS = 60_000
 const RACE_WINDOW_MIN = 10
-/** history-candles tek istekte en çok 300 satır verir; parça = tek istek, böylece yarım kalan çalışma bitişik bir önek bırakır. */
+/** history-candles returns at most 300 rows per request; chunk = one request, so an interrupted run leaves a contiguous prefix. */
 const CHUNK_MS = 300 * MIN
-/** Süreklilik taraması: DB'deki en eski mumdan (en çok bu kadar geriye) delik aranır. */
+/** Continuity scan: looks for holes from the oldest candle in the DB (at most this far back). */
 const CONTINUITY_LOOKBACK_MS = 3 * DAY
 const HEARTBEAT_MS = 60_000
 
@@ -29,15 +29,15 @@ export interface CatchUpDeps {
   now: () => number
   initialDays?: number
   candlesOnly?: boolean
-  /** Çevrimdışı kalınan sürenin başlangıcı; yoksa kv 'lastAlive' kullanılır. */
+  /** Start of the offline period; if absent, kv 'lastAlive' is used. */
   offlineFrom?: number
 }
 
 const queues = new WeakMap<DatabaseSync, Promise<void>>()
 
-/** Aynı DB için çağrılar sıraya girer: ikincisi birincinin bitmesini bekler (hata sırayı bozmaz). */
+/** Calls for the same DB are queued: the second waits for the first to finish (an error does not break the queue). */
 export function catchUp(d: CatchUpDeps): Promise<void> {
-  // Gap'ler çağrı anında, kuyruğa girmeden ve REST'ten önce yazılır: heartbeat lastAlive'ı ezemez, sonraki hata gap'i silmez.
+  // Gaps are written at call time, before queuing and before REST: the heartbeat cannot overwrite lastAlive, and a later error does not erase the gap.
   if (!d.candlesOnly) recordOfflineGaps(d)
   const run = (queues.get(d.db) ?? Promise.resolve()).then(() => runCatchUp(d))
   queues.set(d.db, run.catch(() => {}))
@@ -52,7 +52,7 @@ function recordOfflineGaps(d: CatchUpDeps): void {
 }
 
 async function runCatchUp(d: CatchUpDeps): Promise<void> {
-  // Hata olursa ingest tutulu kalır (ara bellek korunur); sonraki başarılı çağrı release eder.
+  // On error ingest stays held (the buffer is kept); the next successful call releases it.
   d.ingest.hold()
   const toBySymbol = new Map<string, number>()
   for (const inst of d.instruments) {
@@ -61,35 +61,35 @@ async function runCatchUp(d: CatchUpDeps): Promise<void> {
     const to = tfStart(d.now(), '1m')
     toBySymbol.set(inst.instId, to)
     const from = last !== null ? last + MIN : tfStart(d.now() - (d.initialDays ?? 400) * DAY, '1d')
-    // Eskiden yeniye parçalar: ilerleme DB'de bitişik kalır, tekrar çalışma kaldığı yerden sürer.
+    // Chunks from oldest to newest: progress stays contiguous in the DB, and a re-run resumes where it left off.
     for (let chunkFrom = from; chunkFrom < to; chunkFrom += CHUNK_MS) {
       const chunkTo = Math.min(chunkFrom + CHUNK_MS, to)
       await backfillCandles(d.rest, d.db, inst.instId, chunkFrom, chunkTo)
       d.bus.emit('backfill:progress', { symbol: inst.instId, doneMs: chunkTo - from, totalMs: to - from })
     }
-    // lastCandleTs'in gerisinde kalan delikler (ör. canlı mum bağlantı kopukken yazıldı) için.
+    // For holes behind lastCandleTs (e.g. a live candle was written while the connection was down).
     const scanFrom = first === null ? from : Math.min(from, Math.max(first, d.now() - CONTINUITY_LOOKBACK_MS))
     await fillMissing(d.rest, d.db, inst.instId, scanFrom, to)
   }
   d.ingest.release()
-  // Yarış penceresi: release öncesi/sonrası kapanan dakikalar.
+  // Race window: minutes that closed before/after release.
   for (const inst of d.instruments) {
     await fillMissing(d.rest, d.db, inst.instId, toBySymbol.get(inst.instId)! - RACE_WINDOW_MIN * MIN, tfStart(d.now(), '1m'))
   }
   if (d.candlesOnly) return
 
-  // Seviyeler için gereken mumlar tamam; geçmiş OI/funding alınamazsa yakalama yine başarılı sayılır.
+  // The candles needed for levels are done; if historical OI/funding cannot be fetched, the catch-up still counts as successful.
   try {
     for (const inst of d.instruments) {
       await backfillOiHistory(d.rest, d.db, inst, d.now())
       await backfillFundingHistory(d.rest, d.db, inst, d.now())
     }
   } catch (err) {
-    console.error('[yakalama] OI/funding geçmişi alınamadı', err)
+    console.error('[catch-up] could not fetch OI/funding history', err)
   }
 }
 
-/** `lastAlive`'ı hemen ve sonra dakikada bir yazar; dönen fonksiyon durdurur. */
+/** Writes `lastAlive` immediately and then once a minute; the returned function stops it. */
 export function startHeartbeat(db: DatabaseSync, now: () => number, setIntervalFn: typeof setInterval = setInterval): () => void {
   const beat = () => kvSet(db, 'lastAlive', now())
   beat()

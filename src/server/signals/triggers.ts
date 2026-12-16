@@ -7,12 +7,12 @@ export interface TriggerHit {
   direction: Direction
   zone: Zone
   entry: number
-  slBase: number // tampon öncesi uç
+  slBase: number // the extreme before the buffer
   targetsOverride?: { tp1: number; tp2: number | null }
   note?: string
 }
 
-/** Fiyatın bölge aralığına uzaklığı (içindeyse 0). */
+/** Distance from the price to the zone range (0 if inside). */
 function distToZone(price: number, z: Zone): number {
   if (price < z.low) return z.low - price
   if (price > z.high) return price - z.high
@@ -21,17 +21,17 @@ function distToZone(price: number, z: Zone): number {
 
 const zoneText = (z: Zone): string => `${z.low}–${z.high}`
 
-/** Uygun bölgeler arasından fitil ucuna en yakını; diğerleri note'a. */
+/** The eligible zone nearest to the wick tip; the others go into note. */
 function pickNearest(direction: Direction, tip: number, entry: number, cands: Zone[]): TriggerHit {
   const sorted = [...cands].sort((a, b) => distToZone(tip, a) - distToZone(tip, b) || b.score - a.score)
   const [zone, ...others] = sorted
   return {
     trigger: 'reaction', direction, zone: zone!, entry, slBase: tip,
-    ...(others.length > 0 ? { note: `diğer uygun bölgeler: ${others.map(zoneText).join(', ')}` } : {}),
+    ...(others.length > 0 ? { note: `other eligible zones: ${others.map(zoneText).join(', ')}` } : {}),
   }
 }
 
-/** Spec §10.2(a): seviye tepkisi. Yön başına en fazla bir isabet. */
+/** Spec §10.2(a): level reaction. At most one hit per direction. */
 export function detectReaction(bar: Candle, zones: Zone[], tolTf: number): TriggerHit[] {
   const shortZones = zones.filter(z => bar.o < z.low && gte(bar.h, z.low) && lte(bar.h, z.high + tolTf) && bar.c < z.low)
   const longZones = zones.filter(z => bar.o > z.high && lte(bar.l, z.high) && gte(bar.l, z.low - tolTf) && bar.c > z.high)
@@ -45,8 +45,8 @@ export interface CrtState { mother: Candle | null }
 export interface CrtSweep { direction: Direction; mother: Candle; bothEnds: boolean }
 
 /**
- * Spec §10.2(b): önce önceki anneye göre süpürme, sonra anne güncellemesi.
- * bothEnds iken `direction` yalnızca biçimseldir (kapanış orta noktanın üstündeyse short); sinyal üretilmez.
+ * Spec §10.2(b): first the sweep against the previous mother candle, then the mother update.
+ * When bothEnds is true, `direction` is only nominal (short if the close is above the midpoint); no signal is produced.
  */
 export function crtStep(state: CrtState, bar: Candle): { state: CrtState; sweep: CrtSweep | null } {
   const m = state.mother
@@ -62,7 +62,7 @@ export function crtStep(state: CrtState, bar: Candle): { state: CrtState; sweep:
   return { state: { mother }, sweep }
 }
 
-/** Süpürülen uç bir bölgeye tolTf mesafesinde değilse null. */
+/** null if the swept extreme is not within tolTf of a zone. */
 export function crtHit(sweep: CrtSweep, bar: Candle, zones: Zone[], tolTf: number): TriggerHit | null {
   if (sweep.bothEnds) return null
   const m = sweep.mother

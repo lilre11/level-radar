@@ -1,4 +1,4 @@
-# Merged reviewer questions: Seviye Radar design (2026-12-03)
+# Merged reviewer questions: Level Radar design (2026-12-03)
 
 Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions, 10 already answered. Some corrections fix places where the design contradicts itself, using a fix the research supports. Figures the reviewers estimated, and the research does not confirm, are marked as estimates where they appear.
 
@@ -13,7 +13,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
   - Mark #17's OKX row as provisional, since entries can arrive about 5 h late. Optionally recompute it after a delay as well.
   - Filter on the exact instId (`BTC-USDT-SWAP`, `ETH-USDT-SWAP`).
   - Side: use `posSide` when it is long or short. In net mode, `side=sell` means a long was liquidated (R1 §5.6, an inference; confirm it with recorded fixtures).
-- **Section:** §6.1, §8 Kurallar, §10.4, §11 #14/#15/#17/#31
+- **Section:** §6.1, §8 Rules, §10.4, §11 #14/#15/#17/#31
 
 ### C2. The wake path skips the startup summary (high)
 - **Question:** Does waking from sleep run step 8, and how short can a gap be and still count as online?
@@ -22,7 +22,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
   - A wake after a gap of 5 min or more runs steps 3–8.
   - Shorter gaps (WS reconnects, brief sleeps) count as online. Outcomes found in the backfill are sent as normal follow-up replies.
   - A TF close processed within 60 s of the bar end can still produce a signal; a later one produces none.
-  - The "gün dönümü" summary goes out at 00:00 UTC if the app is running. Otherwise it is folded into the first summary after that time.
+  - The "day turnover" summary goes out at 00:00 UTC if the app is running. Otherwise it is folded into the first summary after that time.
 - **Section:** §8, §10.6, §12.4, §14
 
 ### C3. Hole between the REST backfill and the first WS candle (high)
@@ -71,12 +71,12 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 - **Question:** What are the computed levels checked against in the smoke test and the Phase 1 "done" gate?
 - **Why:** R2 §3.4 says OKX's non-utc 1D/1W/1M bars follow UTC+8 (1D opens at 16:00 UTC); only `1Dutc/1Wutc/1Mutc` match the design's UTC boundaries. The research does not say which alignment OKX's web chart uses, so a visual check can pass or fail wrongly.
 - **Fix:** Add an automated check. Compare the locally built D/W/M and 4h OHLC with REST `history-candles` for `1Dutc/1Wutc/1Mutc` and `4H` over the last N periods. Both come from the same source, so they must match exactly. Make the chart check optional.
-- **Section:** §17 Canlı duman testi, §18 Aşama 1
+- **Section:** §17 Live smoke test, §18 Phase 1
 
-### C8. The "örnek az" threshold is 30, but the research says 100 (medium)
+### C8. The "small sample" threshold is 30, but the research says 100 (medium)
 - **Question:** How many decided signals does a stats row need before it is shown as meaningful?
 - **Why:** R1 §5.7 (MQL5) says to judge a trigger only after ≥100 decided signals, and §21 also says about 100. Yet §13.2 dims only rows below 30. Most trigger × TF × family cells will stay under 100 for months, which invites early conclusions on the tool's core question (§1).
-- **Fix:** Mark rows with fewer than 100 decided signals "örnek az". Timeouts and belirsiz outcomes do not count as decided. Show n on each row; a Wilson interval for the hit rate is optional.
+- **Fix:** Mark rows with fewer than 100 decided signals "small sample". Timeouts and ambiguous outcomes do not count as decided. Show n on each row; a Wilson interval for the hit rate is optional.
 - **Section:** §13.2
 
 ### C9. #31 needs mark vs index, which is never collected (low)
@@ -99,8 +99,8 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 
 ### C12. Lightweight Charts attribution and the zone bands (low)
 - **Question:** How are the attribution requirement and the semi-transparent zone bands implemented?
-- **Why:** R1 §4 says attribution needs both the NOTICE text and a link to tradingview.com; `attributionLogo` covers only the link. No packaged rectangle or band plugin exists, yet §13.1 cites "resmi eklentiler" for the bands.
-- **Fix:** Show the NOTICE text on the Sistem page and keep the logo. In v1, draw zones as two price lines, or adapt the official `bands-indicator` or `rectangle-drawing-tool` example as a series primitive.
+- **Why:** R1 §4 says attribution needs both the NOTICE text and a link to tradingview.com; `attributionLogo` covers only the link. No packaged rectangle or band plugin exists, yet §13.1 cites "official plugins" for the bands.
+- **Fix:** Show the NOTICE text on the System page and keep the logo. In v1, draw zones as two price lines, or adapt the official `bands-indicator` or `rectangle-drawing-tool` example as a series primitive.
 - **Section:** §13.1
 
 ## User questions
@@ -108,7 +108,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 ### U1. Approval of the stack (§15) and the decision list (§19) (high)
 - **Question:** Do you approve the §15 packages and the §19 decisions as written? If not, which ones should change? (Your message already confirms hosting on the laptop.)
 - **Why:**
-  - The header says "taslak, onay bekliyor", and §15 says "onay gerekiyor".
+  - The header says "draft, awaiting approval", and §15 says "approval required".
   - The project rules require sign-off on stack decisions, and R2 §5 #4 left TS 6 vs 7, Node 24 vs 26, Hono and WinSW to the user.
   - The scaffold depends on these choices: Hono, grammy, React + Vite + Tailwind, TS 6.0, node:sqlite and no ESLint.
   - Phase 2 depends on the score weights, the 1.5R filter and the 2+12 breakout rule.
@@ -143,7 +143,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
   - Breakout: a close at least 0.1% beyond the far edge.
   - If several zones qualify, take the one nearest the wick extreme and list the others in the rationale.
   - Cap zone width at 2×tol; past that, start a new zone.
-  - Store every member level and family. In the stats, count the signal under each member family and add an "aile sayısı" column.
+  - Store every member level and family. In the stats, count the signal under each member family and add an "family count" column.
   - Dedup key: any shared member level ID plus the same direction within 4 h.
 - **Section:** §9.4, §10.1, §10.2(a)/(c), §10.3, §13.2
 
@@ -152,7 +152,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
   - (i) Are the mother and the sweep on the same TF, or can a 15m candle sweep a 1h/4h mother?
   - (ii) Is the sweep checked before the mother-update rule?
   - (iii) What if the close is already past the mother's 50%, or one candle sweeps both ends?
-  - (iv) Is the "CRT süpürme" event sent for a 1h sweep when #23's chips leave out 1h?
+  - (iv) Is the "CRT sweep" event sent for a 1h sweep when #23's chips leave out 1h?
 - **Why:**
   - The sweep candle itself meets the update rule ("high ≥ mother high → new mother"). If the update runs first, no sweep is ever detected.
   - The TF choice changes how often CRT fires (by roughly 10×, a reviewer estimate), and it sets which ATR, 48-bar timeout and recorded tf apply.
@@ -198,18 +198,18 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 - **Question:** How are these cases resolved?
   - After TP1, one 1m bar touches both TP2 and the entry.
   - The bar that hits TP1 also touches the entry.
-  - What R and hit-rate treatment does "belirsiz" get?
+  - What R and hit-rate treatment does "ambiguous" get?
   - A timeout after TP1.
   - Should ambiguous bars be resolved with finer data?
 - **Why:**
   - "Never a win" conflicts with cases where TP1 is already banked, and each choice moves average R and TP1%.
   - R1 §5.7 suggests settling ambiguous bars with finer data; it labels this an inference.
   - R2 §1.4/§3.4 says OKX 1s history-candles are kept for about 3 months.
-  - Every belirsiz outcome reduces the decided count that C8 depends on.
+  - Every ambiguous outcome reduces the decided count that C8 depends on.
 - **Decision:**
   - Scan from the first 1m bar after the trigger close.
-  - For an ambiguous bar, fetch that minute's 1s candles (one request) and resolve by first touch. Keep "belirsiz" only if both are hit in the same second.
-  - A belirsiz outcome before TP1 never counts as a win. It is left out of the decided count and the hit-rate denominator (consistent with C8), but counts as −1R in average R.
+  - For an ambiguous bar, fetch that minute's 1s candles (one request) and resolve by first touch. Keep "ambiguous" only if both are hit in the same second.
+  - An ambiguous outcome before TP1 never counts as a win. It is left out of the decided count and the hit-rate denominator (consistent with C8), but counts as −1R in average R.
   - After TP1, a bar that touches both TP2 and entry counts as BE (0.5·R1).
   - BE checks start on the bar after TP1.
   - A timeout after TP1 = 0.5·R1 + 0.5·R(close).
@@ -225,7 +225,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 - **Decision:**
   - Keep one candidate per direction per symbol × close.
   - Within one direction, the highest TF wins, then CRT ranks above reaction and breakout (which rank equal). The others are noted in the rationale.
-  - Opposite directions on the same close timestamp: record both with reason "çelişki" and send neither.
+  - Opposite directions on the same close timestamp: record both with reason "conflict" and send neither.
   - "Highest TF wins" applies only within one direction.
 - **Section:** §10.2, §10.3
 
@@ -246,7 +246,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 - **Section:** §10.2(c), §11 #33
 
 ### A9. Which settings bump param_version (medium)
-- **Question:** Does only the "Sinyal ayarları" block bump the version, or do level settings, manual levels and balance/risk too?
+- **Question:** Does only the "Signal settings" block bump the version, or do level settings, manual levels and balance/risk too?
 - **Why:** §10.4 and §13.3 bump the version on signal settings only, yet level settings change which signals fire. Bumping on every manual-level edit would split the stats into tiny buckets, when reaching about 100 per trigger already takes months (§21).
 - **Decision:**
   - Bump for anything that changes signal generation or scoring: signal settings, level sources on/off, nPOC limits, confluence tolerance and profile row size.
@@ -256,7 +256,7 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 
 ### A10. Macro guard: does the signal always go out? (medium)
 - **Question:** Inside a macro window, is the signal always sent, or can the −15 penalty push it below 50?
-- **Why:** §10.3 says the signal "yine gönderilir", while §10.4 subtracts 15 points against a send threshold of 50. The two contradict each other.
+- **Why:** §10.3 says the signal "is sent anyway", while §10.4 subtracts 15 points against a send threshold of 50. The two contradict each other.
 - **Decision:** Apply the −15 and let the threshold decide. Reword §10.3 to mean "no hard block". Add the macro warning line whenever the signal is sent.
 - **Section:** §10.3, §10.4
 
@@ -305,9 +305,9 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 - **Section:** §11 #14/#15, §6.2, §10.4
 
 ### M5. Button presses while the laptop is off (low)
-- **Question:** What happens to Girdim/Geçtim presses made while the laptop is off?
-- **Why:** getUpdates keeps updates for at most 24 h (R1 §4), and an unanswered button shows a spinner. An overnight gap fits inside 24 h, but over a weekend or a trip presses are lost, which leaves "girdiklerim" incomplete.
-- **Decision:** At startup, process queued callback queries and record them; carry on if a late `answerCallbackQuery` fails. Add a Girdim/Geçtim toggle to the signal detail drawer so presses can be corrected.
+- **Question:** What happens to Took it/Skipped presses made while the laptop is off?
+- **Why:** getUpdates keeps updates for at most 24 h (R1 §4), and an unanswered button shows a spinner. An overnight gap fits inside 24 h, but over a weekend or a trip presses are lost, which leaves "My trades" incomplete.
+- **Decision:** At startup, process queued callback queries and record them; carry on if a late `answerCallbackQuery` fails. Add a Took it/Skipped toggle to the signal detail drawer so presses can be corrected.
 - **Section:** §12.1–12.3, §10.6, §13.2
 
 ### M6. tsconfig enforces the type-stripping rules (low)
@@ -319,18 +319,18 @@ Totals: 12 corrections, 1 user question, 13 author decisions, 7 minor decisions,
 ### M7. Keeping macro calendar times current (low)
 - **Question:** How are tentative FOMC dates and shifting release times kept current after the one-time seed?
 - **Why:** R1's raw data says FOMC dates stay tentative until the meeting before, and recommends storing entries in America/New_York time and re-checking them every few weeks. §6.4 converts them to UTC once, at seed time.
-- **Decision:** Store the ET local datetime and the time zone in the seed file, and convert to UTC on load. Show a "son kontrol" date in the Makro takvim UI, with a reminder after about 4 weeks.
+- **Decision:** Store the ET local datetime and the time zone in the seed file, and convert to UTC on load. Show a "last checked" date in the Macro calendar UI, with a reminder after about 4 weeks.
 - **Section:** §6.4
 
 ## Already answered
 
-- **Missed timed closes while offline (#25, #23 on 1d/1w, the day turnover): drop them or report them later?** §8 Kurallar says no event notifications are produced for the offline period, so they are dropped. §11 #29 and §12.4 deliver the weekly summary at the next start, and the startup summary includes yesterday's range (#28). The open part, the wake path skipping step 8, is C2.
+- **Missed timed closes while offline (#25, #23 on 1d/1w, the day turnover): drop them or report them later?** §8 Rules says no event notifications are produced for the offline period, so they are dropped. §11 #29 and §12.4 deliver the weekly summary at the next start, and the startup summary includes yesterday's range (#28). The open part, the wake path skipping step 8, is C2.
 - **Which hours is the laptop on?** The user's message says 10–12 h a day, with no need for 24/7. §3 and §21 accept the offline gaps, and nothing in the design depends on which hours.
 - **Should hosting on the laptop be treated as confirmed?** Yes: the user's message, plus §3 and §4.
-- **Where does taker-buy volume come from?** §6.1 (`trades`, "alıcı/satıcı hacmi") and §7.1 (`taker_buy_coin`, nullable). Handling missing values is M1.
+- **Where does taker-buy volume come from?** §6.1 (`trades`, "buyer/seller volume") and §7.1 (`taker_buy_coin`, nullable). Handling missing values is M1.
 - **Are filtered and low-score candidates stored?** Yes: §10.3 (`state=filtered`, shown separately) and §10.4 (`state=low_score`). Outcome tracking and precedence are A5.
 - **Does a change to signal settings bump param_version?** Yes: §10.4 and §13.3. Level settings are A9.
 - **Are coinciding timed events merged, and is sending paced?** Yes: the §11 common rules merge same-second events, and §12.2 sets 1 msg/s and honours `retry_after`. Signal priority is M2.
-- **Does #30 handle holidays?** Yes: §11 #30 ("tatiller listeden") and §20 (NYSE holiday list). Half days are C11.
+- **Does #30 handle holidays?** Yes: §11 #30 ("holidays from the list") and §20 (NYSE holiday list). Half days are C11.
 - **Are the signal CRT TFs separate from #23's chips?** Yes: §10.2(b) sets the mother to 1h or 4h, and §11 #23 has its own chip list (default 4h/1d/1w). The rest of the CRT mechanics is A3.
-- **What happens to a CRT sweep with no level nearby?** §10.2(b): only the "CRT süpürme" event is sent. Which TFs it applies to is A3.
+- **What happens to a CRT sweep with no level nearby?** §10.2(b): only the "CRT sweep" event is sent. Which TFs it applies to is A3.

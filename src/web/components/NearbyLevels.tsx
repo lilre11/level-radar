@@ -7,7 +7,7 @@ import { parsePrice } from '../chart/parsePrice.ts'
 
 interface Props {
   payload: LevelsPayload | null
-  /** İlk seviye getirme başarısız oldu. */
+  /** The first levels fetch failed. */
   error?: boolean
   enabled: EnabledFamilies
   price: number | null
@@ -19,7 +19,7 @@ interface Props {
 type Side = 'up' | 'down' | 'in'
 
 function errText(e: unknown): string {
-  return e instanceof Error ? e.message : 'İşlem tamamlanamadı.'
+  return e instanceof Error ? e.message : 'Could not complete the operation.'
 }
 
 const DelIcon = () => (
@@ -37,7 +37,7 @@ function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; pr
       <span className="lv-price num">
         {fmt(near)}{z.low !== z.high && <span className="rng"> – {fmt(far)}</span>}
       </span>
-      <span className="lv-dist num">{side === 'in' ? 'içinde' : formatPct(dist)}</span>
+      <span className="lv-dist num">{side === 'in' ? 'inside' : formatPct(dist)}</span>
       <span className="lv-tags">
         {z.members.map(m => (
           <span key={m.id} className="tag" style={{ '--fc': `var(--fam-${m.family})` } as React.CSSProperties}>
@@ -46,25 +46,25 @@ function ZoneRow({ z, side, price, tickSz, onDelete }: { z: Zone; side: Side; pr
             <span className="sr-only"> ({familyName(m.family as LevelFamily)})</span>
             {m.family === 'manual' && (
               <button type="button" className="tag-del" onClick={() => onDelete(m.id)}
-                aria-label={`Manuel seviyeyi sil: ${m.label} (${fmt(m.price)})`}>
+                aria-label={`Delete manual level: ${m.label} (${fmt(m.price)})`}>
                 <DelIcon />
               </button>
             )}
           </span>
         ))}
       </span>
-      <span className="lv-score">{isZone ? `bölge · ${z.score} aile` : '1 aile'}</span>
+      <span className="lv-score">{isZone ? `zone · ${z.score} families` : '1 family'}</span>
     </li>
   )
 }
 
-/** Sembolün tüm manuel seviyeleri: ±%10 penceresi ve taraf başına 5 sınırı dışında da silinebilsinler. */
+/** All manual levels of the symbol: so they can be deleted even outside the ±10% window and the 5-per-side limit. */
 function ManualRows({ levels, price, tickSz, onDelete }: { levels: Level[]; price: number | null; tickSz: number; onDelete: (id: string) => void }) {
   const fmt = (p: number) => formatPrice(p, tickSz)
   return (
     <>
-      <div className="lv-cap"><span>Manuel seviyeler</span><span>uzaklık</span></div>
-      <ol className="lv-group" aria-label="Manuel seviyeler">
+      <div className="lv-cap"><span>Manual levels</span><span>distance</span></div>
+      <ol className="lv-group" aria-label="Manual levels">
         {levels.map(m => (
           <li key={m.id} className="lv">
             <span className="lv-price num">{fmt(m.price)}</span>
@@ -74,7 +74,7 @@ function ManualRows({ levels, price, tickSz, onDelete }: { levels: Level[]; pric
                 <span className="sw" aria-hidden="true" />
                 {m.label}
                 <button type="button" className="tag-del" onClick={() => onDelete(m.id)}
-                  aria-label={`Manuel seviyeyi sil: ${m.label} (${fmt(m.price)})`}>
+                  aria-label={`Delete manual level: ${m.label} (${fmt(m.price)})`}>
                   <DelIcon />
                 </button>
               </span>
@@ -107,7 +107,7 @@ export function NearbyLevels({ error, payload, enabled, price, tickSz, onAdd, on
     const p = parsePrice(priceText)
     if (!(p > 0)) {
       setInvalid(true)
-      setAddErr('Fiyat sıfırdan büyük bir sayı olmalı (ör. 61.250 ya da 61.250,5).')
+      setAddErr('Price must be a number greater than zero (e.g. 61,250 or 61,250.5).')
       return
     }
     setInvalid(false)
@@ -133,39 +133,39 @@ export function NearbyLevels({ error, payload, enabled, price, tickSz, onAdd, on
   return (
     <aside className="side" aria-labelledby="side-title">
       <div className="side-head">
-        <h2 id="side-title">Yakındaki seviyeler</h2>
-        <span className="meta num">{payload ? `tolerans ±${formatPrice(payload.tol, tickSz)}` : ''}</span>
+        <h2 id="side-title">Nearby levels</h2>
+        <span className="meta num">{payload ? `tolerance ±${formatPrice(payload.tol, tickSz)}` : ''}</span>
       </div>
       <div className="levels">
         {!near || price === null ? (
-          <p className="lv-empty">{payload ? 'Güncel fiyat bekleniyor…' : error ? 'Seviyeler alınamadı. Bağlantı gelince yeniden denenecek.' : 'Veri yükleniyor…'}</p>
+          <p className="lv-empty">{payload ? 'Waiting for the current price…' : error ? 'Could not load levels. Will retry when the connection returns.' : 'Loading data…'}</p>
         ) : (
           <>
-            <div className="lv-cap"><span>Üstte</span><span>uzaklık</span></div>
-            {rows([...near.above].reverse(), 'up', 'Fiyatın %10 üstünde etkin seviye yok.', 'Fiyatın üstündeki seviyeler')}
-            <div className="now-row"><span className="num">{formatPrice(price, tickSz)}</span>son fiyat{near.inside.length ? ' · bölge içinde' : ''}</div>
-            {near.inside.length > 0 && rows(near.inside, 'in', '', 'Fiyatı içeren bölge')}
-            <div className="lv-cap"><span>Altta</span><span>uzaklık</span></div>
-            {rows(near.below, 'down', 'Fiyatın %10 altında etkin seviye yok.', 'Fiyatın altındaki seviyeler')}
+            <div className="lv-cap"><span>Above</span><span>distance</span></div>
+            {rows([...near.above].reverse(), 'up', 'No active level within 10% above the price.', 'Levels above the price')}
+            <div className="now-row"><span className="num">{formatPrice(price, tickSz)}</span>last price{near.inside.length ? ' · inside a zone' : ''}</div>
+            {near.inside.length > 0 && rows(near.inside, 'in', '', 'Zone containing the price')}
+            <div className="lv-cap"><span>Below</span><span>distance</span></div>
+            {rows(near.below, 'down', 'No active level within 10% below the price.', 'Levels below the price')}
           </>
         )}
         {manual.length > 0 && <ManualRows levels={manual} price={price} tickSz={tickSz} onDelete={del} />}
         {err && <p className="field-error lv-err" role="alert">{err}</p>}
       </div>
       <form className="add-form" onSubmit={submit} noValidate autoComplete="off">
-        <h3>Seviye ekle</h3>
+        <h3>Add level</h3>
         <div className="add-row">
           <div className="field">
-            <label htmlFor="add-price">Fiyat</label>
+            <label htmlFor="add-price">Price</label>
             <input className="input num" id="add-price" inputMode="decimal" value={priceText} aria-invalid={invalid ? true : undefined}
-              placeholder={price !== null ? `ör. ${formatPrice(Math.round(price / 50) * 50, tickSz)}` : 'ör. 61.250'} aria-describedby="add-err"
+              placeholder={price !== null ? `e.g. ${formatPrice(Math.round(price / 50) * 50, tickSz)}` : 'e.g. 61,250'} aria-describedby="add-err"
               onChange={e => setPriceText(e.target.value)} />
           </div>
           <div className="field">
-            <label htmlFor="add-label">Etiket</label>
-            <input className="input" id="add-label" maxLength={40} placeholder="ör. Kanal üstü" value={label} onChange={e => setLabel(e.target.value)} />
+            <label htmlFor="add-label">Label</label>
+            <input className="input" id="add-label" maxLength={40} placeholder="e.g. Channel top" value={label} onChange={e => setLabel(e.target.value)} />
           </div>
-          <button type="submit" className="btn btn-primary" disabled={busy}>Ekle</button>
+          <button type="submit" className="btn btn-primary" disabled={busy}>Add</button>
         </div>
         <div className="field-error" id="add-err" role="alert">{addErr}</div>
       </form>

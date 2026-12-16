@@ -9,13 +9,13 @@ import { fetchSeconds } from '../feeds/okx/seconds.ts'
 import { profileFromSeconds } from '../market/profile.ts'
 import type { LevelEngine } from './engine.ts'
 
-/** OKX 1 sn mumlarını ~3 ay saklar (spec §6.1); bundan eski günler hiç istenmez, 1m kalır. */
+/** OKX keeps 1 s candles for ~3 months (spec §6.1); older days are never requested and stay 1m. */
 export const RETENTION_1S_DAYS = 80
-/** Canlı gün kapanışından sonra bu kadar dakika beklenir: son saniyelerin OKX'te onaylanmasına zaman. */
+/** Wait this many minutes after the live day close: time for the last seconds to be confirmed at OKX. */
 export const DAY_CLOSE_DELAY_MIN = 5
-/** Kapsama denetimi tutmayan sembol-gün bu süre yeniden denenmez. */
+/** A symbol-day whose coverage check failed is not retried for this long. */
 const RETRY_AFTER_MS = HOUR
-/** 1 sn toplam hacmi, günün 1m toplam hacminin en az bu oranı olmalı (fazlası kabul). */
+/** The 1 s total volume must be at least this ratio of the day's 1m total volume (more is accepted). */
 const MIN_VOL_RATIO = 0.99
 
 export interface ProfileRebuildStatus { done: number; pending: number; running: boolean; lastError: string | null }
@@ -23,7 +23,7 @@ export interface ProfileRebuildStatus { done: number; pending: number; running: 
 interface Deps {
   db: DatabaseSync
   bus: Bus
-  /** startApp'teki örnek: history-candles hız sınırı kovası yakalama ile paylaşılır. */
+  /** The instance in startApp: the history-candles rate-limit bucket is shared with the catch-up. */
   rest: OkxRest
   engine: LevelEngine
   instruments: InstrumentInfo[]
@@ -37,8 +37,8 @@ const errText = (err: unknown) => (err instanceof Error ? err.message : String(e
 const sumVol = (cs: Candle[]) => cs.reduce((s, k) => s + k.volCoin, 0)
 
 /**
- * Kapanmış UTC günlerinin günlük profilini OKX 1 sn mumlarından yeniden kurar (kullanıcı kararı 2026-12-04).
- * Arka planda, sıralı, en yeni gün önce; bir sembol-günün tüm saniyeleri alındıktan sonra tek senkron blokta yazılır.
+ * Rebuilds the daily profile of closed UTC days from OKX 1 s candles (user decision 2026-12-04).
+ * In the background, sequentially, newest day first; after all seconds of a symbol-day are fetched it is written in a single synchronous block.
  */
 export class ProfileRebuilder {
   private readonly d: Deps
@@ -70,7 +70,7 @@ export class ProfileRebuilder {
     this.unsubs = []
   }
 
-  /** Tek uçuş: tur sürüyorsa bir tur daha işaretlenir ve süren sözü döner. Söz hiç reddedilmez. */
+  /** Single flight: if a round is running, one more round is flagged and the running promise is returned. The promise never rejects. */
   trigger(): Promise<void> {
     if (this.stopped) return Promise.resolve()
     this.again = true
@@ -85,9 +85,9 @@ export class ProfileRebuilder {
   }
 
   /**
-   * Aday günler: [en eski, en yeni] oturum başlangıcı. Gün, kapanışından DAY_CLOSE_DELAY_MIN dakika sonra uygun olur:
-   * gece yarısından hemen sonraki bir catchup:done günü erken (son saniyeler onaylanmadan) denemez; denese kapsama
-   * tutmaz ve 1 saatlik bekleme 00:05 tetiğini de boşa çıkarırdı.
+   * Candidate days: [oldest, newest] session start. A day becomes eligible DAY_CLOSE_DELAY_MIN minutes after its close:
+   * a catchup:done right after midnight does not try the day early (before the last seconds are confirmed); if it did, coverage
+   * would fail and the 1-hour wait would also waste the 00:05 trigger.
    */
   private window(): { since: number; until: number } {
     const now = this.now()
@@ -98,7 +98,7 @@ export class ProfileRebuilder {
     }
   }
 
-  /** Sıradaki sembol-gün: en yeni gün, aynı günde instruments sırası; 1 sa beklemedekiler atlanır. */
+  /** Next symbol-day: newest day, instruments order within a day; those in the 1 h wait are skipped. */
   private next(): { symbol: string; sessionStart: number; rowSize: number; poc: number } | undefined {
     const { since, until } = this.window()
     const now = this.now()
@@ -115,18 +115,18 @@ export class ProfileRebuilder {
         await this.round()
       }
     } catch (err) {
-      if (this.stopped) return // durdurulmuş turun hatası günlüğe yazılmaz
+      if (this.stopped) return // the error of a stopped round is not logged
       this.lastError = errText(err)
-      console.error(`[profil] 1 sn profil yeniden kurulumu durdu: ${this.lastError}`)
-      // OKX büyük olasılıkla erişilemez: tur biter, satırlar değişmez; sonraki tetik yeniden dener.
+      console.error(`[profile] 1 s profile rebuild stopped: ${this.lastError}`)
+      // OKX is most likely unreachable: the round ends, rows stay unchanged; the next trigger retries.
     } finally {
-      this.current = null // son `again` denetimiyle aynı adımda: araya giren trigger yeni tur başlatır
+      this.current = null // in the same step as the last `again` check: an interleaving trigger starts a new round
     }
   }
 
   /**
-   * Her sembol-günden sonra liste yeniden okunur: uzun bir tur (ör. ilk 30 günlük kurulum) sürerken kapanan yeni gün
-   * sıranın başına geçer. Biten gün '1s' olur, kapsaması tutmayan 1 sa beklemeye girer → döngü sonlanır.
+   * After every symbol-day the list is re-read: while a long round (e.g. the first 30-day setup) runs, a newly closed day
+   * moves to the front of the queue. A finished day becomes '1s', one whose coverage fails enters the 1 h wait → the loop ends.
    */
   private async round(): Promise<void> {
     for (;;) {
@@ -143,19 +143,19 @@ export class ProfileRebuilder {
         if (this.stopped) return
         throw err
       }
-      if (this.stopped) return // startApp.stop() DB'yi kapatır
+      if (this.stopped) return // startApp.stop() closes the DB
 
-      // Buradan sonrası tek senkron blok: canlı onForming araya giremez.
+      // Everything after this is a single synchronous block: live onForming cannot interleave.
       const minuteVol = sumVol(getCandles(this.d.db, row.symbol, start, end))
       const prof = profileFromSeconds(seconds, row.rowSize)
-      const miss = seconds.length === 0 ? 'saniye yok'
-        : seconds[0]!.ts >= start + MIN ? 'ilk dakika eksik'
-          : seconds.at(-1)!.ts < end - MIN ? 'son dakika eksik'
-            : sumVol(seconds) < MIN_VOL_RATIO * minuteVol ? `hacim ${(sumVol(seconds) / minuteVol).toFixed(4)} × 1m`
-              : prof === null ? 'profil kurulamadı'
+      const miss = seconds.length === 0 ? 'no seconds'
+        : seconds[0]!.ts >= start + MIN ? 'first minute missing'
+          : seconds.at(-1)!.ts < end - MIN ? 'last minute missing'
+            : sumVol(seconds) < MIN_VOL_RATIO * minuteVol ? `volume ${(sumVol(seconds) / minuteVol).toFixed(4)} × 1m`
+              : prof === null ? 'profile could not be built'
                 : null
       if (miss !== null || prof === null) {
-        console.warn(`[profil] ${row.symbol} ${day(start)} 1 sn kapsaması eksik (${miss}); 1m kalıyor, 1 sa sonra yeniden denenecek`)
+        console.warn(`[profile] ${row.symbol} ${day(start)} 1 s coverage incomplete (${miss}); staying 1m, will retry in 1 h`)
         this.retryAfter.set(key, this.now() + RETRY_AFTER_MS)
         continue
       }
@@ -163,7 +163,7 @@ export class ProfileRebuilder {
       this.d.engine.recompute(row.symbol)
       this.retryAfter.delete(key)
       this.lastError = null
-      console.log(`[profil] ${row.symbol} ${day(start)} 1 sn: POC ${row.poc} → ${prof.poc} (${Math.round(Math.abs(prof.poc - row.poc) / row.rowSize)} satır)`)
+      console.log(`[profile] ${row.symbol} ${day(start)} 1 s: POC ${row.poc} → ${prof.poc} (${Math.round(Math.abs(prof.poc - row.poc) / row.rowSize)} rows)`)
     }
   }
 }

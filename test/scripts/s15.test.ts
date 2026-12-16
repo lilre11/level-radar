@@ -17,7 +17,7 @@ function alert(over: Partial<S15Alert> = {}): S15Alert {
   }
 }
 
-/** idx0 alarm mumu, sonrakiler o/h/l/c dizisinden; ölçek tick=0.1 ile uyumlu. */
+/** idx0 is the alert candle, the following ones come from the o/h/l/c array; the scale is consistent with tick=0.1. */
 function barsOf(symbol: string, rows: Array<[number, number, number, number]>): Bars {
   const all: Array<[number, number, number, number, number]> = [[T0, 100, 101, 99, 100], ...rows.map((r, i) => [T0 + (i + 1) * MIN, r[0], r[1], r[2], r[3]] as [number, number, number, number, number])]
   return makeBars(symbol, T0, all)
@@ -26,8 +26,8 @@ function barsOf(symbol: string, rows: Array<[number, number, number, number]>): 
 const trendNone = { ema20: new Float64Array(0), ema50: new Float64Array(0) }
 const emptyFunding = makeFunding([])
 
-describe('S15 simülatörü', () => {
-  it('aynı mumda TP ve SL görülürse SL önce gelir; kayma, ücret ve R formülü uygulanır', () => {
+describe('S15 simulator', () => {
+  it('if TP and SL are seen in the same candle, SL comes first; slippage, fee and the R formula apply', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[100, 101, 99, 100], [100, 110, 95, 100]])
     const res = simulateAdv({ bars, funding: emptyFunding, alert: alert(), variant: 'H0', entryIdx: 1, dir: 1, tp: 105, sl: 98, tick: 0.1 })
     const tr = res.trade!
@@ -42,7 +42,7 @@ describe('S15 simülatörü', () => {
     expect(tr.holdMin).toBe(2)
   })
 
-  it('kısa yönde kayma ve ücret aleyhe; TP kısa stopun altında değilse çalışır', () => {
+  it('in the short direction slippage and fee work against the trade; TP works if it is not below the short stop', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[100, 101, 99, 100], [100, 101, 94, 95]])
     const res = simulateAdv({ bars, funding: emptyFunding, alert: alert({ plan: { dir: 'short', entry: 100, tp: 95, sl: 102, feeR: 0.1, skip: null } }), variant: 'H0', entryIdx: 1, dir: -1, tp: 95, sl: 102, tick: 0.1 })
     const tr = res.trade!
@@ -53,7 +53,7 @@ describe('S15 simülatörü', () => {
     expect(tr.grossR).toBeCloseTo((99.9 - 95.1) / 2.1)
   })
 
-  it('H3 zaman stopu 240. mumun kapanışından aleyhe 1 tick ile çıkar; TP/SL o muma kadar önceliklidir', () => {
+  it('the H3 time stop exits at the close of the 240th candle with 1 tick against; TP/SL take priority up to that candle', () => {
     const flat = Array.from({ length: 250 }, () => [100, 101, 99, 100] as [number, number, number, number])
     const bars = barsOf('BTC-USDT-SWAP', flat)
     const res = simulateAdv({ bars, funding: emptyFunding, alert: alert(), variant: 'H3', entryIdx: 1, dir: 1, tp: 105, sl: 98, tick: 0.1, timeStopBars: 240 })
@@ -61,7 +61,7 @@ describe('S15 simülatörü', () => {
     expect(tr.exitReason).toBe('time')
     expect(tr.holdMin).toBe(240)
     expect(tr.exitFill).toBeCloseTo(99.9)
-    // 240. mumda SL görülürse zaman stopundan önce SL uygulanır.
+    // If SL is seen in the 240th candle, SL applies before the time stop.
     const hit = flat.slice(); hit[239] = [100, 110, 97, 100]
     const bars2 = barsOf('BTC-USDT-SWAP', hit)
     const tr2 = simulateAdv({ bars: bars2, funding: emptyFunding, alert: alert(), variant: 'H3', entryIdx: 1, dir: 1, tp: 105, sl: 98, tick: 0.1, timeStopBars: 240 }).trade!
@@ -69,12 +69,12 @@ describe('S15 simülatörü', () => {
     expect(tr2.exitTs).toBe(T0 + 240 * MIN)
   })
 
-  it('funding yalnızca (giriş açılışı, çıkış kapanışı] aralığında uygulanır; long öder, short alır', () => {
+  it('funding applies only in the (entry open, exit close] range; long pays, short receives', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[100, 101, 99, 100], [100, 106, 99, 105]])
     const f = makeFunding([
-      { t: T0 + MIN, r: 0.01 }, // giriş mumu açılışı: hariç
-      { t: T0 + 3 * MIN, r: 0.001 }, // çıkış kapanışı: dahil
-      { t: T0 + 4 * MIN, r: 0.5 }, // sonra: hariç
+      { t: T0 + MIN, r: 0.01 }, // entry candle open: excluded
+      { t: T0 + 3 * MIN, r: 0.001 }, // exit close: included
+      { t: T0 + 4 * MIN, r: 0.5 }, // after: excluded
     ])
     expect(fundingSum(f, T0 + MIN, T0 + 3 * MIN)).toBeCloseTo(0.001)
     const long = simulateAdv({ bars, funding: f, alert: alert(), variant: 'H0', entryIdx: 1, dir: 1, tp: 105, sl: 90, tick: 0.1 }).trade!
@@ -88,14 +88,14 @@ describe('S15 simülatörü', () => {
     expect(short.fundingR).toBeCloseTo((1 * 99.9 * 0.001) / 10.1)
   })
 
-  it('giriş kaymadan sonra TP/SL ötesindeyse işlem atlanır', () => {
+  it('the trade is skipped if the entry after slippage is beyond TP/SL', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[120, 121, 119, 120]])
     expect(simulateAdv({ bars, funding: emptyFunding, alert: alert(), variant: 'H0', entryIdx: 1, dir: 1, tp: 105, sl: 98, tick: 0.1 }).reason).toBe('entry-beyond-tp')
   })
 })
 
-describe('S15 ön kayıtlı kurallar', () => {
-  it('H2: risk ≥1,5R ise H1 stopuyla işlem açar, değilse rr-filter ile atlar', () => {
+describe('S15 pre-registered rules', () => {
+  it('H2: opens a trade with the H1 stop if the reward is ≥1.5R, otherwise skips with rr-filter', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[100, 101, 99, 100], [100, 111, 99, 110]])
     const ok = evalAlertRules(alert({ plan: { dir: 'long', entry: 100, tp: 110, sl: 95, feeR: 0.1, skip: null } }), bars, emptyFunding, 0.1, trendNone)
     expect(ok.H1.kind).toBe('trade')
@@ -106,12 +106,12 @@ describe('S15 ön kayıtlı kurallar', () => {
     expect(bad.H2).toEqual({ kind: 'skip', reason: 'rr-filter' })
   })
 
-  it('H4: onay kapanışından sonraki mumun açılışından girer; aynı mumda SL onayı iptal eder', () => {
+  it('H4: enters at the open of the candle after the confirmation close; an SL in the same candle cancels the confirmation', () => {
     const bars = barsOf('BTC-USDT-SWAP', [
       [100, 101, 99, 100],
-      [100, 102, 99, 100], // onay yok (kapanış zoneHigh üstünde değil)
-      [100, 105, 99, 104], // onay: kapanış > 101
-      [104, 111, 103, 110], // giriş bu mumun açılışı; TP 110 görülür
+      [100, 102, 99, 100], // no confirmation (the close is not above zoneHigh)
+      [100, 105, 99, 104], // confirmation: close > 101
+      [104, 111, 103, 110], // entry is this candle's open; TP 110 is seen
     ])
     const r = evalAlertRules(alert({ plan: { dir: 'long', entry: 100, tp: 110, sl: 95, feeR: 0.1, skip: null } }), bars, emptyFunding, 0.1, trendNone)
     expect(r.H4.kind).toBe('trade')
@@ -127,7 +127,7 @@ describe('S15 ön kayıtlı kurallar', () => {
     expect(evalAlertRules(alert({ plan: { dir: 'long', entry: 100, tp: 110, sl: 95, feeR: 0.1, skip: null } }), none, emptyFunding, 0.1, trendNone).H4).toEqual({ kind: 'skip', reason: 'no-confirm' })
   })
 
-  it('H7 VWAP bölgesini, H8 HTF seviyesi olmayan bölgeyi, H9 ters yönü uygular', () => {
+  it('H7 skips the VWAP zone, H8 skips a zone without an HTF level, H9 applies the reverse direction', () => {
     const bars = barsOf('BTC-USDT-SWAP', [[100, 101, 99, 100], [100, 106, 99, 105]])
     const vwap = alert({ members: [{ id: 'v', kind: 'VWAP_D', family: 'vwap', price: 100 }] })
     expect(evalAlertRules(vwap, bars, emptyFunding, 0.1, trendNone).H7).toEqual({ kind: 'skip', reason: 'vwap-zone' })
@@ -140,10 +140,10 @@ describe('S15 ön kayıtlı kurallar', () => {
     expect(tr.dir).toBe(-1)
     expect(tr.tp).toBe(98)
     expect(tr.sl).toBe(105)
-    expect(tr.exitReason).toBe('sl') // kısa SL 105, mumun high'ı 106
+    expect(tr.exitReason).toBe('sl') // short SL 105, the candle's high is 106
   })
 
-  it('H5: H0\'da SL olan bölgeyle 24 saat içinde kesişen alarmı atlar, süre dolunca tekrar işlem açar', () => {
+  it('H5: skips an alert that intersects within 24 hours the zone stopped by SL in H0, trades again once the time is up', () => {
     const a1 = alert({ id: 1, ts: 0, zoneLow: 99, zoneHigh: 101, members: [{ id: 'm1', kind: 'X', family: 'npoc', price: 100 }] })
     const a2 = alert({ id: 2, ts: 2 * HOUR, zoneLow: 100, zoneHigh: 102, members: [{ id: 'm2', kind: 'X', family: 'npoc', price: 100 }] })
     const a3 = alert({ id: 3, ts: 3 * HOUR, zoneLow: 110, zoneHigh: 112, members: [{ id: 'm3', kind: 'X', family: 'npoc', price: 100 }] })
@@ -158,8 +158,8 @@ describe('S15 ön kayıtlı kurallar', () => {
   })
 })
 
-describe('S15 H6, metrikler ve bootstrap', () => {
-  it('H6 iki sembolde tek pozisyon tutar; BTC önce, sonraki alarm meşgulken atlanır', () => {
+describe('S15 H6, metrics and bootstrap', () => {
+  it('H6 holds a single position across two symbols; BTC first, a later alert is skipped while busy', () => {
     const flatRows: Array<[number, number, number, number]> = Array.from({ length: 5 }, () => [100, 106, 99, 100])
     const barsBtc = barsOf('BTC-USDT-SWAP', flatRows)
     const barsEth = barsOf('ETH-USDT-SWAP', flatRows)
@@ -178,7 +178,7 @@ describe('S15 H6, metrikler ve bootstrap', () => {
     expect(ev.decisionsByVariant.H6[2].kind).toBe('trade')
   })
 
-  it('metrikler: ortalama, medyan, toplam, maxDD ve gün kümeli bootstrap', () => {
+  it('metrics: mean, median, total, maxDD and day-clustered bootstrap', () => {
     const tr = (ts: number, netR: number): Trade => ({ variant: 'H0', alertId: ts, ts, symbol: 'BTC-USDT-SWAP', dir: 1, group: '', entryTs: ts + MIN, entryFill: 100, sl: 98, tp: 105, risk: 2, exitReason: 'tp', exitTs: ts + MIN, exitFill: 104, holdMin: 1, grossR: netR + 0.05, feeR: 0.05, fundingR: 0, netR })
     const decisions: Array<{ ts: number; decision: Decision }> = [
       { ts: T0, decision: { kind: 'trade', trade: tr(T0, 1) } },
@@ -196,7 +196,7 @@ describe('S15 H6, metrikler ve bootstrap', () => {
     expect(m.avgNetR).toBeCloseTo(-0.5 / 3)
     expect(m.sumNetR).toBeCloseTo(-0.5)
     expect(m.medianNetR).toBeCloseTo(0.5)
-    expect(m.maxDrawdownR).toBeCloseTo(2) // +1 → −2 (düşüş 2) → −0.5 (düşüş 1,5)
+    expect(m.maxDrawdownR).toBeCloseTo(2) // +1 → −2 (drawdown 2) → −0.5 (drawdown 1.5)
     expect(m.bootstrap!.lower).toBeLessThanOrEqual(m.avgNetR!)
     expect(m.bootstrap!.upper).toBeGreaterThanOrEqual(m.avgNetR!)
     expect(bootstrapDayMean([], 100, 1)).toEqual({ B: 100, seed: 1, lower: null, upper: null })

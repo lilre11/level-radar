@@ -20,14 +20,14 @@ const k = (ts: number): Candle =>
 
 interface Fake { rest: OkxRest; calls: Array<Record<string, string | number>> }
 
-/** `after`'dan KESİN eski, yeniden eskiye, en çok 300 satır; `has` saatleri sahte geçmişi tanımlar. */
+/** STRICTLY older than `after`, newest to oldest, at most 300 rows; the `has` hours define the fake history. */
 function fakeRest(has: (ts: number) => boolean, o: { throwOnCall?: number; unconfirmedFrom?: number } = {}): Fake {
   const calls: Array<Record<string, string | number>> = []
   const rest = {
     async get(path: string, params: Record<string, string | number>) {
       expect(path).toBe(HISTORY)
       calls.push(params)
-      if (calls.length === o.throwOnCall) throw new Error('OKX yok')
+      if (calls.length === o.throwOnCall) throw new Error('OKX down')
       const after = Number(params.after)
       const rows: string[][] = []
       for (let ts = after - HOUR; rows.length < Number(params.limit) && ts >= DEEP_START - 5 * HOUR; ts -= HOUR) {
@@ -49,12 +49,12 @@ beforeEach(() => {
   warn = vi.spyOn(console, 'warn').mockImplementation(() => {})
 })
 afterEach(() => { vi.restoreAllMocks() })
-const derin = (spy: MockInstance<typeof console.log>) => spy.mock.calls.map(c => String(c[0])).filter(m => m.startsWith('[derin]'))
-/** Her istekte `after`'ın kendisini döner: imleç ilerlemez (takılma). */
+const deepLogs = (spy: MockInstance<typeof console.log>) => spy.mock.calls.map(c => String(c[0])).filter(m => m.startsWith('[deep]'))
+/** Returns `after` itself on every request: the cursor does not advance (stall). */
 const stalledRest = { async get(_p: string, params: Record<string, string | number>) { return [row(Number(params.after))] } } as unknown as OkxRest
 
 describe('syncHourly', () => {
-  it('boş depodan DEEP_START\'a geri doldurur ve hazır işaretler', async () => {
+  it('backfills an empty store to DEEP_START and marks it ready', async () => {
     const db = openDb(':memory:')
     const { rest, calls } = fakeRest(inHistory)
     const r = await syncHourly(rest, db, I, NOW)
@@ -68,9 +68,9 @@ describe('syncHourly', () => {
     expect(calls[0]!.after).toBe(NOW)
   })
 
-  it('yarıda kesilince bayrak yok, ikinci çağrı kaldığı yerden sürer', async () => {
+  it('no flag when interrupted midway, the second call resumes where it left off', async () => {
     const db = openDb(':memory:')
-    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow('OKX yok')
+    await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow('OKX down')
     expect(ready(db)).toBeUndefined()
     const oldest = oldestCandle1hTs(db, I)!
     expect(oldest).toBe(NOW - 300 * HOUR)
@@ -83,9 +83,9 @@ describe('syncHourly', () => {
     expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
   })
 
-  it('sınırdaki eksik saat sentetik olur', async () => {
+  it('a missing hour at the boundary becomes synthetic', async () => {
     const db = openDb(':memory:')
-    const missing = NOW - 301 * HOUR // ilk çağrının en eskisinin hemen altı
+    const missing = NOW - 301 * HOUR // just below the oldest of the first call
     const has = (ts: number) => inHistory(ts) && ts !== missing
     await expect(syncHourly(fakeRest(has, { throwOnCall: 2 }).rest, db, I, NOW)).rejects.toThrow()
     expect(oldestCandle1hTs(db, I)).toBe(NOW - 300 * HOUR)
@@ -95,7 +95,7 @@ describe('syncHourly', () => {
     expect(ready(db)).toBe(true)
   })
 
-  it('shouldStop bayrak koymaz', async () => {
+  it('shouldStop sets no flag', async () => {
     const db = openDb(':memory:')
     const { rest, calls } = fakeRest(inHistory)
     const r = await syncHourly(rest, db, I, NOW, () => calls.length >= 1)
@@ -104,7 +104,7 @@ describe('syncHourly', () => {
     expect(ready(db)).toBeUndefined()
   })
 
-  it("ileri adımda durdurulursa DB'ye dokunmaz (kapanmış olabilir)", async () => {
+  it("if stopped in the forward step it does not touch the DB (it may be closed)", async () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
@@ -115,56 +115,56 @@ describe('syncHourly', () => {
     expect(calls).toHaveLength(0)
   })
 
-  it('ileri adım hata verirse loglanır ve geri adım aynı turda sürer', async () => {
+  it('if the forward step fails it is logged and the backward step continues in the same round', async () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
     const r = await syncHourly(fakeRest(inHistory, { throwOnCall: 1 }).rest, db, I, NOW)
     expect(r.complete).toBe(true)
     expect(ready(db)).toBe(true)
     expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
-    expect(newestCandle1hTs(db, I)).toBe(NOW - 10 * HOUR) // ileri adım sonraki turda
-    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*OKX yok/)])
+    expect(newestCandle1hTs(db, I)).toBe(NOW - 10 * HOUR) // the forward step happens in the next round
+    expect(deepLogs(warn)).toEqual([expect.stringMatching(/forward.*OKX down/)])
   })
 
-  it('geri adımın başı ve hazır oluş bir kez loglanır; hazır depoda rutin tur sessizdir', async () => {
+  it('the start of the backward step and becoming ready are logged once; a routine round on a ready store is silent', async () => {
     const db = openDb(':memory:')
     await syncHourly(fakeRest(inHistory).rest, db, I, NOW)
-    expect(derin(log)).toEqual([
-      expect.stringMatching(/1H geçmişi indiriliyor.*2020-01-01/),
-      expect.stringMatching(/1H geçmişi tamamlandı.*hazır/),
+    expect(deepLogs(log)).toEqual([
+      expect.stringMatching(/1H history downloading.*2020-01-01/),
+      expect.stringMatching(/1H history complete.*ready/),
     ])
     log.mockClear()
     await syncHourly(fakeRest(inHistory).rest, db, I, NOW + 3 * HOUR)
-    expect(derin(log)).toEqual([])
-    expect(derin(warn)).toEqual([])
+    expect(deepLogs(log)).toEqual([])
+    expect(deepLogs(warn)).toEqual([])
   })
 
-  it('ileri boş sayfa ve takılma, geri takılma uyarılır', async () => {
+  it('a forward empty page and stall, and a backward stall, are warned about', async () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
     await syncHourly(fakeRest(() => false).rest, db, I, NOW)
-    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*emptyPage/)])
+    expect(deepLogs(warn)).toEqual([expect.stringMatching(/forward.*emptyPage/)])
     warn.mockClear()
     await syncHourly(stalledRest, db, I, NOW)
-    expect(derin(warn)).toEqual([expect.stringMatching(/ileri.*stalled/)])
+    expect(deepLogs(warn)).toEqual([expect.stringMatching(/forward.*stalled/)])
     warn.mockClear()
     const fresh = openDb(':memory:')
     const r = await syncHourly(stalledRest, fresh, I, NOW)
     expect(r.complete).toBe(false)
-    expect(derin(warn)).toEqual([expect.stringMatching(/geri doldurma takıldı/)])
+    expect(deepLogs(warn)).toEqual([expect.stringMatching(/backfill stalled/)])
   })
 
-  it('ileri adım yarıda kalırsa hiçbir şey yazmaz', async () => {
+  it('if the forward step is interrupted midway it writes nothing', async () => {
     const db = openDb(':memory:')
     const t0 = NOW - 700 * HOUR
     upsertCandles1h(db, I, [k(t0)])
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
     const before = getCandles1h(db, I, 0, NOW + HOUR)
-    // newest + 1h .. NOW arası 699 saat = 3 sayfa; 2. sayfada fırlatır: hata loglanır, tur sürer.
+    // 699 hours between newest + 1h .. NOW = 3 pages; throws on page 2: the error is logged, the round continues.
     await expect(syncHourly(fakeRest(inHistory, { throwOnCall: 2 }).rest, db, I, NOW)).resolves.toEqual({ added: 0, complete: true })
     expect(getCandles1h(db, I, 0, NOW + HOUR)).toEqual(before)
-    expect(derin(warn)).toEqual([expect.stringContaining('OKX yok')])
+    expect(deepLogs(warn)).toEqual([expect.stringContaining('OKX down')])
 
     const r = await syncHourly(fakeRest(inHistory).rest, db, I, NOW)
     expect(r.added).toBe(699)
@@ -172,25 +172,25 @@ describe('syncHourly', () => {
     expect(newestCandle1hTs(db, I)).toBe(NOW - HOUR)
   })
 
-  it('ileri eşitleme yalnızca kapanmış ve onaylı saatleri ekler', async () => {
+  it('forward sync adds only closed and confirmed hours', async () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, I, [k(NOW - 10 * HOUR)])
     db.prepare('INSERT INTO settings (key, value) VALUES (?, ?)').run(deepReadyKey(I), 'true')
-    // NOW'daki oluşan saat (ts = NOW) ve onaysız son kapanmış saat yazılmaz.
+    // The forming hour at NOW (ts = NOW) and the unconfirmed last closed hour are not written.
     const { rest } = fakeRest(ts => ts >= DEEP_START && ts <= NOW, { unconfirmedFrom: NOW - HOUR })
     const r = await syncHourly(rest, db, I, NOW)
     expect(r.added).toBe(8) // NOW-9h .. NOW-2h
     expect(newestCandle1hTs(db, I)).toBe(NOW - 2 * HOUR)
   })
 
-  it('boş sayfa DEEP_START’tan uzak en eski mumda bayrak koymaz; sonraki çağrı kalanı alınca koyar', async () => {
+  it('an empty page at an oldest candle far from DEEP_START sets no flag; the next call sets it once it gets the rest', async () => {
     const db = openDb(':memory:')
     const cut = DEEP_START + 500 * HOUR
     const r1 = await syncHourly(fakeRest(ts => inHistory(ts) && ts >= cut).rest, db, I, NOW)
     expect(r1.complete).toBe(false)
     expect(ready(db)).toBeUndefined()
     expect(oldestCandle1hTs(db, I)).toBe(cut)
-    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[derin]'))
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('[deep]'))
 
     const second = fakeRest(inHistory)
     const r2 = await syncHourly(second.rest, db, I, NOW)
@@ -200,7 +200,7 @@ describe('syncHourly', () => {
     expect(oldestCandle1hTs(db, I)).toBe(DEEP_START)
   })
 
-  it('boş sayfa ilk gün içindeki en eski mumdan sonra bayrak koyar (gerçek listeleme saati)', async () => {
+  it('an empty page after an oldest candle within the first days sets the flag (real listing time)', async () => {
     const db = openDb(':memory:')
     const listed = DEEP_START + 21 * HOUR
     const r = await syncHourly(fakeRest(ts => inHistory(ts) && ts >= listed).rest, db, I, NOW)

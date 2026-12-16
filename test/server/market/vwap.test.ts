@@ -9,24 +9,24 @@ const t0 = Date.UTC(2026, 11, 1)
 const two = makeCandles(t0, 2, i => (i === 0 ? { h: 100, l: 100, c: 100, volCoin: 1 } : { h: 110, l: 110, c: 110, volCoin: 3 }))
 
 describe('vwap', () => {
-  it('hacim ağırlıklı ortalama', () => {
+  it('volume-weighted average', () => {
     expect(vwap(two)).toBe(107.5)
   })
-  it('hacim yoksa null', () => {
+  it('null if there is no volume', () => {
     expect(vwap([])).toBeNull()
     expect(vwap(makeCandles(t0, 2, () => ({ volCoin: 0 })))).toBeNull()
   })
 })
 
 describe('vwapSince', () => {
-  it('DB üzerinde [anchor, to) hesaplar', () => {
+  it('computes [anchor, to) on the DB', () => {
     const db = openDb(':memory:')
     upsertCandles(db, 'BTC-USDT-SWAP', two)
     expect(vwapSince(db, 'BTC-USDT-SWAP', t0, t0 + 2 * MIN)).toBe(107.5)
     expect(vwapSince(db, 'BTC-USDT-SWAP', t0 + MIN, t0 + 2 * MIN)).toBe(110)
     expect(vwapSince(db, 'BTC-USDT-SWAP', t0 + 5 * MIN, t0 + 9 * MIN)).toBeNull()
   })
-  it('hacimsiz aralık null', () => {
+  it('a range without volume is null', () => {
     const db = openDb(':memory:')
     upsertCandles(db, 'BTC-USDT-SWAP', makeCandles(t0, 2, () => ({ volCoin: 0 })))
     expect(vwapSince(db, 'BTC-USDT-SWAP', t0, t0 + 2 * MIN)).toBeNull()

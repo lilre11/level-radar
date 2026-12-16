@@ -1,13 +1,13 @@
 <!DOCTYPE html>
-<html lang="tr">
+<html lang="en">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Seviye Radar · Sinyaller taslağı</title>
+<title>Level Radar · Signals draft</title>
 <style>
 /* ==========================================================================
-   Belirteçler: docs/design/ui-direction.md (onaylı 2026-12-03) ve ui-draft.html ile birebir aynı.
-   Bu sayfa yeni belirteç eklemez; durum renkleri mevcut --pos / --neg / --warn / --text-* ile.
+   Tokens: identical to docs/design/ui-direction.md (approved 2026-12-03) and ui-draft.html.
+   This page adds no new tokens; status colors use the existing --pos / --neg / --warn / --text-*.
    ========================================================================== */
 :root {
   color-scheme: dark;
@@ -50,7 +50,7 @@
   --drawer-w: 432px;
 }
 
-/* ---------- Temel (ui-draft.html ile aynı) ---------- */
+/* ---------- Base (same as ui-draft.html) ---------- */
 *, *::before, *::after { box-sizing: border-box; }
 html { -webkit-text-size-adjust: 100%; }
 body { margin: 0; background: var(--bg); color: var(--text); font: 400 var(--fs-md)/var(--lh-body) var(--font-ui); }
@@ -86,7 +86,7 @@ select.input { padding-right: 26px; appearance: none; background-image: linear-g
 .unit .input { padding-right: 44px; }
 .unit span { position: absolute; right: var(--sp-2); top: 0; line-height: 32px; font-size: var(--fs-sm); color: var(--text-3); pointer-events: none; }
 
-/* ---------- Üst çubuk (ui-draft.html ile aynı) ---------- */
+/* ---------- Top bar (same as ui-draft.html) ---------- */
 .topbar { position: sticky; top: 0; z-index: var(--z-sticky); display: flex; align-items: center; gap: var(--sp-5); height: 52px; padding: 0 var(--sp-4); background: var(--surface); border-bottom: 1px solid var(--border); }
 .brand { display: flex; align-items: center; gap: var(--sp-2); font-weight: 600; font-size: var(--fs-base); letter-spacing: -0.005em; white-space: nowrap; }
 .quote { display: flex; align-items: baseline; gap: var(--sp-3); min-width: 0; }
@@ -108,7 +108,7 @@ select.input { padding-right: 26px; appearance: none; background-image: linear-g
 .tab[aria-selected="true"]::after { content: ""; position: absolute; left: var(--sp-3); right: var(--sp-3); bottom: -1px; height: 2px; background: var(--accent); border-radius: 2px 2px 0 0; }
 .tab:focus-visible { outline-offset: -4px; }
 
-/* ---------- Ortak tablo ve rozet (Sistem sayfasıyla aynı) ---------- */
+/* ---------- Shared table and badge (same as the System page) ---------- */
 .badge { font-size: var(--fs-xs); font-weight: 500; color: var(--text-2); padding: 1px 6px; border: 1px dashed var(--border-strong); border-radius: var(--r-1); white-space: nowrap; }
 .table-wrap { overflow-x: auto; border: 1px solid var(--border); border-radius: var(--r-2); background: var(--surface); }
 table { width: 100%; border-collapse: collapse; font-size: var(--fs-md); }
@@ -118,7 +118,7 @@ td { border-top: 1px solid var(--row-line); }
 tbody tr:first-child td { border-top: 0; }
 td.r, th.r { text-align: right; }
 
-/* ---------- Sinyaller: yerleşim ---------- */
+/* ---------- Signals: layout ---------- */
 .sig { display: grid; grid-template-columns: minmax(0, 1fr) var(--drawer-w); align-items: start; min-height: calc(100vh - 52px); }
 .sig.drawer-closed { grid-template-columns: minmax(0, 1fr); }
 .sig.drawer-closed .drawer { display: none; }
@@ -132,7 +132,7 @@ td.r, th.r { text-align: right; }
 .ctrl { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); }
 .ctrl select.input { width: auto; height: 28px; background-position: right 12px top 12px, right 8px top 12px; }
 
-/* Anahtar (Uyarılar sayfasındaki aç/kapa ile aynı dil olacak) */
+/* Switch (will share the on/off look of the Alerts page) */
 .switch { display: inline-flex; align-items: center; gap: var(--sp-2); font-size: var(--fs-sm); color: var(--text-2); cursor: pointer; }
 .switch input { position: absolute; opacity: 0; width: 1px; height: 1px; }
 .switch .track { position: relative; width: 28px; height: 16px; border-radius: 8px; background: var(--surface-3); box-shadow: inset 0 0 0 1px var(--border-strong); transition: background var(--dur) var(--ease-out); flex: none; }
@@ -142,7 +142,7 @@ td.r, th.r { text-align: right; }
 .switch input:focus-visible + .track { outline: 2px solid var(--focus); outline-offset: 2px; }
 .switch .cnt { color: var(--text-3); }
 
-/* Özet şeridi: kart ızgarası değil, tek yoğun şerit */
+/* Summary strip: a single dense strip, not a card grid */
 .stats { border: 1px solid var(--border); border-radius: var(--r-2); background: var(--surface); }
 .stats-row { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 0.9fr) minmax(0, 1.5fr) minmax(0, 1.1fr); }
 .stat { padding: var(--sp-3) var(--sp-4); display: grid; gap: 2px; align-content: start; min-width: 0; }
@@ -163,7 +163,7 @@ td.r, th.r { text-align: right; }
 .dist-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; vertical-align: 0; }
 .stats-note { margin: 0; padding: 0 var(--sp-4) var(--sp-3); font-size: var(--fs-sm); color: var(--text-3); }
 
-/* İki sütun: dağılım + pozisyon ve ücret */
+/* Two columns: breakdown + position and fee */
 .sec h2 { display: flex; align-items: center; gap: var(--sp-2); margin: 0 0 var(--sp-2); font-size: var(--fs-base); font-weight: 600; }
 .sec > p { margin: 0 0 var(--sp-3); color: var(--text-3); font-size: var(--fs-sm); max-width: 80ch; }
 .sec-head { display: flex; align-items: baseline; justify-content: space-between; gap: var(--sp-3); }
@@ -190,7 +190,7 @@ td.r, th.r { text-align: right; }
 .form-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sp-3) var(--sp-2); }
 .form-grid .full { grid-column: 1 / -1; }
 
-/* Liste */
+/* List */
 .filters { display: flex; align-items: flex-end; gap: var(--sp-2) var(--sp-3); flex-wrap: wrap; margin-bottom: var(--sp-2); }
 .filters .field { gap: 2px; }
 .filters .input { height: 28px; font-size: var(--fs-md); }
@@ -228,7 +228,7 @@ td.r, th.r { text-align: right; }
 .empty strong { display: block; color: var(--text-2); font-weight: 600; margin-bottom: var(--sp-1); }
 .more { display: flex; justify-content: center; padding: var(--sp-2); border-top: 1px solid var(--border); }
 
-/* ---------- Detay çekmecesi (kipsiz sağ sütun; Panel'deki 360 px yan sütunla aynı mantık) ---------- */
+/* ---------- Detail drawer (non-modal right column; same idea as the 360 px side column on the Panel) ---------- */
 .drawer { position: sticky; top: 52px; height: calc(100vh - 52px); overflow-y: auto; background: var(--surface); border-left: 1px solid var(--border); scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent; }
 .dr-head { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: 1fr auto; gap: 2px var(--sp-2); padding: var(--sp-3) var(--sp-4); background: var(--surface); border-bottom: 1px solid var(--border); }
 .dr-title { display: flex; align-items: baseline; gap: var(--sp-2); flex-wrap: wrap; font-size: var(--fs-base); font-weight: 600; }
@@ -292,7 +292,7 @@ td.r, th.r { text-align: right; }
 .marking .row { display: flex; align-items: center; gap: var(--sp-3); flex-wrap: wrap; }
 .marking .src { font-size: var(--fs-sm); color: var(--text-3); }
 
-/* ---------- Taslak denetimleri (ürünün parçası değil; Aşama 1 taslağıyla aynı) ---------- */
+/* ---------- Draft controls (not part of the product; same as the Phase 1 draft) ---------- */
 .draft { display: flex; flex-wrap: wrap; align-items: center; gap: var(--sp-2) var(--sp-5); padding: var(--sp-2) var(--sp-4); border-top: 1px dashed var(--border-strong); background: var(--bg); font-size: var(--fs-sm); color: var(--text-3); }
 .draft-tag { font-weight: 600; color: var(--text-2); padding: 1px 6px; border: 1px dashed var(--border-strong); border-radius: var(--r-1); }
 .draft fieldset { display: flex; align-items: center; gap: var(--sp-2); border: 0; margin: 0; padding: 0; }
@@ -301,7 +301,7 @@ td.r, th.r { text-align: right; }
 .draft input { accent-color: var(--accent); margin: 0; }
 .draft .src { margin-left: auto; }
 
-/* ---------- Duyarlı ---------- */
+/* ---------- Responsive ---------- */
 @media (max-width: 1360px) {
   .sig { grid-template-columns: minmax(0, 1fr); }
   .drawer { position: fixed; top: 52px; right: 0; bottom: 0; width: min(var(--drawer-w), 100vw); height: auto; z-index: var(--z-popover); box-shadow: -12px 0 32px oklch(0 0 0 / 0.45); }
@@ -338,7 +338,7 @@ td.r, th.r { text-align: right; }
 </style>
 </head>
 <body>
-<a class="skip" href="#main">İçeriğe geç</a>
+<a class="skip" href="#main">Skip to content</a>
 
 <header class="topbar">
   <div class="brand">
@@ -347,204 +347,204 @@ td.r, th.r { text-align: right; }
       <rect x="6.25" y="4.5" width="5.5" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.5"/>
       <path d="M1 7.5h16" stroke="var(--fam-npoc)" stroke-width="1.5" stroke-dasharray="2.5 1.75"/>
     </svg>
-    Seviye Radar
+    Level Radar
   </div>
-  <div class="seg" role="radiogroup" aria-label="Sembol">
+  <div class="seg" role="radiogroup" aria-label="Symbol">
     <button type="button" role="radio" aria-checked="true">BTC</button>
     <button type="button" role="radio" aria-checked="false" tabindex="-1">ETH</button>
   </div>
   <div class="quote">
-    <span class="quote-price num">60.828,7</span>
-    <span class="chg up num">▲ +%3,25</span>
-    <span class="quote-meta">24 sa · BTC-USDT sürekli</span>
+    <span class="quote-price num">60,828.7</span>
+    <span class="chg up num">▲ +3.25%</span>
+    <span class="quote-meta">24 h · BTC-USDT perpetual</span>
   </div>
   <div class="topbar-right">
-    <ul class="conns" aria-label="Bağlantılar">
-      <li class="conn"><span class="dot ok"></span><span class="conn-name">OKX · genel</span><span class="conn-state ok">bağlı</span></li>
-      <li class="conn"><span class="dot ok"></span><span class="conn-name">OKX · mum</span><span class="conn-state ok">bağlı</span></li>
-      <li class="conn"><span class="dot ok"></span><span class="conn-name">Telegram</span><span class="conn-state ok">bağlı</span></li>
+    <ul class="conns" aria-label="Connections">
+      <li class="conn"><span class="dot ok"></span><span class="conn-name">OKX · public</span><span class="conn-state ok">connected</span></li>
+      <li class="conn"><span class="dot ok"></span><span class="conn-name">OKX · candles</span><span class="conn-state ok">connected</span></li>
+      <li class="conn"><span class="dot ok"></span><span class="conn-name">Telegram</span><span class="conn-state ok">connected</span></li>
     </ul>
-    <nav class="tabs" role="tablist" aria-label="Sayfalar">
+    <nav class="tabs" role="tablist" aria-label="Pages">
       <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Panel</button>
-      <button type="button" class="tab" role="tab" aria-selected="true">Sinyaller</button>
-      <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">Sistem</button>
+      <button type="button" class="tab" role="tab" aria-selected="true">Signals</button>
+      <button type="button" class="tab" role="tab" aria-selected="false" tabindex="-1">System</button>
     </nav>
   </div>
 </header>
 
 <div class="sig" id="sig">
   <main class="sig-main" id="main">
-    <!-- Başlık ve sayfa geneli denetimler -->
+    <!-- Title and page-wide controls -->
     <div class="page-head">
       <div class="page-title">
-        <h1>Sinyaller</h1>
-        <p class="num">20.11 – 04.12.2026 · 14 gün · saatler Türkiye saati (TSİ)</p>
+        <h1>Signals</h1>
+        <p class="num">20.11 – 04.12.2026 · 14 days · times in Turkey time (TRT)</p>
       </div>
       <div class="ctrls">
-        <div class="seg" role="radiogroup" aria-label="Kapsam" id="scope">
-          <button type="button" role="radio" aria-checked="true" data-scope="all">Hepsi</button>
-          <button type="button" role="radio" aria-checked="false" data-scope="mine" tabindex="-1">Girdiklerim</button>
+        <div class="seg" role="radiogroup" aria-label="Scope" id="scope">
+          <button type="button" role="radio" aria-checked="true" data-scope="all">All</button>
+          <button type="button" role="radio" aria-checked="false" data-scope="mine" tabindex="-1">My trades</button>
         </div>
-        <label class="ctrl">Parametre sürümü
-          <select class="input" id="pver" aria-label="Parametre sürümü">
-            <option>S1 · 20.11'den beri (şu anki)</option>
-            <option>Tüm sürümler</option>
+        <label class="ctrl">Parameter version
+          <select class="input" id="pver" aria-label="Parameter version">
+            <option>S1 · since 20.11 (current)</option>
+            <option>All versions</option>
           </select>
-          <span class="badge">örnek</span>
+          <span class="badge">sample</span>
         </label>
-        <label class="switch"><input type="checkbox" id="unsentToggle" checked><span class="track"></span>Gönderilmeyen adayları göster <span class="cnt num">983</span></label>
+        <label class="switch"><input type="checkbox" id="unsentToggle" checked><span class="track"></span>Show unsent candidates <span class="cnt num">983</span></label>
       </div>
     </div>
 
-    <!-- Özet şeridi -->
-    <section class="stats" aria-label="Özet">
+    <!-- Summary strip -->
+    <section class="stats" aria-label="Summary">
       <dl class="stats-row" id="statsRow" style="margin:0"></dl>
       <div class="dist" id="dist"></div>
       <p class="stats-note" id="statsNote"></p>
     </section>
 
-    <!-- Dağılım -->
+    <!-- Breakdown -->
     <section class="sec" aria-labelledby="h-bd">
       <div class="sec-head">
-        <h2 id="h-bd">Dağılım <span class="badge">aile kırılımı örnek</span></h2>
-        <label class="switch"><input type="checkbox" id="wilsonToggle" checked><span class="track"></span>%95 aralığı</label>
+        <h2 id="h-bd">Breakdown <span class="badge">family breakdown sample</span></h2>
+        <label class="switch"><input type="checkbox" id="wilsonToggle" checked><span class="track"></span>95% interval</label>
       </div>
-      <p>Tetik × zaman dilimi × seviye ailesi. n = karar verilmiş sinyal (SL, BE, TP2, tek hedefli TP1). Çok aileli sinyal her ailesinin satırında sayılır. 100'den az karar olan satırlar soluk.</p>
+      <p>Trigger × timeframe × level family. n = decided signals (SL, BE, TP2, single-target TP1). A multi-family signal is counted in the row of each of its families. Rows with fewer than 100 decided signals are muted.</p>
       <div class="table-wrap">
         <table class="bd" id="bd">
-          <thead><tr><th>Tetik</th><th>ZD</th><th>Aile</th><th class="r">n</th><th class="r">Toplam</th><th class="r">Aile sayısı</th><th class="r">İsabet (TP1)</th><th class="r">Ort. brüt R</th><th class="r">Ort. net R</th></tr></thead>
+          <thead><tr><th>Trigger</th><th>TF</th><th>Family</th><th class="r">n</th><th class="r">Total</th><th class="r">Families</th><th class="r">Hit rate (TP1)</th><th class="r">Avg gross R</th><th class="r">Avg net R</th></tr></thead>
           <tbody></tbody>
         </table>
         <div class="bd-foot" id="bdFoot"></div>
       </div>
     </section>
 
-    <!-- Liste -->
+    <!-- List -->
     <section class="sec" aria-labelledby="h-list">
-      <h2 id="h-list">Liste</h2>
-      <div class="filters" role="group" aria-label="Süzgeçler">
-        <div class="field"><span class="lbl">Sembol</span>
-          <div class="seg" role="radiogroup" aria-label="Sembol süzgeci" id="fSym">
-            <button type="button" role="radio" aria-checked="true" data-v="">Hepsi</button>
+      <h2 id="h-list">List</h2>
+      <div class="filters" role="group" aria-label="Filters">
+        <div class="field"><span class="lbl">Symbol</span>
+          <div class="seg" role="radiogroup" aria-label="Symbol filter" id="fSym">
+            <button type="button" role="radio" aria-checked="true" data-v="">All</button>
             <button type="button" role="radio" aria-checked="false" data-v="BTC" tabindex="-1">BTC</button>
             <button type="button" role="radio" aria-checked="false" data-v="ETH" tabindex="-1">ETH</button>
           </div>
         </div>
-        <div class="field"><label for="fTrig">Tetik</label>
-          <select class="input" id="fTrig"><option value="">Hepsi</option><option value="reaction">Tepki</option><option value="breakout">Kırılım</option><option value="crt">CRT</option></select></div>
-        <div class="field"><label for="fTf">Zaman dilimi</label>
-          <select class="input" id="fTf"><option value="">Hepsi</option><option>15m</option><option>1h</option><option>4h</option></select></div>
-        <div class="field"><label for="fFam">Aile</label>
-          <select class="input" id="fFam"><option value="">Hepsi</option><option value="daily">Günlük</option><option value="weekly">Haftalık</option><option value="monthly">Aylık/Yıllık</option><option value="npoc">nPOC</option><option value="vwap">VWAP</option><option value="va">Değer alanı</option><option value="manual">Manuel</option></select></div>
-        <div class="field"><label for="fSt">Durum</label>
-          <select class="input" id="fSt"><option value="">Hepsi</option><option value="sl">SL</option><option value="tp1">TP1</option><option value="tp2">TP2</option><option value="be">BE</option><option value="timeout">Zaman aşımı</option><option value="ambiguous">Belirsiz</option><option value="open">Açık</option></select></div>
-        <div class="field"><label for="fFrom">Tarih aralığı</label>
-          <div style="display:flex;gap:4px;align-items:center"><input class="input date num" id="fFrom" value="20.11.2026" aria-label="Başlangıç"><span style="color:var(--text-3)">–</span><input class="input date num" value="04.12.2026" aria-label="Bitiş"></div></div>
+        <div class="field"><label for="fTrig">Trigger</label>
+          <select class="input" id="fTrig"><option value="">All</option><option value="reaction">Reaction</option><option value="breakout">Breakout</option><option value="crt">CRT</option></select></div>
+        <div class="field"><label for="fTf">Timeframe</label>
+          <select class="input" id="fTf"><option value="">All</option><option>15m</option><option>1h</option><option>4h</option></select></div>
+        <div class="field"><label for="fFam">Family</label>
+          <select class="input" id="fFam"><option value="">All</option><option value="daily">Daily</option><option value="weekly">Weekly</option><option value="monthly">Monthly/Yearly</option><option value="npoc">nPOC</option><option value="vwap">VWAP</option><option value="va">Value area</option><option value="manual">Manual</option></select></div>
+        <div class="field"><label for="fSt">Status</label>
+          <select class="input" id="fSt"><option value="">All</option><option value="sl">SL</option><option value="tp1">TP1</option><option value="tp2">TP2</option><option value="be">BE</option><option value="timeout">Timeout</option><option value="ambiguous">Ambiguous</option><option value="open">Open</option></select></div>
+        <div class="field"><label for="fFrom">Date range</label>
+          <div style="display:flex;gap:4px;align-items:center"><input class="input date num" id="fFrom" value="20.11.2026" aria-label="From"><span style="color:var(--text-3)">–</span><input class="input date num" value="04.12.2026" aria-label="To"></div></div>
         <span class="count num" id="count"></span>
       </div>
       <div class="table-wrap">
-        <table class="list" id="list" aria-label="Sinyal listesi">
-          <thead><tr><th>Tarih</th><th>Sembol</th><th>Yön</th><th>Tetik · ZD</th><th>Bölge <span class="badge">örnek</span></th><th class="r">Güven</th><th>Durum</th><th class="r">Brüt R</th><th class="r">Net R</th><th>Girdim / Geçtim</th></tr></thead>
+        <table class="list" id="list" aria-label="Signal list">
+          <thead><tr><th>Date</th><th>Symbol</th><th>Direction</th><th>Trigger · TF</th><th>Zone <span class="badge">sample</span></th><th class="r">Confidence</th><th>Status</th><th class="r">Gross R</th><th class="r">Net R</th><th>Took it / Skipped</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>
     </section>
-    <!-- Pozisyon ve ücret (spec §13.3'te Uyarılar sayfasında; Uyarılar gelene kadar burada) -->
+    <!-- Position and fee (in spec §13.3 it is on the Alerts page; here until Alerts arrives) -->
     <section class="sec" aria-labelledby="h-pos" id="pos">
-      <h2 id="h-pos">Pozisyon ve ücret</h2>
+      <h2 id="h-pos">Position and fee</h2>
       <form class="form-card form-row" autocomplete="off" onsubmit="return false">
         <div class="field">
-          <label for="bal">Bakiye</label>
-          <div class="unit"><input class="input num" id="bal" inputmode="decimal" placeholder="ör. 5.000"><span>USDT</span></div>
+          <label for="bal">Balance</label>
+          <div class="unit"><input class="input num" id="bal" inputmode="decimal" placeholder="e.g. 5,000"><span>USDT</span></div>
         </div>
         <div class="field">
-          <label for="risk">Risk / işlem</label>
-          <div class="unit"><input class="input num" id="risk" inputmode="decimal" placeholder="ör. 1"><span>%</span></div>
+          <label for="risk">Risk / trade</label>
+          <div class="unit"><input class="input num" id="risk" inputmode="decimal" placeholder="e.g. 1"><span>%</span></div>
         </div>
         <div class="field">
-          <label for="fee">Ücret / taraf</label>
-          <div class="unit"><input class="input num" id="fee" inputmode="decimal" value="0,05"><span>%</span></div>
+          <label for="fee">Fee / side</label>
+          <div class="unit"><input class="input num" id="fee" inputmode="decimal" value="0.05"><span>%</span></div>
         </div>
         <div class="form-note">
-          <p class="hint">Net R bu ücretle hesaplanır (giriş + çıkış). Bakiye boşsa Telegram mesajında boyut satırı yazılmaz. Parametre sürümünü değiştirmez.</p>
-          <span class="saved">Kaydedildi</span>
+          <p class="hint">Net R is calculated with this fee (entry + exit). If the balance is empty, the size line is left out of the Telegram message. It does not change the parameter version.</p>
+          <span class="saved">Saved</span>
         </div>
       </form>
     </section>
   </main>
 
-  <!-- Detay çekmecesi -->
+  <!-- Detail drawer -->
   <aside class="drawer" id="drawer" aria-labelledby="drTitle"></aside>
 </div>
 
-<footer class="draft" aria-label="Taslak denetimleri">
-  <span class="draft-tag">Taslak</span>
-  <label><input type="checkbox" id="drawerToggle" checked> Detay çekmecesi açık</label>
+<footer class="draft" aria-label="Draft controls">
+  <span class="draft-tag">Draft</span>
+  <label><input type="checkbox" id="drawerToggle" checked> Detail drawer open</label>
   <fieldset>
-    <legend>Dağılım:</legend>
-    <label><input type="radio" name="bdmode" value="real" checked> Gerçek (14 gün)</label>
-    <label><input type="radio" name="bdmode" value="mature"> Olgun görünüm (örnek, n ≥ 100)</label>
+    <legend>Breakdown:</legend>
+    <label><input type="radio" name="bdmode" value="real" checked> Real (14 days)</label>
+    <label><input type="radio" name="bdmode" value="mature"> Mature view (sample, n ≥ 100)</label>
   </fieldset>
-  <span class="src">Veri: Task 9 tekrar oynatması, 36 gönderilen sinyal (gerçek). “örnek” etiketliler uydurmadır.</span>
+  <span class="src">Data: Task 9 replay, 36 sent signals (real). Items labeled “sample” are made up.</span>
 </footer>
 
 <script>
-/* ---------- Veri ---------- */
-// Gerçek: Task 9 tekrar oynatma çıktısı (36 gönderilen sinyal). rG = rN + ücret R'si (%0,05 taraf başına).
-// "zone" (bölge üyeleri) tabloda yok: örnek. 01.12 23:30 BTC short'unki 01.12 18:42 seviye anlık görüntüsünden çıkarım.
-const SENT = [{"id":1,"ts":"20.11 04:00","day":"2026-11-20","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":62120,"sl":61873.6,"tp1":62559,"tp2":63170.1,"score":51,"state":"be","tp1Hit":true,"rG":0.892,"rN":0.64,"r1":1.782,"r2":4.262,"zone":[["PDL","daily"],["Pzt D","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":2,"ts":"20.11 09:30","day":"2026-11-20","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":61770.6,"sl":61977.5,"tp1":61388,"tp2":59934.35,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.3,"r1":1.849,"r2":8.875,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-G","npoc"]],"sent":true,"mark":null},{"id":3,"ts":"20.11 15:15","day":"2026-11-20","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":61390.8,"sl":61891.83,"tp1":59934.35,"tp2":null,"score":56,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.12,"r1":2.907,"r2":null,"zone":[["WO","weekly"],["VWAP-H","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":4,"ts":"23.11 04:45","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"breakout","entry":1713.29,"sl":1727.67,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.12,"r1":2.225,"r2":4.602,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":5,"ts":"23.11 07:30","day":"2026-11-23","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":61270.9,"sl":61147.83,"tp1":61560,"tp2":63170.1,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.5,"r1":2.349,"r2":15.432,"zone":[["PDL","daily"],["Pzt D","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":6,"ts":"23.11 11:15","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1716.3,"sl":1726.1,"tp1":1681.3,"tp2":1647.12,"score":59,"state":"sl","tp1Hit":false,"rG":-1.005,"rN":-1.18,"r1":3.571,"r2":7.059,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-G","npoc"],["PMH","monthly"]],"sent":true,"mark":null},{"id":7,"ts":"23.11 15:15","day":"2026-11-23","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":61309.1,"sl":61231.83,"tp1":61560,"tp2":63170.1,"score":51,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.79,"r1":3.247,"r2":24.084,"zone":[["DO","daily"],["MO","monthly"],["Kendi destek","manual"]],"sent":true,"mark":null},{"id":8,"ts":"23.11 16:00","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"breakout","entry":1721.03,"sl":1727.45,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.27,"r1":6.188,"r2":11.512,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":9,"ts":"24.11 01:00","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1723.18,"sl":1726.92,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"timeout","tp1Hit":false,"rG":11.001,"rN":10.54,"r1":11.198,"r2":20.337,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":10,"ts":"24.11 06:45","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60230.8,"sl":60474.3,"tp1":55100,"tp2":null,"score":56,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.25,"r1":21.071,"r2":null,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-G","npoc"]],"sent":true,"mark":null},{"id":11,"ts":"24.11 06:45","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.56,"sl":1698.97,"tp1":1559.52,"tp2":1536.28,"score":51,"state":"sl","tp1Hit":false,"rG":-0.999,"rN":-1.2,"r1":15.581,"r2":18.345,"zone":[["WO","weekly"],["VWAP-H","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":12,"ts":"24.11 11:30","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60071.9,"sl":60505.83,"tp1":55100,"tp2":null,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.14,"r1":11.458,"r2":null,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":13,"ts":"24.11 11:30","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.06,"sl":1702.68,"tp1":1559.52,"tp2":1536.28,"score":59,"state":"sl","tp1Hit":false,"rG":-0.996,"rN":-1.13,"r1":10.344,"r2":12.185,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"],["PMH","monthly"]],"sent":true,"mark":null},{"id":14,"ts":"24.11 16:30","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1692.69,"sl":1699.2,"tp1":1559.52,"tp2":1536.28,"score":51,"state":"sl","tp1Hit":false,"rG":-1,"rN":-1.26,"r1":20.456,"r2":24.026,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-G","npoc"]],"sent":true,"mark":null},{"id":15,"ts":"24.11 18:45","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":59663.5,"sl":60373.88,"tp1":55100,"tp2":null,"score":51,"state":"timeout","tp1Hit":false,"rG":0.294,"rN":0.21,"r1":6.424,"r2":null,"zone":[["WO","weekly"],["VWAP-H","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":16,"ts":"26.11 00:30","day":"2026-11-26","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60310.3,"sl":60591.15,"tp1":59796.7,"tp2":59231.8,"score":51,"state":"sl","tp1Hit":false,"rG":-0.995,"rN":-1.21,"r1":1.829,"r2":3.84,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":17,"ts":"26.11 05:45","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1703.94,"sl":1698.12,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.29,"r1":3.352,"r2":24.235,"zone":[["PDL","daily"],["Pzt D","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":18,"ts":"26.11 10:30","day":"2026-11-26","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.31,"sl":1693.64,"tp1":1666,"tp2":1639.31,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.51,"r1":7.3,"r2":15.315,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-G","npoc"]],"sent":true,"mark":null},{"id":19,"ts":"26.11 12:15","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1700.85,"sl":1696.96,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.44,"r1":5.81,"r2":37.054,"zone":[["DO","daily"],["MO","monthly"],["Kendi destek","manual"]],"sent":true,"mark":null},{"id":20,"ts":"26.11 18:30","day":"2026-11-26","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60295,"sl":60413.93,"tp1":59640,"tp2":59202,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.51,"r1":5.507,"r2":9.19,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":21,"ts":"26.11 19:15","day":"2026-11-26","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60551.6,"sl":60477.42,"tp1":60716.96,"tp2":61240,"score":51,"state":"sl","tp1Hit":false,"rG":-1.004,"rN":-1.82,"r1":2.229,"r2":9.28,"zone":[["PDL","daily"],["Pzt D","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":22,"ts":"26.11 21:45","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1701.24,"sl":1695.73,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.31,"r1":4.031,"r2":26.089,"zone":[["PWL","weekly"],["VWAP-H","vwap"],["nPOC-H","npoc"]],"sent":true,"mark":null},{"id":23,"ts":"27.11 01:45","day":"2026-11-27","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60613.2,"sl":60439.42,"tp1":61240,"tp2":64570,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.35,"r1":3.607,"r2":22.769,"zone":[["DO","daily"],["MO","monthly"],["Kendi destek","manual"]],"sent":true,"mark":null},{"id":24,"ts":"27.11 23:00","day":"2026-11-27","sym":"BTC","dir":"short","tf":"4h","trig":"reaction","entry":59880.1,"sl":60827.71,"tp1":55100,"tp2":null,"score":64,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.06,"r1":5.044,"r2":null,"zone":[["MO","monthly"],["VAH","va"],["VWAP-G","vwap"],["PMH","monthly"]],"sent":true,"mark":null},{"id":25,"ts":"29.11 20:15","day":"2026-11-29","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60094.4,"sl":60303.44,"tp1":59736,"tp2":59344.2,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.29,"r1":1.715,"r2":3.589,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":26,"ts":"29.11 22:30","day":"2026-11-29","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60362.9,"sl":60268.26,"tp1":61240,"tp2":61703.95,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.64,"r1":9.268,"r2":14.17,"zone":[["PWL","weekly"],["VWAP-H","vwap"],["nPOC-H","npoc"]],"sent":true,"mark":null},{"id":27,"ts":"30.11 03:45","day":"2026-11-30","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60027.1,"sl":59835.84,"tp1":60987.2,"tp2":61703.95,"score":59,"state":"sl","tp1Hit":false,"rG":-0.996,"rN":-1.31,"r1":5.02,"r2":8.767,"zone":[["DO","daily"],["MO","monthly"],["Kendi destek","manual"],["PML","monthly"]],"sent":true,"mark":null},{"id":28,"ts":"30.11 08:45","day":"2026-11-30","sym":"BTC","dir":"long","tf":"15m","trig":"breakout","entry":60124.9,"sl":59913.59,"tp1":60987.2,"tp2":61703.95,"score":51,"state":"sl","tp1Hit":false,"rG":-0.995,"rN":-1.28,"r1":4.081,"r2":7.473,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":29,"ts":"30.11 17:45","day":"2026-11-30","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1647.53,"sl":1659.93,"tp1":1624.92,"tp2":1601.3,"score":56,"state":"be","tp1Hit":true,"rG":0.913,"rN":0.78,"r1":1.823,"r2":3.728,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":30,"ts":"01.12 04:15","day":"2026-12-01","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1662.39,"sl":1654.91,"tp1":1674.75,"tp2":1690.74,"score":51,"state":"sl","tp1Hit":false,"rG":-0.998,"rN":-1.22,"r1":1.652,"r2":3.79,"zone":[["PWL","weekly"],["VWAP-H","vwap"],["nPOC-H","npoc"]],"sent":true,"mark":null},{"id":31,"ts":"01.12 09:45","day":"2026-12-01","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1692.27,"sl":1686.43,"tp1":1730.09,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1,"rN":-1.29,"r1":6.476,"r2":26.151,"zone":[["DO","daily"],["MO","monthly"],["Kendi destek","manual"]],"sent":true,"mark":null},{"id":32,"ts":"01.12 16:45","day":"2026-12-01","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60662.8,"sl":60562.87,"tp1":61703.95,"tp2":64570,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.61,"r1":10.419,"r2":39.099,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":33,"ts":"01.12 17:30","day":"2026-12-01","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60446.9,"sl":60650.03,"tp1":59973.3,"tp2":59709.79,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.3,"r1":2.332,"r2":3.629,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":34,"ts":"01.12 23:30","day":"2026-12-01","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60545.8,"sl":60706.82,"tp1":59973.3,"tp2":59581.5,"score":51,"state":"tp2","tp1Hit":true,"rG":4.776,"rN":4.4,"r1":3.555,"r2":5.989,"zone":[["PDH","daily"],["Pzt Y","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null},{"id":35,"ts":"02.12 04:30","day":"2026-12-02","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1660.73,"sl":1663.55,"tp1":1655.42,"tp2":1647.84,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.59,"r1":1.883,"r2":4.571,"zone":[["WO","weekly"],["VWAP-H","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":36,"ts":"03.12 06:30","day":"2026-12-03","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1660.81,"sl":1658.17,"tp1":1664.83,"tp2":1671.81,"score":51,"state":"be","tp1Hit":true,"rG":0.759,"rN":0.13,"r1":1.523,"r2":4.167,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-G","vwap"]],"sent":true,"mark":null}];
-SENT.find(s => s.ts === '01.12 23:30' && s.sym === 'BTC').mark = 'in'; // örnek işaret
+/* ---------- Data ---------- */
+// Real: Task 9 replay output (36 sent signals). rG = rN + the fee's R (0.05% per side).
+// "zone" (zone members) is not in the table: sample. The 01.12 23:30 BTC short's zone is inferred from the 01.12 18:42 level snapshot.
+const SENT = [{"id":1,"ts":"20.11 04:00","day":"2026-11-20","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":62120,"sl":61873.6,"tp1":62559,"tp2":63170.1,"score":51,"state":"be","tp1Hit":true,"rG":0.892,"rN":0.64,"r1":1.782,"r2":4.262,"zone":[["PDL","daily"],["Mon L","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":2,"ts":"20.11 09:30","day":"2026-11-20","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":61770.6,"sl":61977.5,"tp1":61388,"tp2":59934.35,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.3,"r1":1.849,"r2":8.875,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-D","npoc"]],"sent":true,"mark":null},{"id":3,"ts":"20.11 15:15","day":"2026-11-20","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":61390.8,"sl":61891.83,"tp1":59934.35,"tp2":null,"score":56,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.12,"r1":2.907,"r2":null,"zone":[["WO","weekly"],["VWAP-W","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":4,"ts":"23.11 04:45","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"breakout","entry":1713.29,"sl":1727.67,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.12,"r1":2.225,"r2":4.602,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":5,"ts":"23.11 07:30","day":"2026-11-23","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":61270.9,"sl":61147.83,"tp1":61560,"tp2":63170.1,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.5,"r1":2.349,"r2":15.432,"zone":[["PDL","daily"],["Mon L","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":6,"ts":"23.11 11:15","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1716.3,"sl":1726.1,"tp1":1681.3,"tp2":1647.12,"score":59,"state":"sl","tp1Hit":false,"rG":-1.005,"rN":-1.18,"r1":3.571,"r2":7.059,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-D","npoc"],["PMH","monthly"]],"sent":true,"mark":null},{"id":7,"ts":"23.11 15:15","day":"2026-11-23","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":61309.1,"sl":61231.83,"tp1":61560,"tp2":63170.1,"score":51,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.79,"r1":3.247,"r2":24.084,"zone":[["DO","daily"],["MO","monthly"],["My support","manual"]],"sent":true,"mark":null},{"id":8,"ts":"23.11 16:00","day":"2026-11-23","sym":"ETH","dir":"short","tf":"15m","trig":"breakout","entry":1721.03,"sl":1727.45,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.27,"r1":6.188,"r2":11.512,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":9,"ts":"24.11 01:00","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1723.18,"sl":1726.92,"tp1":1681.3,"tp2":1647.12,"score":51,"state":"timeout","tp1Hit":false,"rG":11.001,"rN":10.54,"r1":11.198,"r2":20.337,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":10,"ts":"24.11 06:45","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60230.8,"sl":60474.3,"tp1":55100,"tp2":null,"score":56,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.25,"r1":21.071,"r2":null,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-D","npoc"]],"sent":true,"mark":null},{"id":11,"ts":"24.11 06:45","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.56,"sl":1698.97,"tp1":1559.52,"tp2":1536.28,"score":51,"state":"sl","tp1Hit":false,"rG":-0.999,"rN":-1.2,"r1":15.581,"r2":18.345,"zone":[["WO","weekly"],["VWAP-W","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":12,"ts":"24.11 11:30","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60071.9,"sl":60505.83,"tp1":55100,"tp2":null,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.14,"r1":11.458,"r2":null,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":13,"ts":"24.11 11:30","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.06,"sl":1702.68,"tp1":1559.52,"tp2":1536.28,"score":59,"state":"sl","tp1Hit":false,"rG":-0.996,"rN":-1.13,"r1":10.344,"r2":12.185,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"],["PMH","monthly"]],"sent":true,"mark":null},{"id":14,"ts":"24.11 16:30","day":"2026-11-24","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1692.69,"sl":1699.2,"tp1":1559.52,"tp2":1536.28,"score":51,"state":"sl","tp1Hit":false,"rG":-1,"rN":-1.26,"r1":20.456,"r2":24.026,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-D","npoc"]],"sent":true,"mark":null},{"id":15,"ts":"24.11 18:45","day":"2026-11-24","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":59663.5,"sl":60373.88,"tp1":55100,"tp2":null,"score":51,"state":"timeout","tp1Hit":false,"rG":0.294,"rN":0.21,"r1":6.424,"r2":null,"zone":[["WO","weekly"],["VWAP-W","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":16,"ts":"26.11 00:30","day":"2026-11-26","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60310.3,"sl":60591.15,"tp1":59796.7,"tp2":59231.8,"score":51,"state":"sl","tp1Hit":false,"rG":-0.995,"rN":-1.21,"r1":1.829,"r2":3.84,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":17,"ts":"26.11 05:45","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1703.94,"sl":1698.12,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.29,"r1":3.352,"r2":24.235,"zone":[["PDL","daily"],["Mon L","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":18,"ts":"26.11 10:30","day":"2026-11-26","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1690.31,"sl":1693.64,"tp1":1666,"tp2":1639.31,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.51,"r1":7.3,"r2":15.315,"zone":[["PWH","weekly"],["VAH","va"],["nPOC-D","npoc"]],"sent":true,"mark":null},{"id":19,"ts":"26.11 12:15","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1700.85,"sl":1696.96,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.44,"r1":5.81,"r2":37.054,"zone":[["DO","daily"],["MO","monthly"],["My support","manual"]],"sent":true,"mark":null},{"id":20,"ts":"26.11 18:30","day":"2026-11-26","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60295,"sl":60413.93,"tp1":59640,"tp2":59202,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.51,"r1":5.507,"r2":9.19,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":21,"ts":"26.11 19:15","day":"2026-11-26","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60551.6,"sl":60477.42,"tp1":60716.96,"tp2":61240,"score":51,"state":"sl","tp1Hit":false,"rG":-1.004,"rN":-1.82,"r1":2.229,"r2":9.28,"zone":[["PDL","daily"],["Mon L","weekly"],["VAL","va"]],"sent":true,"mark":null},{"id":22,"ts":"26.11 21:45","day":"2026-11-26","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1701.24,"sl":1695.73,"tp1":1723.45,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.31,"r1":4.031,"r2":26.089,"zone":[["PWL","weekly"],["VWAP-W","vwap"],["nPOC-W","npoc"]],"sent":true,"mark":null},{"id":23,"ts":"27.11 01:45","day":"2026-11-27","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60613.2,"sl":60439.42,"tp1":61240,"tp2":64570,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.35,"r1":3.607,"r2":22.769,"zone":[["DO","daily"],["MO","monthly"],["My support","manual"]],"sent":true,"mark":null},{"id":24,"ts":"27.11 23:00","day":"2026-11-27","sym":"BTC","dir":"short","tf":"4h","trig":"reaction","entry":59880.1,"sl":60827.71,"tp1":55100,"tp2":null,"score":64,"state":"sl","tp1Hit":false,"rG":-0.997,"rN":-1.06,"r1":5.044,"r2":null,"zone":[["MO","monthly"],["VAH","va"],["VWAP-D","vwap"],["PMH","monthly"]],"sent":true,"mark":null},{"id":25,"ts":"29.11 20:15","day":"2026-11-29","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60094.4,"sl":60303.44,"tp1":59736,"tp2":59344.2,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.29,"r1":1.715,"r2":3.589,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":26,"ts":"29.11 22:30","day":"2026-11-29","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60362.9,"sl":60268.26,"tp1":61240,"tp2":61703.95,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.64,"r1":9.268,"r2":14.17,"zone":[["PWL","weekly"],["VWAP-W","vwap"],["nPOC-W","npoc"]],"sent":true,"mark":null},{"id":27,"ts":"30.11 03:45","day":"2026-11-30","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60027.1,"sl":59835.84,"tp1":60987.2,"tp2":61703.95,"score":59,"state":"sl","tp1Hit":false,"rG":-0.996,"rN":-1.31,"r1":5.02,"r2":8.767,"zone":[["DO","daily"],["MO","monthly"],["My support","manual"],["PML","monthly"]],"sent":true,"mark":null},{"id":28,"ts":"30.11 08:45","day":"2026-11-30","sym":"BTC","dir":"long","tf":"15m","trig":"breakout","entry":60124.9,"sl":59913.59,"tp1":60987.2,"tp2":61703.95,"score":51,"state":"sl","tp1Hit":false,"rG":-0.995,"rN":-1.28,"r1":4.081,"r2":7.473,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":29,"ts":"30.11 17:45","day":"2026-11-30","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1647.53,"sl":1659.93,"tp1":1624.92,"tp2":1601.3,"score":56,"state":"be","tp1Hit":true,"rG":0.913,"rN":0.78,"r1":1.823,"r2":3.728,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":30,"ts":"01.12 04:15","day":"2026-12-01","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1662.39,"sl":1654.91,"tp1":1674.75,"tp2":1690.74,"score":51,"state":"sl","tp1Hit":false,"rG":-0.998,"rN":-1.22,"r1":1.652,"r2":3.79,"zone":[["PWL","weekly"],["VWAP-W","vwap"],["nPOC-W","npoc"]],"sent":true,"mark":null},{"id":31,"ts":"01.12 09:45","day":"2026-12-01","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1692.27,"sl":1686.43,"tp1":1730.09,"tp2":1844.99,"score":51,"state":"sl","tp1Hit":false,"rG":-1,"rN":-1.29,"r1":6.476,"r2":26.151,"zone":[["DO","daily"],["MO","monthly"],["My support","manual"]],"sent":true,"mark":null},{"id":32,"ts":"01.12 16:45","day":"2026-12-01","sym":"BTC","dir":"long","tf":"15m","trig":"reaction","entry":60662.8,"sl":60562.87,"tp1":61703.95,"tp2":64570,"score":51,"state":"sl","tp1Hit":false,"rG":-1.003,"rN":-1.61,"r1":10.419,"r2":39.099,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":33,"ts":"01.12 17:30","day":"2026-12-01","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60446.9,"sl":60650.03,"tp1":59973.3,"tp2":59709.79,"score":51,"state":"sl","tp1Hit":false,"rG":-1.002,"rN":-1.3,"r1":2.332,"r2":3.629,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":34,"ts":"01.12 23:30","day":"2026-12-01","sym":"BTC","dir":"short","tf":"15m","trig":"reaction","entry":60545.8,"sl":60706.82,"tp1":59973.3,"tp2":59581.5,"score":51,"state":"tp2","tp1Hit":true,"rG":4.776,"rN":4.4,"r1":3.555,"r2":5.989,"zone":[["PDH","daily"],["Mon H","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null},{"id":35,"ts":"02.12 04:30","day":"2026-12-02","sym":"ETH","dir":"short","tf":"15m","trig":"reaction","entry":1660.73,"sl":1663.55,"tp1":1655.42,"tp2":1647.84,"score":51,"state":"sl","tp1Hit":false,"rG":-1.001,"rN":-1.59,"r1":1.883,"r2":4.571,"zone":[["WO","weekly"],["VWAP-W","vwap"],["PDH","daily"]],"sent":true,"mark":null},{"id":36,"ts":"03.12 06:30","day":"2026-12-03","sym":"ETH","dir":"long","tf":"15m","trig":"reaction","entry":1660.81,"sl":1658.17,"tp1":1664.83,"tp2":1671.81,"score":51,"state":"be","tp1Hit":true,"rG":0.759,"rN":0.13,"r1":1.523,"r2":4.167,"zone":[["PDL","daily"],["WO","weekly"],["VWAP-D","vwap"]],"sent":true,"mark":null}];
+SENT.find(s => s.ts === '01.12 23:30' && s.sym === 'BTC').mark = 'in'; // sample mark
 
-// Gönderilmeyen adaylar: toplam 983 ve sebep sayıları gerçek; listedeki 8 satır örnek.
+// Unsent candidates: the total of 983 and the reason counts are real; the 8 rows in the list are samples.
 const UNSENT_REASONS = { filtered: 343, low_score: 310, conflict: 264, dedup: 42, sl_too_wide: 14, no_target: 10 };
 const UNSENT = [
   { id: 'a1', ts: '03.12 14:15', day: '2026-12-03', sym: 'BTC', dir: 'long',  tf: '15m', trig: 'reaction', score: 44, state: 'tp2', tp1Hit: true,  rG: 2.10, rN: 1.82, zone: [['DO','daily'],['VAL','va']], reasons: ['low_score'] },
   { id: 'a2', ts: '02.12 21:00', day: '2026-12-02', sym: 'ETH', dir: 'short', tf: '1h',  trig: 'reaction', score: 58, state: 'sl',  tp1Hit: false, rG: -1, rN: -1.21, zone: [['PDH','daily'],['WO','weekly']], reasons: ['filtered'] },
-  { id: 'a3', ts: '02.12 01:45', day: '2026-12-02', sym: 'BTC', dir: 'short', tf: '15m', trig: 'reaction', score: 51, state: 'be',  tp1Hit: true,  rG: 0.88, rN: 0.61, zone: [['PDH','daily'],['Pzt Y','weekly'],['VWAP-G','vwap']], reasons: ['dedup'] },
-  { id: 'a4', ts: '01.12 20:00', day: '2026-12-01', sym: 'ETH', dir: 'long',  tf: '15m', trig: 'breakout', score: 51, state: 'sl',  tp1Hit: false, rG: -1, rN: -1.44, zone: [['VWAP-H','vwap'],['VAH','va']], reasons: ['conflict'] },
+  { id: 'a3', ts: '02.12 01:45', day: '2026-12-02', sym: 'BTC', dir: 'short', tf: '15m', trig: 'reaction', score: 51, state: 'be',  tp1Hit: true,  rG: 0.88, rN: 0.61, zone: [['PDH','daily'],['Mon H','weekly'],['VWAP-D','vwap']], reasons: ['dedup'] },
+  { id: 'a4', ts: '01.12 20:00', day: '2026-12-01', sym: 'ETH', dir: 'long',  tf: '15m', trig: 'breakout', score: 51, state: 'sl',  tp1Hit: false, rG: -1, rN: -1.44, zone: [['VWAP-W','vwap'],['VAH','va']], reasons: ['conflict'] },
   { id: 'a5', ts: '30.11 12:00', day: '2026-11-30', sym: 'ETH', dir: 'long',  tf: '1h',  trig: 'breakout', score: 55, state: 'timeout', tp1Hit: false, rG: 0.42, rN: 0.27, zone: [['PWH','weekly']], reasons: ['filtered'] },
-  { id: 'a6', ts: '27.11 16:30', day: '2026-11-27', sym: 'BTC', dir: 'short', tf: '4h',  trig: 'reaction', score: 63, state: null, tp1Hit: false, rG: null, rN: null, zone: [['PMH','monthly'],['nPOC-G','npoc']], reasons: ['sl_too_wide'] },
+  { id: 'a6', ts: '27.11 16:30', day: '2026-11-27', sym: 'BTC', dir: 'short', tf: '4h',  trig: 'reaction', score: 63, state: null, tp1Hit: false, rG: null, rN: null, zone: [['PMH','monthly'],['nPOC-D','npoc']], reasons: ['sl_too_wide'] },
   { id: 'a7', ts: '25.11 03:15', day: '2026-11-25', sym: 'ETH', dir: 'short', tf: '15m', trig: 'reaction', score: 47, state: 'sl',  tp1Hit: false, rG: -1, rN: -1.36, zone: [['VAH','va']], reasons: ['filtered', 'low_score'] },
-  { id: 'a8', ts: '21.11 18:00', day: '2026-11-21', sym: 'BTC', dir: 'long',  tf: '1h',  trig: 'reaction', score: 52, state: null, tp1Hit: false, rG: null, rN: null, zone: [['PDL','daily'],['Pzt D','weekly']], reasons: ['no_target'] },
+  { id: 'a8', ts: '21.11 18:00', day: '2026-11-21', sym: 'BTC', dir: 'long',  tf: '1h',  trig: 'reaction', score: 52, state: null, tp1Hit: false, rG: null, rN: null, zone: [['PDL','daily'],['Mon L','weekly']], reasons: ['no_target'] },
 ].map(u => ({ ...u, sent: false, mark: null, example: true }));
 
 const FAM = {
-  daily:   { name: 'Günlük',      c: 'var(--fam-daily)' },
-  weekly:  { name: 'Haftalık',    c: 'var(--fam-weekly)' },
-  monthly: { name: 'Aylık/Yıllık', c: 'var(--fam-monthly)' },
+  daily:   { name: 'Daily',       c: 'var(--fam-daily)' },
+  weekly:  { name: 'Weekly',      c: 'var(--fam-weekly)' },
+  monthly: { name: 'Monthly/Yearly', c: 'var(--fam-monthly)' },
   npoc:    { name: 'nPOC',        c: 'var(--fam-npoc)' },
   vwap:    { name: 'VWAP',        c: 'var(--fam-vwap)' },
-  va:      { name: 'Değer alanı', c: 'var(--fam-va)' },
-  manual:  { name: 'Manuel',      c: 'var(--fam-manual)' },
+  va:      { name: 'Value area',  c: 'var(--fam-va)' },
+  manual:  { name: 'Manual',      c: 'var(--fam-manual)' },
 };
 const FAM_ORDER = Object.keys(FAM);
-const TRIG = { reaction: 'Tepki', breakout: 'Kırılım', crt: 'CRT' };
-const STATE = { sl: 'SL', tp1: 'TP1', tp2: 'TP2', be: 'BE', timeout: 'Zaman aşımı', ambiguous: 'Belirsiz', open: 'Açık' };
+const TRIG = { reaction: 'Reaction', breakout: 'Breakout', crt: 'CRT' };
+const STATE = { sl: 'SL', tp1: 'TP1', tp2: 'TP2', be: 'BE', timeout: 'Timeout', ambiguous: 'Ambiguous', open: 'Open' };
 const REASON = {
-  filtered: 'TP1 < 1,5R', low_score: 'düşük puan', conflict: 'zıt yön çakışması',
-  dedup: 'tekrar (4 sa)', sl_too_wide: 'SL > %3', no_target: 'hedef yok',
+  filtered: 'TP1 < 1.5R', low_score: 'low score', conflict: 'conflict',
+  dedup: 'dupe (4 h)', sl_too_wide: 'SL > 3%', no_target: 'no target',
 };
 const REASON_LONG = {
-  filtered: 'TP1 brüt R değeri 1,5\'in altında',
-  low_score: 'Güven puanı eşiğin (50) altında',
-  conflict: 'Aynı kapanışta zıt yönde aday vardı; ikisi de gönderilmedi',
-  dedup: 'Son 4 saatte ortak seviyeli, aynı yönde gönderilmiş sinyal vardı',
-  sl_too_wide: 'Stop mesafesi %3\'ten büyük',
-  no_target: 'Sinyal yönünde hedef bölge yok',
+  filtered: 'TP1 gross R is below 1.5',
+  low_score: 'Confidence score is below the threshold (50)',
+  conflict: 'There was an opposite-direction candidate on the same close; neither was sent',
+  dedup: 'A signal in the same direction with a shared level was sent in the last 4 h',
+  sl_too_wide: 'Stop distance is greater than 3%',
+  no_target: 'There is no target zone in the signal direction',
 };
 
-/* ---------- Biçim ---------- */
+/* ---------- Format ---------- */
 const MINUS = '−';
-const nf = (d) => new Intl.NumberFormat('tr-TR', { minimumFractionDigits: d, maximumFractionDigits: d });
+const nf = (d) => new Intl.NumberFormat('en-US', { minimumFractionDigits: d, maximumFractionDigits: d });
 const fmt = (x, d) => nf(d).format(x).replace('-', MINUS);
 const px = (sym, x) => fmt(x, sym === 'ETH' ? 2 : 1);
-const pct = (x, d = 1) => x == null ? '—' : '%' + fmt(x, d);
+const pct = (x, d = 1) => x == null ? '—' : fmt(x, d) + '%';
 const rr = (x, d = 2) => x == null ? '—' : (x > 0.0049 ? '+' : '') + fmt(x, d) + 'R';
 const rcls = (x) => x == null ? '' : x > 0.0049 ? 'pos' : x < -0.0049 ? 'neg' : 'zero';
 const esc = (s) => String(s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const famTag = ([label, fam]) => `<span class="fam-tag" style="--fc:${FAM[fam].c}"><span class="sw"></span>${esc(label)}</span>`;
 
-/* ---------- İstatistik (src/server/signals/stats.ts ile aynı anlam) ---------- */
+/* ---------- Statistics (same meaning as src/server/signals/stats.ts) ---------- */
 const isDecided = s => ['sl', 'tp2', 'be'].includes(s.state) || (s.state === 'tp1' && s.resolved);
 const rOf = (s, f) => s.state === 'ambiguous' ? (s[f] ?? -1) : s[f];
 const mean = xs => xs.length ? xs.reduce((a, b) => a + b, 0) / xs.length : null;
@@ -586,7 +586,7 @@ function breakdown(rows) {
     };
   }).sort((a, b) => (a.tf + a.trig).localeCompare(b.tf + b.trig) || FAM_ORDER.indexOf(a.fam) - FAM_ORDER.indexOf(b.fam));
 }
-// Olgun görünüm: tamamen örnek sayılar (n ≥ 100 satırların görünümü için).
+// Mature view: entirely sample numbers (for the look of rows with n ≥ 100).
 const MATURE = [
   ['reaction','15m','daily',212,231,2.4,51.9,0.21,-0.04], ['reaction','15m','weekly',168,180,2.6,55.4,0.33,0.09],
   ['reaction','15m','vwap',131,140,2.5,47.3,0.05,-0.19], ['reaction','15m','va',74,79,2.3,44.6,-0.08,-0.31],
@@ -594,34 +594,34 @@ const MATURE = [
   ['breakout','15m','weekly',57,60,2.1,40.4,-0.12,-0.38], ['crt','4h','daily',22,23,1.9,63.6,0.71,0.63],
 ].map(([trig,tf,fam,decided,n,famAvg,hit,avgG,avgN]) => ({ trig, tf, fam, decided, n, famAvg, hitPct: hit, avgG, avgN, ci: wilson(Math.round(hit/100*decided), decided) }));
 
-/* ---------- Durum ---------- */
+/* ---------- State ---------- */
 const ui = { scope: 'all', unsent: true, sym: '', trig: '', tf: '', fam: '', st: '', sel: SENT.find(s => s.ts === '01.12 23:30' && s.sym === 'BTC').id, bd: 'real', wilson: true };
 const byTimeDesc = (a, b) => b.day.localeCompare(a.day) || b.ts.slice(6).localeCompare(a.ts.slice(6));
 
-/* ---------- Özet ---------- */
+/* ---------- Summary ---------- */
 function renderStats() {
   const base = ui.scope === 'mine' ? SENT.filter(s => s.mark === 'in') : SENT;
   const t = totals(base);
   const cells = [
-    ['Toplam sinyal', `<span class="big num">${t.n}</span><span class="sub num">${t.decided} karar · ${t.open} açık</span>`],
-    ['TP1 %', `<span class="big num">${pct(t.known ? 100 * t.tp1k / t.known : null)}<span class="mark-star" title="Zaman aşımına uğrayan ETH 24.11 01:00 sinyalinin TP1'e değip değmediği tablodan anlaşılmıyor">*</span></span><span class="sub num">${t.tp1k} / ${t.known}</span>`],
+    ['Total signals', `<span class="big num">${t.n}</span><span class="sub num">${t.decided} decided · ${t.open} open</span>`],
+    ['TP1 %', `<span class="big num">${pct(t.known ? 100 * t.tp1k / t.known : null)}<span class="mark-star" title="The table does not show whether the timed-out ETH 24.11 01:00 signal touched TP1">*</span></span><span class="sub num">${t.tp1k} / ${t.known}</span>`],
     ['TP2 %', `<span class="big num">${pct(t.decided ? 100 * t.tp2k / t.decided : null)}</span><span class="sub num">${t.tp2k} / ${t.decided}</span>`],
     ['SL %', `<span class="big num">${pct(t.decided ? 100 * t.slk / t.decided : null)}</span><span class="sub num">${t.slk} / ${t.decided}</span>`],
-    ['Ortalama R', `<span class="pair"><span><span class="big num ${rcls(t.avgG)}">${rr(t.avgG)}</span><small>brüt</small></span><span><span class="big num ${rcls(t.avgN)}">${rr(t.avgN)}</span><small>net · <a href="#pos">%0,05 ücret</a></small></span></span>`],
-    ['Belirsiz · zaman aşımı', `<span class="big num">${t.ambiguous} · ${t.timeout}</span><span class="sub">isabete katılmaz</span>`],
+    ['Average R', `<span class="pair"><span><span class="big num ${rcls(t.avgG)}">${rr(t.avgG)}</span><small>gross</small></span><span><span class="big num ${rcls(t.avgN)}">${rr(t.avgN)}</span><small>net · <a href="#pos">0.05% fee</a></small></span></span>`],
+    ['Ambiguous · timeout', `<span class="big num">${t.ambiguous} · ${t.timeout}</span><span class="sub">not counted in hit rate</span>`],
   ];
   document.getElementById('statsRow').innerHTML = cells.map(([k, v]) => `<div class="stat"><dt>${k}</dt><dd>${v}</dd></div>`).join('');
   const parts = [['sl', 'var(--neg)'], ['be', 'var(--text-3)'], ['tp1', 'oklch(0.66 0.09 165)'], ['tp2', 'var(--pos)'], ['timeout', 'var(--warn)'], ['ambiguous', 'var(--border-strong)'], ['open', 'var(--accent)']];
   const total = t.n || 1;
   document.getElementById('dist').innerHTML =
-    `<div class="dist-bar" role="img" aria-label="Durum dağılımı">${parts.map(([k, c]) => t.by(k) ? `<span style="width:${100 * t.by(k) / total}%;background:${c}"></span>` : '').join('')}</div>` +
+    `<div class="dist-bar" role="img" aria-label="Status distribution">${parts.map(([k, c]) => t.by(k) ? `<span style="width:${100 * t.by(k) / total}%;background:${c}"></span>` : '').join('')}</div>` +
     `<div class="dist-legend num">${parts.filter(([k]) => t.by(k)).map(([k, c]) => `<span><i style="background:${c}"></i>${STATE[k]} ${t.by(k)}</span>`).join('')}</div>`;
   document.getElementById('statsNote').innerHTML = ui.unsent
-    ? `<span class="mark-star">*</span> TP1 % paydası: karar verilmiş + zaman aşımı. Özet yalnızca gönderilen sinyalleri sayar; gönderilmeyen 983 aday listede ayrı gösterilir (filtre ${UNSENT_REASONS.filtered} · düşük puan ${UNSENT_REASONS.low_score} · çakışma ${UNSENT_REASONS.conflict} · tekrar ${UNSENT_REASONS.dedup} · SL geniş ${UNSENT_REASONS.sl_too_wide} · hedef yok ${UNSENT_REASONS.no_target}).`
-    : `<span class="mark-star">*</span> TP1 % paydası: karar verilmiş + zaman aşımı. Zaman aşımı ve belirsiz isabet oranına girmez; belirsiz ortalamada −1R sayılır.`;
+    ? `<span class="mark-star">*</span> TP1 % denominator: decided + timeout. The summary counts only sent signals; the 983 unsent candidates are shown separately in the list (filtered ${UNSENT_REASONS.filtered} · low score ${UNSENT_REASONS.low_score} · conflict ${UNSENT_REASONS.conflict} · duplicate ${UNSENT_REASONS.dedup} · wide SL ${UNSENT_REASONS.sl_too_wide} · no target ${UNSENT_REASONS.no_target}).`
+    : `<span class="mark-star">*</span> TP1 % denominator: decided + timeout. Timeout and ambiguous are not counted in the hit rate; ambiguous counts as −1R in the average.`;
 }
 
-/* ---------- Dağılım ---------- */
+/* ---------- Breakdown ---------- */
 function renderBreakdown() {
   const rows = ui.bd === 'real'
     ? breakdown(SENT).map(r => ({ ...r, hitPct: r.decided ? 100 * r.hitK / r.decided : null, ci: wilson(r.hitK, r.decided) }))
@@ -632,21 +632,21 @@ function renderBreakdown() {
     const low = r.decided < 100;
     return `<tr class="${low ? 'low' : ''} ${first ? 'grp' : ''}">
       <td>${first ? TRIG[r.trig] : ''}</td><td class="num">${first ? r.tf : ''}</td>
-      <td>${famTag([FAM[r.fam].name, r.fam])}${low ? '<span class="lowtag">örnek az</span>' : ''}</td>
+      <td>${famTag([FAM[r.fam].name, r.fam])}${low ? '<span class="lowtag">small sample</span>' : ''}</td>
       <td class="r num">${r.decided}</td><td class="r num">${r.n}</td><td class="r num">${fmt(r.famAvg, 1)}</td>
-      <td class="r num">${pct(r.hitPct)}${ui.wilson && r.ci ? `<span class="ci">%${Math.max(0, Math.round(r.ci[0]))}–${Math.round(r.ci[1])}</span>` : ''}</td>
+      <td class="r num">${pct(r.hitPct)}${ui.wilson && r.ci ? `<span class="ci">${Math.max(0, Math.round(r.ci[0]))}–${Math.round(r.ci[1])}%</span>` : ''}</td>
       <td class="r num rv ${low ? '' : rcls(r.avgG)}">${rr(r.avgG)}</td><td class="r num rv ${low ? '' : rcls(r.avgN)}">${rr(r.avgN)}</td></tr>`;
   }).join('');
   const realTotals = [['reaction', '15m'], ['breakout', '15m'], ['reaction', '4h']].map(([tr, tf]) => {
     const t = totals(SENT.filter(s => s.trig === tr && s.tf === tf));
-    return `${TRIG[tr]} ${tf}: n ${t.decided} · isabet ${pct(t.decided ? 100 * SENT.filter(s => s.trig === tr && s.tf === tf && isDecided(s) && s.tp1Hit).length / t.decided : null)} · net ${rr(t.avgN)}`;
+    return `${TRIG[tr]} ${tf}: n ${t.decided} · hit rate ${pct(t.decided ? 100 * SENT.filter(s => s.trig === tr && s.tf === tf && isDecided(s) && s.tp1Hit).length / t.decided : null)} · net ${rr(t.avgN)}`;
   });
   document.getElementById('bdFoot').innerHTML = ui.bd === 'real'
-    ? `<span>Gerçek tetik × ZD toplamları → ${realTotals.join(' &nbsp;·&nbsp; ')}</span><span>14 günde 34 karar: bütün satırlar “örnek az”.</span>`
-    : `<span>Olgun görünüm: bütün sayılar örnek; soluk ve normal satırın yan yana görünümü için.</span>`;
+    ? `<span>Real trigger × TF totals → ${realTotals.join(' &nbsp;·&nbsp; ')}</span><span>34 decided in 14 days: all rows are “small sample”.</span>`
+    : `<span>Mature view: all numbers are samples; to show muted and normal rows side by side.</span>`;
 }
 
-/* ---------- Liste ---------- */
+/* ---------- List ---------- */
 function renderList() {
   let rows = SENT.slice();
   if (ui.unsent && ui.scope === 'all') rows = rows.concat(UNSENT);
@@ -655,17 +655,17 @@ function renderList() {
     && (!ui.st || s.state === ui.st) && (!ui.fam || s.zone.some(z => z[1] === ui.fam)));
   rows.sort(byTimeDesc);
   const nSent = rows.filter(r => r.sent).length, nUn = rows.length - nSent;
-  document.getElementById('count').textContent = `${nSent} sinyal` + (nUn ? ` · ${nUn} aday (örnek)` : '');
+  document.getElementById('count').textContent = `${nSent} signals` + (nUn ? ` · ${nUn} candidates (sample)` : '');
   const tb = document.querySelector('#list tbody');
   if (!rows.length) {
-    tb.innerHTML = `<tr><td colspan="10" class="empty"><strong>${ui.scope === 'mine' ? 'Girdiğin sinyal yok' : 'Süzgeçlere uyan sinyal yok'}</strong>${ui.scope === 'mine' ? 'Telegram\'daki “Girdim” düğmesiyle ya da sinyal detayından işaretleyebilirsin.' : 'Süzgeçleri gevşet ya da tarih aralığını genişlet.'}</td></tr>`;
+    tb.innerHTML = `<tr><td colspan="10" class="empty"><strong>${ui.scope === 'mine' ? 'No signals you took' : 'No signals match the filters'}</strong>${ui.scope === 'mine' ? 'You can mark them with the “Took it” button in Telegram or from the signal detail.' : 'Loosen the filters or widen the date range.'}</td></tr>`;
     return;
   }
   tb.innerHTML = rows.map(s => {
     const st = s.state ? `<span class="st ${s.state}">${STATE[s.state]}</span>` : `<span class="mk">—</span>`;
     const mk = !s.sent
-      ? `<span class="reason" title="Gönderilmedi: ${s.reasons.map(r => REASON[r]).join(', ')}">aday · ${REASON[s.reasons[0]]}${s.reasons.length > 1 ? ` +${s.reasons.length - 1}` : ''}</span>`
-      : s.mark === 'in' ? '<span class="mk in">Girdim</span> <span class="badge">örnek</span>' : s.mark === 'out' ? '<span class="mk">Geçtim</span>' : '<span class="mk">—</span>';
+      ? `<span class="reason" title="Not sent: ${s.reasons.map(r => REASON[r]).join(', ')}">cand. · ${REASON[s.reasons[0]]}${s.reasons.length > 1 ? ` +${s.reasons.length - 1}` : ''}</span>`
+      : s.mark === 'in' ? '<span class="mk in">Took it</span> <span class="badge">sample</span>' : s.mark === 'out' ? '<span class="mk">Skipped</span>' : '<span class="mk">—</span>';
     return `<tr class="${s.sent ? '' : 'unsent'}" data-id="${s.id}" tabindex="0" aria-selected="${s.id === ui.sel}">
       <td class="num">${s.ts}</td><td>${s.sym}</td>
       <td><span class="dir ${s.dir}">${s.dir === 'long' ? '▲ Long' : '▼ Short'}</span></td>
@@ -677,10 +677,10 @@ function renderList() {
   }).join('');
 }
 
-/* ---------- Çekmece ---------- */
-// Sinyal anı grafiği: giriş/SL/TP ve bölgeler gerçek; mumlar örnek (veritabanı açılmadı).
+/* ---------- Drawer ---------- */
+// Signal-moment chart: entry/SL/TP and zones are real; candles are samples (the database was not opened).
 function sampleCandles() {
-  // 15m mumlar, 01.12 20:00 – 02.12 06:45 TSİ. Sinyal mumu 23:15–23:30 (kapanış 60.545,8).
+  // 15m candles, 01.12 20:00 – 02.12 06:45 TRT. Signal candle 23:15–23:30 (close 60,545.8).
   const way = [[0, 60380], [6, 60440], [10, 60520], [12, 60598], [13, 60545.8], [16, 60430], [20, 60250], [24, 60040], [25, 60010],
     [26, 60120], [29, 60180], [33, 59890], [37, 59700], [38, 59640], [39, 59660], [42, 59720], [43, 59700]];
   const closes = [];
@@ -697,12 +697,12 @@ function sampleCandles() {
     c.push({ o, c: cl, h, l });
   }
   c[13].c = 60545.8; c[14].o = 60545.8;
-  c[12].h = 60648; c[13].h = Math.max(c[13].h, 60602);           // bölgeye fitil (SL 60.706,8'in altında)
-  for (let i = 14; i < c.length; i++) c[i].h = Math.min(c[i].h, i === 15 ? 60610 : 60560); // MAE mumu 60.610
+  c[12].h = 60648; c[13].h = Math.max(c[13].h, 60602);           // wick into the zone (below SL 60,706.8)
+  for (let i = 14; i < c.length; i++) c[i].h = Math.min(c[i].h, i === 15 ? 60610 : 60560); // MAE candle 60,610
   for (let i = 14; i < 25; i++) c[i].l = Math.max(c[i].l, 59990);
-  c[25].l = 59968;                                              // TP1 dokunuşu 02.12 02:15
+  c[25].l = 59968;                                              // TP1 touch 02.12 02:15
   for (let i = 26; i < 39; i++) { c[i].l = Math.max(c[i].l, 59600); c[i].h = Math.min(c[i].h, 60300); }
-  c[39].l = 59575;                                              // TP2 dokunuşu 02.12 05:45
+  c[39].l = 59575;                                              // TP2 touch 02.12 05:45
   for (const k of c) { k.h = Math.max(k.h, k.o, k.c); k.l = Math.min(k.l, k.o, k.c); }
   return c;
 }
@@ -726,14 +726,14 @@ function chartSVG(s) {
   const times = [[4, '21:00'], [16, '00:00'], [28, '03:00'], [40, '06:00']];
   const xaxis = times.map(([i, t]) => `<text x="${x(i).toFixed(1)}" y="${H - 6}" text-anchor="middle" font-size="10" fill="var(--text-3)">${t}</text>`).join('');
   const sigX = x(13), tp1X = x(25), tp2X = x(39);
-  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Sinyal anı grafiği: giriş, stop ve hedefler">
+  return `<svg viewBox="0 0 ${W} ${H}" role="img" aria-label="Signal-moment chart: entry, stop and targets">
     <rect x="0" y="0" width="${plotW}" height="${H - padB}" fill="var(--surface)"/>
     <rect x="${sigX.toFixed(1)}" y="${padT}" width="${(tp2X - sigX).toFixed(1)}" height="${plotH}" fill="oklch(0.74 0.13 262 / 0.05)"/>
-    ${band(60586.0, 60630.0, 'tetik bölgesi · 3 aile: PDH · Pzt Y · VWAP-G', y(60630) - 4, true)}
-    ${band(59799.9, 59973.3, 'hedef bölge · WO · VAH · VWAP-H', y(59973.3) + 13)}
+    ${band(60586.0, 60630.0, 'trigger zone · 3 families: PDH · Mon H · VWAP-D', y(60630) - 4, true)}
+    ${band(59799.9, 59973.3, 'target zone · WO · VAH · VWAP-W', y(59973.3) + 13)}
     ${candles}
     ${line(s.sl, 'var(--neg)', '4 3', 'SL', '')}
-    ${line(s.entry, 'var(--text-2)', '', 'Giriş', 'r', true)}
+    ${line(s.entry, 'var(--text-2)', '', 'Entry', 'r', true)}
     ${line(s.tp1, 'var(--pos)', '', 'TP1', '')}
     ${line(s.tp2, 'var(--pos)', '', 'TP2 · DO · MO', '')}
     <path d="M${sigX - 5} ${y(60648) - 12} h10 l-5 7 z" fill="var(--neg)"/>
@@ -744,18 +744,18 @@ function chartSVG(s) {
   </svg>`;
 }
 function scoreParts(s) {
-  // §10.5 ağırlıkları. 25 + 16 + 10 = 51 gerçek puanla tutar; bileşen dağılımı çıkarım (örnek).
+  // §10.5 weights. 25 + 16 + 10 = 51 matches the real score; the component breakdown is inferred (sample).
   return [
-    ['Tetik: seviye tepkisi', 25],
-    ['Bölgedeki ek aile', 16, '2 ek aile × 8 (Pzt Y, VWAP-G)'],
-    ['Haftalık veya aylık/yıllık aile', 10, 'Pzt Y'],
-    ['Tetik zaman dilimi 4h', 0, '15m'],
-    ['Canlı likidasyon ≥ 1 M$ (60 dk)', 0, 'Bybit 0,4 M$'],
-    ['OI düşüşü ≥ %0,5 (30 dk)', 0, '−%0,2'],
-    ['Funding kalabalık aleyhine aşırı', 0, '+%0,008'],
-    ['Tetik mumunda hacim ≥ 2 × ort.', 0, '1,3 ×'],
-    ['Alıcı payı ≥ %55', undefined, 'yalnızca kırılımda; tepkide uygulanmaz'],
-    ['±30 dk makro olay', 0, 'yok'],
+    ['Trigger: level reaction', 25],
+    ['Extra family in the zone', 16, '2 extra families × 8 (Mon H, VWAP-D)'],
+    ['Weekly or monthly/yearly family', 10, 'Mon H'],
+    ['Trigger timeframe 4h', 0, '15m'],
+    ['Live liquidation ≥ 1 M$ (60 min)', 0, 'Bybit 0.4 M$'],
+    ['OI drop ≥ 0.5% (30 min)', 0, '−0.2%'],
+    ['Funding extreme against the crowd', 0, '+0.008%'],
+    ['Volume on the trigger candle ≥ 2 × avg.', 0, '1.3 ×'],
+    ['Taker share ≥ 55%', undefined, 'breakout only; not applied to a reaction'],
+    ['±30 min macro event', 0, 'none'],
   ];
 }
 function renderDrawer() {
@@ -764,84 +764,84 @@ function renderDrawer() {
   if (!s) { el.innerHTML = ''; return; }
   const isMain = s.sent && s.ts === '01.12 23:30' && s.sym === 'BTC';
   const head = `<div class="dr-head">
-      <div class="dr-title" id="drTitle"><span class="dir ${s.dir}">${s.dir === 'long' ? '▲ Long' : '▼ Short'}</span> ${s.sym} · ${s.tf} · ${TRIG[s.trig]} · Güven ${s.score}
+      <div class="dr-title" id="drTitle"><span class="dir ${s.dir}">${s.dir === 'long' ? '▲ Long' : '▼ Short'}</span> ${s.sym} · ${s.tf} · ${TRIG[s.trig]} · Confidence ${s.score}
 </div>
-      <div class="dr-sub num">${s.ts.replace(' ', '.2026 ')} TSİ · ${s.sent ? 'Telegram\'a gönderildi' : 'gönderilmedi'} · ${s.state ? `<span class="st ${s.state}">${STATE[s.state]}</span>` : 'atlandı'}</div>
+      <div class="dr-sub num">${s.ts.replace(' ', '.2026 ')} TRT · ${s.sent ? 'sent to Telegram' : 'not sent'} · ${s.state ? `<span class="st ${s.state}">${STATE[s.state]}</span>` : 'skipped'}</div>
       <div class="dr-close" style="display:flex;gap:2px">
-        <button type="button" class="btn btn-ghost btn-icon" aria-label="Önceki sinyal" data-nav="-1">↑</button>
-        <button type="button" class="btn btn-ghost btn-icon" aria-label="Sonraki sinyal" data-nav="1">↓</button>
-        <button type="button" class="btn btn-ghost btn-icon" aria-label="Kapat" id="drClose">✕</button>
+        <button type="button" class="btn btn-ghost btn-icon" aria-label="Previous signal" data-nav="-1">↑</button>
+        <button type="button" class="btn btn-ghost btn-icon" aria-label="Next signal" data-nav="1">↓</button>
+        <button type="button" class="btn btn-ghost btn-icon" aria-label="Close" id="drClose">✕</button>
       </div></div>`;
   if (!isMain) {
-    el.innerHTML = head + `<div class="dr-sec"><h3>Gönderilmeme sebepleri</h3>${s.sent ? '<p class="sent-ok">Gönderildi; sebep yok.</p>' :
-      `<ul class="reasons">${s.reasons.map((r, i) => `<li><span class="rk ${i === 0 ? 'main' : ''}">${i === 0 ? 'ana' : 'ek'}</span><span>${REASON_LONG[r]}</span></li>`).join('')}</ul>`}</div>
-      <div class="dr-sec"><p class="sent-ok" style="color:var(--text-3)">Bu taslakta tam ayrıntı yalnızca 01.12 23:30 BTC short sinyali için çizildi.</p></div>`;
+    el.innerHTML = head + `<div class="dr-sec"><h3>Reasons not sent</h3>${s.sent ? '<p class="sent-ok">Sent; no reason.</p>' :
+      `<ul class="reasons">${s.reasons.map((r, i) => `<li><span class="rk ${i === 0 ? 'main' : ''}">${i === 0 ? 'main' : 'extra'}</span><span>${REASON_LONG[r]}</span></li>`).join('')}</ul>`}</div>
+      <div class="dr-sec"><p class="sent-ok" style="color:var(--text-3)">In this draft, full detail is drawn only for the 01.12 23:30 BTC short signal.</p></div>`;
     bindDrawer(); return;
   }
   const d = Math.abs(s.entry - s.sl);
   const lv = [
-    ['TP2', s.tp2, rr(s.r2), 'DO · MO'], ['TP1', s.tp1, rr(s.r1), 'WO · VAH · VWAP-H'],
-    ['Giriş', s.entry, '', 'tetik kapanışı'], ['SL', s.sl, rr(-1), `−%${fmt(100 * d / s.entry, 2)} · ATR tamponlu`],
+    ['TP2', s.tp2, rr(s.r2), 'DO · MO'], ['TP1', s.tp1, rr(s.r1), 'WO · VAH · VWAP-W'],
+    ['Entry', s.entry, '', 'trigger close'], ['SL', s.sl, rr(-1), `−${fmt(100 * d / s.entry, 2)}% · ATR buffer`],
   ];
   const mfe = (s.entry - 59575) / d, mae = -(60610 - s.entry) / d;
   const xr = r => `${((r + 1.5) / 8) * 100}%`;
   const parts = scoreParts(s);
   el.innerHTML = head + `
     <section class="dr-sec" aria-labelledby="h-chart">
-      <h3 id="h-chart">Sinyal anı <span class="meta">15m · seviye anlık görüntüsüyle</span></h3>
+      <h3 id="h-chart">Signal moment <span class="meta">15m · with the level snapshot</span></h3>
       <div class="chart-box">${chartSVG(s)}
-        <div class="chart-cap"><span>Giriş, SL, TP ve bölgeler gerçek</span><span><span class="badge">örnek</span> mumlar</span></div></div>
+        <div class="chart-cap"><span>Entry, SL, TP and zones are real</span><span><span class="badge">sample</span> candles</span></div></div>
       <dl class="lvls num">${lv.map(([k, p, r, src]) => `<dt>${k}</dt><dd class="src" style="margin:0">${src}</dd><dd class="px" style="margin:0">${px(s.sym, p)}</dd><dd class="rr" style="margin:0">${r}</dd>`).join('')}</dl>
     </section>
 
     <section class="dr-sec" aria-labelledby="h-res">
-      <h3 id="h-res">Sonuç <span class="meta num">brüt ${rr(s.rG)} · net ${rr(s.rN)}</span></h3>
+      <h3 id="h-res">Outcome <span class="meta num">gross ${rr(s.rG)} · net ${rr(s.rN)}</span></h3>
       <div class="excursion">
         <div class="ex-axis num" aria-hidden="true">
           <div class="base"></div>
           <div class="range" style="left:${xr(mae)};width:calc(${xr(mfe)} - ${xr(mae)});background:linear-gradient(90deg, var(--neg) 0 ${(-mae / (mfe - mae) * 100).toFixed(1)}%, var(--pos) ${(-mae / (mfe - mae) * 100).toFixed(1)}% 100%);opacity:.85"></div>
           ${[[-1, 'SL −1'], [0, '0'], [s.r1, 'TP1'], [s.r2, 'TP2']].map(([r, t]) => `<div class="tick" style="left:${xr(r)}"><b>${t}</b></div>`).join('')}
         </div>
-        <div class="ex-vals num"><div><span>MAE</span> ${rr(mae, 1)}</div><div><span class="badge">örnek</span></div><div><span>MFE</span> ${rr(mfe, 1)}</div></div>
+        <div class="ex-vals num"><div><span>MAE</span> ${rr(mae, 1)}</div><div><span class="badge">sample</span></div><div><span>MFE</span> ${rr(mfe, 1)}</div></div>
       </div>
     </section>
 
     <section class="dr-sec" aria-labelledby="h-score">
-      <h3 id="h-score">Güven puanı <span class="badge">bileşenler örnek</span><span class="meta num">${s.score} / eşik 50</span></h3>
+      <h3 id="h-score">Confidence <span class="badge">components sample</span><span class="meta num">${s.score} / threshold 50</span></h3>
       <div class="score-meter" aria-hidden="true"><span style="width:${s.score}%"></span><i style="left:50%"></i></div>
-      <div class="score-scale num" aria-hidden="true"><span>0</span><span>eşik 50</span><span>100</span></div>
-      <dl class="parts num" style="margin-top:var(--sp-2)">${parts.map(([k, v, why]) => `<dt class="${v ? '' : 'zero'}">${k}${why ? `<span class="why">${why}</span>` : ''}</dt><dd class="${v ? 'plus' : 'zero'}">${v === undefined ? '—' : v == null ? 'bilinmiyor' : v ? '+' + v : '0'}</dd>`).join('')}
-        <dt class="total">Toplam</dt><dd class="total">${s.score}</dd></dl>
+      <div class="score-scale num" aria-hidden="true"><span>0</span><span>threshold 50</span><span>100</span></div>
+      <dl class="parts num" style="margin-top:var(--sp-2)">${parts.map(([k, v, why]) => `<dt class="${v ? '' : 'zero'}">${k}${why ? `<span class="why">${why}</span>` : ''}</dt><dd class="${v ? 'plus' : 'zero'}">${v === undefined ? '—' : v == null ? 'unknown' : v ? '+' + v : '0'}</dd>`).join('')}
+        <dt class="total">Total</dt><dd class="total">${s.score}</dd></dl>
     </section>
 
     <section class="dr-sec" aria-labelledby="h-why">
-      <h3 id="h-why">Gönderilmeme sebepleri</h3>
-      <p class="sent-ok">Gönderildi; eşiğin 1 puan üstünde. Aynı kapanışta elenen aday yok.</p>
+      <h3 id="h-why">Reasons not sent</h3>
+      <p class="sent-ok">Sent; 1 point above the threshold. No candidate was rejected on the same close.</p>
     </section>
 
     <section class="dr-sec" aria-labelledby="h-tl">
-      <h3 id="h-tl">Durum zaman çizelgesi <span class="badge">saatler örnek</span></h3>
+      <h3 id="h-tl">Status timeline <span class="badge">times sample</span></h3>
       <ol class="timeline num">
-        <li><span class="pin on"></span><time>01.12 23:30</time><span class="what">Oluştu · giriş ${px('BTC', s.entry)}<small>15m kapanışı; takip 23:30 1m mumundan başlar</small></span></li>
-        <li><span class="pin on"></span><time>01.12 23:30</time><span class="what">Telegram'a gönderildi (sesli)</span></li>
-        <li><span class="pin on"></span><time>01.12 23:34</time><span class="what">Girdim · Telegram düğmesi</span></li>
-        <li><span class="pin pos"></span><time>02.12 02:15</time><span class="what">TP1 ${px('BTC', s.tp1)} · ${rr(s.r1)}<small>stop girişe çekilmiş sayılır</small></span></li>
-        <li><span class="pin pos"></span><time>02.12 05:45</time><span class="what">TP2 ${px('BTC', s.tp2)} · sonuç ${rr(s.rG)} brüt / ${rr(s.rN)} net<small>yarısı TP1'de, yarısı TP2'de</small></span></li>
+        <li><span class="pin on"></span><time>01.12 23:30</time><span class="what">Created · entry ${px('BTC', s.entry)}<small>15m close; tracking starts from the 23:30 1m candle</small></span></li>
+        <li><span class="pin on"></span><time>01.12 23:30</time><span class="what">Sent to Telegram (audible)</span></li>
+        <li><span class="pin on"></span><time>01.12 23:34</time><span class="what">Took it · Telegram button</span></li>
+        <li><span class="pin pos"></span><time>02.12 02:15</time><span class="what">TP1 ${px('BTC', s.tp1)} · ${rr(s.r1)}<small>stop is treated as moved to entry</small></span></li>
+        <li><span class="pin pos"></span><time>02.12 05:45</time><span class="what">TP2 ${px('BTC', s.tp2)} · outcome ${rr(s.rG)} gross / ${rr(s.rN)} net<small>half at TP1, half at TP2</small></span></li>
       </ol>
     </section>
 
     <section class="dr-sec" aria-labelledby="h-mk" style="border-bottom:0">
-      <h3 id="h-mk">Girdim / Geçtim</h3>
+      <h3 id="h-mk">Took it / Skipped</h3>
       <div class="marking">
         <div class="row">
           <div class="seg" role="radiogroup" aria-labelledby="h-mk" id="markSeg">
-            <button type="button" role="radio" aria-checked="${s.mark === 'in'}" data-m="in">Girdim</button>
-            <button type="button" role="radio" aria-checked="${s.mark === 'out'}" data-m="out">Geçtim</button>
-            <button type="button" role="radio" aria-checked="${!s.mark}" data-m="">İşaretsiz</button>
+            <button type="button" role="radio" aria-checked="${s.mark === 'in'}" data-m="in">Took it</button>
+            <button type="button" role="radio" aria-checked="${s.mark === 'out'}" data-m="out">Skipped</button>
+            <button type="button" role="radio" aria-checked="${!s.mark}" data-m="">Unmarked</button>
           </div>
-          <span class="src">Telegram'dan işaretlendi · 01.12 23:34 <span class="badge">örnek</span></span>
+          <span class="src">Marked from Telegram · 01.12 23:34 <span class="badge">sample</span></span>
         </div>
-        <span class="src">Değiştirirsen “Girdiklerim” istatistikleri hemen güncellenir.</span>
+        <span class="src">If you change it, the “My trades” statistics update immediately.</span>
       </div>
     </section>`;
   bindDrawer();
@@ -859,7 +859,7 @@ function bindDrawer() {
 }
 function setDrawer(open) { document.getElementById('sig').classList.toggle('drawer-closed', !open); }
 
-/* ---------- Bağlama ---------- */
+/* ---------- Wiring ---------- */
 function renderAll() { renderStats(); renderBreakdown(); renderList(); renderDrawer(); }
 function radio(groupId, key, attr) {
   document.querySelectorAll(`#${groupId} button`).forEach(b => b.onclick = () => {

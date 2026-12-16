@@ -3,7 +3,7 @@ import type { Signal } from '../../shared/signals.ts'
 import type { Tf } from '../../shared/types.ts'
 import { tfStart } from '../../shared/time.ts'
 
-/** Renkler CSS ifadesidir (`var(--pos)`); grafiğe verilmeden önce `cssColor` ile rgb'ye çözülür. */
+/** Colours are CSS expressions (`var(--pos)`); they are resolved to rgb with `cssColor` before being given to the chart. */
 export interface SignalLine {
   price: number
   title: string
@@ -11,33 +11,33 @@ export interface SignalLine {
   style: 'solid' | 'dotted' | 'dashed'
 }
 
-/** Grafikteki yüklü çubukların ilk / son zamanı (TSİ kaydırmalı saniye, uçlar dahil). */
+/** First / last time of the bars loaded in the chart (TRT-shifted seconds, ends included). */
 export interface TimeRange { from: number; to: number }
 
-/** Sinyalin tetik mumunu içeren grafik çubuğunun zamanı (TSİ kaydırmalı saniye). */
+/** Time of the chart bar containing the signal's trigger candle (TRT-shifted seconds). */
 export function signalBarTime(s: Signal, tf: Tf, shiftMs: number): UTCTimestamp {
   const triggerOpen = tfStart(s.ts - 1, s.tf)
   return ((tfStart(triggerOpen, tf) + shiftMs) / 1000) as UTCTimestamp
 }
 
-/** Tetik çubuğu yüklü aralıktaysa true; aralık yoksa (mum yok) false. */
+/** True if the trigger bar is in the loaded range; false if there is no range (no candles). */
 export function signalInRange(s: Signal, tf: Tf, shiftMs: number, range: TimeRange | null): boolean {
   if (range === null) return false
   const time = signalBarTime(s, tf, shiftMs)
   return time >= range.from && time <= range.to
 }
 
-/** Giriş / SL / TP1 / TP2 fiyatlarının en düşüğü ve en yükseği (grafik ölçeği bunları kapsamalı). */
+/** Lowest and highest of the entry / SL / TP1 / TP2 prices (the chart scale must cover them). */
 export function planRange(s: Signal): { lo: number; hi: number } {
   const planned = [s.entry, s.sl, s.tp1, ...(s.tp2 === null ? [] : [s.tp2])]
   return { lo: Math.min(...planned), hi: Math.max(...planned) }
 }
 
 /**
- * Gönderilmiş sinyallerin ok işaretçileri: long altta ↑, short üstte ↓.
- * Zaman = tetik mumunun açılışı (sinyal `ts`'i kapanıştır) grafiğin zaman diliminin çubuğuna oturtulmuş + `shiftMs` (TSİ kaydırması).
- * `range` verilirse yüklü mumların dışında kalan sinyaller düşer (kitaplık onları ilk çubuğa yığar); `null` = mum yok, işaretçi yok.
- * Çıktı zamana göre artan sıralıdır; `id` sinyal kimliğidir (tıklamayı sinyale bağlar).
+ * Arrow markers for sent signals: long ↑ below, short ↓ above.
+ * Time = open of the trigger candle (the signal `ts` is the close) snapped to the bar of the chart's timeframe + `shiftMs` (TRT shift).
+ * If `range` is given, signals outside the loaded candles are dropped (the library would pile them onto the first bar); `null` = no candles, no markers.
+ * Output is sorted ascending by time; `id` is the signal id (it ties a click to the signal).
  */
 export function signalMarkers(signals: Signal[], tf: Tf, shiftMs: number, range?: TimeRange | null): SeriesMarker<UTCTimestamp>[] {
   return signals
@@ -55,10 +55,10 @@ export function signalMarkers(signals: Signal[], tf: Tf, shiftMs: number, range?
     .sort((a, b) => a.time - b.time)
 }
 
-/** Seçili sinyalin giriş / SL / TP1 / TP2 çizgileri (TP2 yoksa 3 çizgi). */
+/** Entry / SL / TP1 / TP2 lines of the selected signal (3 lines if there is no TP2). */
 export function signalLines(s: Signal): SignalLine[] {
   const lines: SignalLine[] = [
-    { price: s.entry, title: 'Giriş', color: 'var(--text-2)', style: 'solid' },
+    { price: s.entry, title: 'Entry', color: 'var(--text-2)', style: 'solid' },
     { price: s.sl, title: 'SL', color: 'var(--neg)', style: 'dashed' },
     { price: s.tp1, title: 'TP1', color: 'var(--pos)', style: 'solid' },
   ]
@@ -67,9 +67,9 @@ export function signalLines(s: Signal): SignalLine[] {
 }
 
 export interface CandleWindow {
-  /** Tetik mumunun açılışı (UTC ms). */
+  /** Open of the trigger candle (UTC ms). */
   triggerOpen: number
-  /** Gösterilecek mumlar: from <= ts < to; `/api/candles`'e `end = to`, `limit` = çubuk sayısı verilir. */
+  /** Candles to show: from <= ts < to; `/api/candles` gets `end = to`, `limit` = number of bars. */
   from: number
   to: number
   limit: number
@@ -82,8 +82,8 @@ const BARS_AFTER_MAX = 120
 const BARS_AFTER_RESOLVED = 3
 
 /**
- * Sinyal anı grafiğinin mum penceresi: tetik mumundan 40 mum önce; sonuçlanmışsa sonuçtan 3 mum sonrasına
- * (20–120 mum), açıksa 40 mum sonrasına kadar.
+ * Candle window of the signal-time chart: 40 candles before the trigger candle; if resolved, up to 3 candles after the
+ * outcome (20–120 candles), if open, up to 40 candles after.
  */
 export function signalCandleWindow(s: Signal): CandleWindow {
   const triggerOpen = tfStart(s.ts - 1, s.tf)

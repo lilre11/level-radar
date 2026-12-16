@@ -25,7 +25,7 @@ function setup(clock = { t: T0 }) {
 }
 
 describe('CandleIngest', () => {
-  it('hold: 3 kapanış -> stored yok; release -> 3 stored (live:false) ve DB’de 3 satır, ts sırasıyla', () => {
+  it('hold: 3 closes -> no stored; release -> 3 stored (live:false) and 3 rows in the DB, in ts order', () => {
     const { db, ingest, stored, close } = setup()
     const [a, b, c] = makeCandles(T0, 3)
     ingest.hold()
@@ -38,7 +38,7 @@ describe('CandleIngest', () => {
     expect(getCandles(db, S, 0, Infinity).length).toBe(3)
   })
 
-  it('tutulmuyorken: bitişten 61 sn sonra -> live:false; 5 sn sonra -> live:true', () => {
+  it('when not held: 61 s after the end -> live:false; 5 s after -> live:true', () => {
     const { ingest, stored, close, clock } = setup()
     void ingest
     const [a, b] = makeCandles(T0, 2)
@@ -49,7 +49,7 @@ describe('CandleIngest', () => {
     expect(stored.map(s => s.live)).toEqual([false, true])
   })
 
-  it('tutulurken gelen kapanışın taker verisi varış anında alınır', () => {
+  it('the taker data of a close arriving while held is taken at arrival', () => {
     const { bus, db, ingest, close, clock } = setup()
     const status: StreamStatus = { name: 'okx:public', connected: true, connectedSince: T0 - MIN, lastMessageAt: null, reconnects: 0 }
     bus.emit('stream:status', status)
@@ -58,8 +58,8 @@ describe('CandleIngest', () => {
     bus.emit('trade', { symbol: S, ts: T0 + 1000, side: 'buy', qtyCoin: 2.5, price: 1 })
     clock.t = T0 + MIN + 1000
     close(a)
-    // varıştan sonra gelen işlem (yeni dakika) birleşmeyi etkilememeli; recorder 10 dk saklar,
-    // bu yüzden değer release anında da aynı kalmalı
+    // a trade arriving after arrival (new minute) must not affect the merge; the recorder keeps 10 min,
+    // so the value must stay the same at release time too
     bus.emit('trade', { symbol: S, ts: T0 + 2000, side: 'buy', qtyCoin: 100, price: 1 })
     ingest.release()
     const [row] = getCandles(db, S, 0, Infinity)
@@ -67,7 +67,7 @@ describe('CandleIngest', () => {
     expect(row.takerCoverage).toBe(1)
   })
 
-  it('release ikinci kez çağrılırsa tekrar yazmaz', () => {
+  it('a second release call does not write again', () => {
     const { ingest, stored, close } = setup()
     ingest.hold()
     close(makeCandles(T0, 1)[0])

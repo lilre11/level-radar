@@ -1,13 +1,13 @@
-/** Spec §12.2: öncelikli kuyruk (önce sinyaller, sonra sesli, sonra sessiz); sohbet başına en az 1 sn aralık. */
+/** Spec §12.2: priority queue (signals first, then audible, then silent); at least 1 s gap per chat. */
 export interface SendJob {
-  priority: 0 | 1 | 2 // 0 = sinyal, 1 = sesli, 2 = sessiz
+  priority: 0 | 1 | 2 // 0 = signal, 1 = audible, 2 = silent
   chatId: number
   text: string
   silent?: boolean // disable_notification
   buttons?: Array<{ text: string; data: string }>
-  replyTo?: number | (() => number | undefined) // yanıtlanan mesajın kimliği (sinyal takibi); işlev gönderim anında çözülür
-  onSent?: (messageId: number) => void // başarılı gönderimden sonra (mesaj kimliğini kaydetmek için)
-  /** Gönderim anında (her denemede yeniden) çözülür: null → iş gönderilmeden bırakılır; yoksa metin ve sessizlik bunlarla değişir. */
+  replyTo?: number | (() => number | undefined) // ID of the message being replied to (signal follow-up); a function is resolved at send time
+  onSent?: (messageId: number) => void // after a successful send (to record the message ID)
+  /** Resolved at send time (again on every attempt): null → the job is dropped without sending; otherwise the text and silence are replaced by these. */
   resolve?: () => { text: string; silent: boolean } | null
 }
 
@@ -26,13 +26,13 @@ interface Item { job: SendJob; seq: number; notBefore: number; retryDelay: numbe
 
 interface Failure { code: number | null; retryAfterSec: number | null; text: string }
 
-/** grammy GrammyError: error_code, description, parameters.retry_after; ağ hatalarında error_code yoktur. İletiye URL (token) sızmasın diye yalnızca bu alanlar okunur. */
+/** grammy GrammyError: error_code, description, parameters.retry_after; network errors have no error_code. Only these fields are read so the message cannot leak the URL (token). */
 function describeFailure(err: unknown): Failure {
   const e = (typeof err === 'object' && err !== null ? err : {}) as { error_code?: unknown; description?: unknown; parameters?: { retry_after?: unknown } }
   const code = typeof e.error_code === 'number' ? e.error_code : null
   const ra = e.parameters?.retry_after
   const retryAfterSec = typeof ra === 'number' && Number.isFinite(ra) && ra >= 0 ? ra : null
-  return { code, retryAfterSec, text: typeof e.description === 'string' ? e.description : 'ağ hatası' }
+  return { code, retryAfterSec, text: typeof e.description === 'string' ? e.description : 'network error' }
 }
 
 export class SendQueue {
@@ -46,7 +46,7 @@ export class SendQueue {
   private lastAt = new Map<number, number>()
   private running: Promise<void> | null = null
   private stopped = false
-  private wake: (() => void) | null = null // uyuyan döngüyü yeni iş/stop için uyandırır
+  private wake: (() => void) | null = null // wakes the sleeping loop for a new job/stop
 
   constructor(o: SendQueueOptions) {
     this.sendFn = o.send
@@ -63,7 +63,7 @@ export class SendQueue {
     this.wake?.()
   }
 
-  /** Bekleyen tüm işler gönderilene (veya bırakılana) kadar. */
+  /** Until all pending jobs are sent (or dropped). */
   drain(): Promise<void> {
     return this.running ?? Promise.resolve()
   }
@@ -76,7 +76,7 @@ export class SendQueue {
 
   private async run(): Promise<void> {
     try {
-      await Promise.resolve() // aynı turda gelen işler öncelik sırasına girsin
+      await Promise.resolve() // let jobs arriving in the same tick enter the priority order
       while (!this.stopped && this.pending.length > 0) {
         const t = this.now()
         let best = -1
@@ -89,7 +89,7 @@ export class SendQueue {
           if (b === null || p.job.priority < b.job.priority || (p.job.priority === b.job.priority && p.seq < b.seq)) best = i
         }
         if (best < 0) {
-          // Yeni iş (özellikle sinyal) gelirse uyku bölünür; yeniden deneme bekleyen işler kuyruğu tutmaz.
+          // A new job (especially a signal) interrupts the sleep; jobs waiting for a retry do not block the queue.
           const woken = new Promise<void>(r => { this.wake = r })
           await Promise.race([this.sleep(wait), woken])
           this.wake = null
@@ -103,7 +103,7 @@ export class SendQueue {
     }
   }
 
-  /** 429: retry_after kadar (tüm kuyruk adına) bekleyip aynı işi yeniden dener; diğer 4xx (400/403 dahil): günlüğe yazıp bırakır; ağ/5xx: iş 5 sn, sonra 60 sn aralıkla yeniden denenmek üzere kuyruğa döner (araya giren işler geçebilir). */
+  /** 429: waits retry_after (on behalf of the whole queue) and retries the same job; other 4xx (including 400/403): logs and drops it; network/5xx: the job returns to the queue to be retried after 5 s, then at 60 s intervals (jobs in between may pass). */
   private async deliver(item: Item): Promise<void> {
     const { job } = item
     while (!this.stopped) {
@@ -119,7 +119,7 @@ export class SendQueue {
       if (f.code === 429) {
         await this.sleep((f.retryAfterSec ?? NETWORK_FIRST_RETRY_MS / 1000) * 1000)
       } else if (f.code !== null && f.code < 500) {
-        this.log(`[telegram] gönderilemedi (${f.code}), iş bırakıldı: ${f.text}`)
+        this.log(`[telegram] send failed (${f.code}), job dropped: ${f.text}`)
         return
       } else {
         item.notBefore = this.now() + item.retryDelay

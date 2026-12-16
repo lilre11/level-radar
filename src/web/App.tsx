@@ -21,7 +21,7 @@ export function App() {
   }, [])
 
   useEffect(() => {
-    getInstruments().then(setInstruments).catch(() => { /* sunucu yoksa banner gösterilir */ })
+    getInstruments().then(setInstruments).catch(() => { /* if there is no server, the banner is shown */ })
   }, [stream.connected])
 
   const navigate = useCallback((next: Partial<Route>) => {
@@ -40,7 +40,7 @@ export function App() {
 
   return (
     <>
-      <a className="skip" href="#main">İçeriğe geç</a>
+      <a className="skip" href="#main">Skip to content</a>
       <TopBar
         sym={route.sym}
         tab={route.tab}
@@ -53,15 +53,15 @@ export function App() {
         {route.tab === 'panel' && (
           <Panel sym={route.sym} tickSz={inst?.tickSz ?? null} stream={stream} sig={route.sig} onSig={sig => navigate({ sig })} />
         )}
-        {route.tab === 'alarmlar' && <Alerts stream={stream} instruments={instruments} />}
-        {route.tab === 'sinyaller' && (
+        {route.tab === 'alerts' && <Alerts stream={stream} instruments={instruments} />}
+        {route.tab === 'signals' && (
           <Signals
             stream={stream} instruments={instruments} sig={route.sig}
             onSig={(sig, symbol) => navigate({ sig, ...(symbol ? { sym: symbol } : {}) })}
             onShowOnPanel={(sig, symbol) => navigate({ sig, sym: symbol, tab: 'panel' })}
           />
         )}
-        {route.tab === 'sistem' && <System stream={stream} />}
+        {route.tab === 'system' && <System stream={stream} />}
       </main>
     </>
   )

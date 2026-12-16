@@ -8,17 +8,17 @@ import type { OkxRest } from '../feeds/okx/rest.ts'
 import { deepReadyKey } from './deep.ts'
 import type { LevelEngine } from './engine.ts'
 
-/** Saat başından bu kadar sonra (OKX'in kapanan saati onaylaması için) saatlik tur başlar. */
+/** The hourly round starts this long after the top of the hour (so OKX confirms the closed hour). */
 export const HOURLY_DELAY_MIN = 2
-/** Hazır olmayan bir sembolün turu başarısız ya da eksik bittiyse bu kadar dk sonra tek seferlik yeni tur. */
+/** If a not-yet-ready symbol's round failed or ended incomplete, a one-off new round after this many min. */
 export const RETRY_MIN = 5
-/** Hazır depoda bundan az eklenen mum (olağan saatlik tur) loglanmaz. */
+/** Fewer candles than this added to a ready store (an ordinary hourly round) are not logged. */
 const QUIET_ADDED = 24
 
 interface Deps {
   db: DatabaseSync
   bus: Bus
-  /** startApp'teki örnek: history-candles hız sınırı kovası diğer servislerle paylaşılır. */
+  /** The instance in startApp: the history-candles rate-limit bucket is shared with other services. */
   rest: OkxRest
   engine: LevelEngine
   instruments: InstrumentInfo[]
@@ -28,9 +28,9 @@ interface Deps {
 const errText = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 /**
- * 1H mum deposunu OKX ile eşitler ve derin seviyeleri tazeler: her `catchup:done`'da ve her saat başından
- * HOURLY_DELAY_MIN dk sonra. Süren tur varken gelen tetik atılır (bir sonrakine kalır). Hazır olmayan bir sembolün
- * eşitlemesi hata verir ya da tamamlanmazsa RETRY_MIN dk sonra tek seferlik bir tur daha açılır.
+ * Syncs the 1H candle store with OKX and refreshes the deep levels: on every `catchup:done` and
+ * HOURLY_DELAY_MIN min after every top of the hour. A trigger that arrives while a round is running is dropped (left to the next one). If the sync of a symbol that is not ready
+ * fails or does not complete, one more one-off round is opened after RETRY_MIN min.
  */
 export class HourlySync {
   private readonly d: Deps
@@ -61,7 +61,7 @@ export class HourlySync {
     this.retryTimer = null
   }
 
-  /** Sıradaki saat başı + HOURLY_DELAY_MIN dk anına zamanlayıcı kurar. */
+  /** Sets a timer for the next top of the hour + HOURLY_DELAY_MIN min. */
   private schedule(): void {
     const now = this.now()
     let at = tfStart(now, '1h') + HOURLY_DELAY_MIN * MIN
@@ -78,7 +78,7 @@ export class HourlySync {
     this.current = this.round().finally(() => { this.current = null })
   }
 
-  /** Sembolleri sırayla eşitler, ardından derin seviyeleri tazeler. Bir sembolün hatası sonrakini durdurmaz. */
+  /** Syncs the symbols in order, then refreshes the deep levels. One symbol's error does not stop the next. */
   private async round(): Promise<void> {
     let retry = false
     for (const { instId } of this.d.instruments) {
@@ -88,18 +88,18 @@ export class HourlySync {
         r = await syncHourly(this.d.rest, this.d.db, instId, this.now(), () => this.stopped)
       } catch (err) {
         if (this.stopped) return
-        console.error(`[derin] ${instId} 1H eşitleme başarısız, sonraki tetikte yeniden denenecek: ${errText(err)}`)
+        console.error(`[deep] ${instId} 1H sync failed, will retry on the next trigger: ${errText(err)}`)
       }
-      if (this.stopped) return // startApp.stop() DB'yi kapatır
+      if (this.stopped) return // startApp.stop() closes the DB
       if (r?.complete !== true && kvGet<boolean>(this.d.db, deepReadyKey(instId)) !== true) retry = true
       if (r === null) continue
       if (r.added > 0 && (!r.complete || r.added > QUIET_ADDED)) {
-        console.log(`[derin] ${instId} 1H: ${r.added} mum eklendi${r.complete ? '' : ' (geçmiş henüz tamamlanmadı)'}`)
+        console.log(`[deep] ${instId} 1H: ${r.added} candles added${r.complete ? '' : ' (history not complete yet)'}`)
       }
       try {
         this.d.engine.refreshDeep(instId)
       } catch (err) {
-        console.error(`[derin] ${instId} derin seviyeler tazelenemedi: ${errText(err)}`)
+        console.error(`[deep] ${instId} deep levels could not be refreshed: ${errText(err)}`)
       }
     }
     if (retry && !this.stopped && this.retryTimer === null) {

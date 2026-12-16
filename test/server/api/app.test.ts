@@ -83,14 +83,14 @@ const post = (body: unknown, headers: Record<string, string> = {}) => call('/api
 })
 
 describe('GET /api/instruments', () => {
-  it('enstrümanları döner', async () => {
+  it('returns the instruments', async () => {
     const res = await call('/api/instruments')
     expect(await res.json()).toEqual(instruments)
   })
 })
 
 describe('GET /api/candles', () => {
-  it('son 3 saatlik mumu artan sırada döner', async () => {
+  it('returns the last 3 hourly candles in ascending order', async () => {
     const res = await call(`/api/candles?symbol=${BTC}&tf=1h&limit=3`)
     expect(res.status).toBe(200)
     const body = await res.json() as Candle[]
@@ -99,20 +99,20 @@ describe('GET /api/candles', () => {
     expect(body.map(c => c.ts)).toEqual([last - 2 * HOUR, last - HOUR, last])
   })
 
-  it('1w ve 1M kabul edilir', async () => {
+  it('1w and 1M are accepted', async () => {
     const w = await call(`/api/candles?symbol=${BTC}&tf=1w&limit=2`)
     expect(w.status).toBe(200)
     expect((await w.json() as Candle[]).length).toBeGreaterThan(0)
     expect((await call(`/api/candles?symbol=${BTC}&tf=1M`)).status).toBe(200)
   })
 
-  it('verisi olmayan sembol boş dizi döner', async () => {
+  it('a symbol without data returns an empty array', async () => {
     const res = await call(`/api/candles?symbol=${ETH}&tf=1h`)
     expect(res.status).toBe(200)
     expect(await res.json()).toEqual([])
   })
 
-  it('end: o andan önceki 1m mumlarla biten son N çubuk', async () => {
+  it('end: the last N bars ending with the 1m candles before that moment', async () => {
     const end = START + 3 * DAY + 5 * HOUR
     const res = await call(`/api/candles?symbol=${BTC}&tf=1h&limit=3&end=${end}`)
     expect(res.status).toBe(200)
@@ -120,22 +120,22 @@ describe('GET /api/candles', () => {
     expect(body.map(c => c.ts)).toEqual([end - 3 * HOUR, end - 2 * HOUR, end - HOUR])
   })
 
-  it('end: hizasız uçta son çubuk kısmi; hiçbir mum end ve sonrasını içermez', async () => {
+  it('end: on an unaligned end the last bar is partial; no candle includes end or later', async () => {
     const end = START + 3 * DAY + 5 * HOUR + 30 * 60_000
     const body = await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=2&end=${end}`)).json() as Candle[]
     expect(body.map(c => c.ts)).toEqual([START + 3 * DAY + 4 * HOUR, START + 3 * DAY + 5 * HOUR])
     expect(body[1]!.c).toBe(100 + (end - START) / 60_000 - 1)
   })
 
-  it('end: veriden sonraysa end verilmemiş gibi; veriden öncesiyse boş dizi', async () => {
+  it('end: if after the data it behaves as if not given; if before the data, an empty array', async () => {
     const all = await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5`)).json()
     expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=${START + 99 * DAY}`)).json()).toEqual(all)
     expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=${START}`)).json()).toEqual([])
     expect(await (await call(`/api/candles?symbol=${BTC}&tf=1h&limit=5&end=0`)).json()).toEqual([])
   })
 
-  it('end ile de limit 1500 ile sınırlı', async () => {
-    upsertCandles(db, ETH, makeCandles(START, 20 * 24 * 60)) // 1920 adet 15m çubuk
+  it('with end too, limit is capped at 1500', async () => {
+    upsertCandles(db, ETH, makeCandles(START, 20 * 24 * 60)) // 1920 15m bars
     const end = START + 18 * DAY
     const body = await (await call(`/api/candles?symbol=${ETH}&tf=15m&limit=1500&end=${end}`)).json() as Candle[]
     expect(body).toHaveLength(1500)
@@ -143,7 +143,7 @@ describe('GET /api/candles', () => {
     expect((await call(`/api/candles?symbol=${ETH}&tf=15m&limit=1501&end=${end}`)).status).toBe(400)
   })
 
-  it.each(['abc', '-5', '1.5', '', '1e3', '99999999999999999999'])('geçersiz end 400: %s', async v => {
+  it.each(['abc', '-5', '1.5', '', '1e3', '99999999999999999999'])('invalid end 400: %s', async v => {
     const res = await call(`/api/candles?symbol=${BTC}&tf=1h&end=${v}`)
     expect(res.status).toBe(400)
     expect(await res.json()).toHaveProperty('error')
@@ -157,7 +157,7 @@ describe('GET /api/candles', () => {
     `symbol=${BTC}&tf=1h&limit=1501`,
     `symbol=${BTC}&tf=1h&limit=abc`,
     `tf=1h`,
-  ])('geçersiz sorgu 400: %s', async q => {
+  ])('invalid query 400: %s', async q => {
     const res = await call(`/api/candles?${q}`)
     expect(res.status).toBe(400)
     expect(await res.json()).toHaveProperty('error')
@@ -165,43 +165,43 @@ describe('GET /api/candles', () => {
 })
 
 describe('/api/levels', () => {
-  it('bilinmeyen sembol 400', async () => {
+  it('unknown symbol 400', async () => {
     expect((await call('/api/levels?symbol=XXX')).status).toBe(400)
   })
 
-  it('geçerli POST 201 ve sonraki /api/levels yanıtında MANUAL:<id>', async () => {
-    const res = await post({ symbol: BTC, price: 123.5, label: '  hedef  ' })
+  it('a valid POST gives 201 and MANUAL:<id> in the next /api/levels response', async () => {
+    const res = await post({ symbol: BTC, price: 123.5, label: '  target  ' })
     expect(res.status).toBe(201)
     const { id } = await res.json() as { id: number }
     const payload = await (await call(`/api/levels?symbol=${BTC}`)).json() as LevelsPayload
     const lv = payload.levels.find(l => l.id === `MANUAL:${id}`)
-    expect(lv).toMatchObject({ price: 123.5, label: 'hedef' })
+    expect(lv).toMatchObject({ price: 123.5, label: 'target' })
   })
 
-  it('etiket isteğe bağlı', async () => {
+  it('the label is optional', async () => {
     expect((await post({ symbol: BTC, price: 5 })).status).toBe(201)
   })
 
   it.each([
-    ['negatif fiyat', { symbol: BTC, price: -1, label: '' }],
-    ['sıfır fiyat', { symbol: BTC, price: 0, label: '' }],
-    ['string fiyat', { symbol: BTC, price: '5', label: '' }],
-    ['null fiyat', { symbol: BTC, price: null, label: '' }],
-    ['bilinmeyen sembol', { symbol: 'XXX', price: 5, label: '' }],
-    ['uzun etiket', { symbol: BTC, price: 5, label: 'x'.repeat(41) }],
-    ['sayı etiket', { symbol: BTC, price: 5, label: 3 }],
-    ['dizi gövde', [1]],
+    ['negative price', { symbol: BTC, price: -1, label: '' }],
+    ['zero price', { symbol: BTC, price: 0, label: '' }],
+    ['string price', { symbol: BTC, price: '5', label: '' }],
+    ['null price', { symbol: BTC, price: null, label: '' }],
+    ['unknown symbol', { symbol: 'XXX', price: 5, label: '' }],
+    ['long label', { symbol: BTC, price: 5, label: 'x'.repeat(41) }],
+    ['numeric label', { symbol: BTC, price: 5, label: 3 }],
+    ['array body', [1]],
   ])('%s → 400', async (_n, body) => {
     const res = await post(body)
     expect(res.status).toBe(400)
     expect(await res.json()).toHaveProperty('error')
   })
 
-  it('bozuk JSON → 400', async () => {
+  it('broken JSON → 400', async () => {
     expect((await post('{nope')).status).toBe(400)
   })
 
-  it('DELETE: var olan 204 ve yeniden hesap, yoksa 404', async () => {
+  it('DELETE: 204 and a recompute if it exists, 404 otherwise', async () => {
     const { id } = await (await post({ symbol: BTC, price: 77, label: '' })).json() as { id: number }
     const spy = vi.spyOn(engine, 'recompute')
     expect((await call(`/api/levels/manual/${id}`, { method: 'DELETE' })).status).toBe(204)
@@ -215,7 +215,7 @@ describe('/api/levels', () => {
 })
 
 describe('/api/system', () => {
-  it('durum özetini döner', async () => {
+  it('returns the status summary', async () => {
     const st: StreamStatus = { name: 'okx-public', connected: true, connectedSince: 1, lastMessageAt: 2, reconnects: 0 }
     health = new Health({
       bus, db, dbPath: ':memory:', feedStatuses: () => [st], symbols: [BTC, ETH], licenceNotice: 'NOTICE', now: () => NOW,
@@ -227,15 +227,15 @@ describe('/api/system', () => {
     expect(s.streams).toEqual([st])
     expect(s.backfill).toEqual([{ symbol: BTC, doneMs: 5, totalMs: 10 }])
     expect(s.licenceNotice).toBe('NOTICE')
-    expect(s.telegram).toBe('disabled') // telegramStatus verilmediyse
-    expect(s.profiles1s).toEqual({ done: 0, pending: 0, running: false, lastError: null }) // profileStatus verilmediyse
+    expect(s.telegram).toBe('disabled') // when telegramStatus is not given
+    expect(s.profiles1s).toEqual({ done: 0, pending: 0, running: false, lastError: null }) // when profileStatus is not given
     expect(s.dbSizeBytes).toBe(0)
     expect(s.gaps).toEqual([])
-    // BTC: veri başlangıcı 7 gün öncesinden eski değil, NOW'a kadar tam → 0; ETH verisiz → 0
+    // BTC: the data start is not older than 7 days ago and is complete up to NOW → 0; ETH has no data → 0
     expect(s.missingMinutes7d).toEqual({ [BTC]: 0, [ETH]: 0 })
   })
 
-  it('telegram: bildirim katmanının durumunu yansıtır', () => {
+  it('telegram: reflects the status of the notification layer', () => {
     const h = new Health({
       bus, db, dbPath: ':memory:', feedStatuses: () => [], symbols: [BTC], licenceNotice: 'NOTICE', now: () => NOW,
       telegramStatus: () => 'running',
@@ -243,7 +243,7 @@ describe('/api/system', () => {
     expect(h.snapshot().telegram).toBe('running')
   })
 
-  it('profiles1s: 1 sn profil yeniden kurulumunun durumunu yansıtır', () => {
+  it('profiles1s: reflects the status of the 1 s profile rebuild', () => {
     const st = { done: 3, pending: 5, running: true, lastError: null }
     const h = new Health({
       bus, db, dbPath: ':memory:', feedStatuses: () => [], symbols: [BTC], licenceNotice: 'NOTICE', now: () => NOW,
@@ -252,12 +252,12 @@ describe('/api/system', () => {
     expect(h.snapshot().profiles1s).toEqual(st)
   })
 
-  it('missingMinutes7d: son 7 gündeki eksik dakikaları sayar', () => {
+  it('missingMinutes7d: counts the missing minutes in the last 7 days', () => {
     db.prepare('DELETE FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ?').run(BTC, NOW - 2 * HOUR, NOW - HOUR)
     expect(health.snapshot().missingMinutes7d[BTC]).toBe(60)
   })
 
-  it('missingMinutes7d: veri başlangıcından itibaren sayılır', () => {
+  it('missingMinutes7d: counted from the start of the data', () => {
     db.prepare('DELETE FROM candles_1m WHERE symbol = ?').run(BTC)
     upsertCandles(db, BTC, makeCandles(NOW - 2 * HOUR, 120))
     expect(health.snapshot().missingMinutes7d[BTC]).toBe(0)
@@ -275,7 +275,7 @@ describe('GET /api/stream', () => {
     const next = async (): Promise<string> => {
       while (!buf.includes('\n\n')) {
         const { value, done } = await reader.read()
-        if (done) throw new Error('stream bitti')
+        if (done) throw new Error('stream ended')
         buf += dec.decode(value, { stream: true })
       }
       const i = buf.indexOf('\n\n')
@@ -290,7 +290,7 @@ describe('GET /api/stream', () => {
     data: JSON.parse(/^data: (.*)$/m.exec(chunk)![1]!),
   })
 
-  it('ticker → price olayı', async () => {
+  it('ticker → price event', async () => {
     const s = await connect()
     bus.emit('ticker', { symbol: BTC, last: 100, open24h: 90, ts: 1 })
     const e = parse(await s.next())
@@ -299,7 +299,7 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
-  it('candle, levels ve system olayları', async () => {
+  it('candle, levels and system events', async () => {
     const s = await connect()
     const candle = makeCandles(START, 1)[0]!
     bus.emit('candle1m:forming', { symbol: BTC, candle })
@@ -316,16 +316,16 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
-  it('catchup:done → catchup, backfill:progress → backfill olayı', async () => {
+  it('catchup:done → catchup, backfill:progress → backfill event', async () => {
     const s = await connect()
-    bus.emit('catchup:done', { reason: 'uyanma', candlesOnly: false, at: 123 })
+    bus.emit('catchup:done', { reason: 'wake', candlesOnly: false, at: 123 })
     bus.emit('backfill:progress', { symbol: BTC, doneMs: 5, totalMs: 10 })
-    expect(parse(await s.next())).toEqual({ event: 'catchup', data: { reason: 'uyanma', candlesOnly: false, at: 123 } })
+    expect(parse(await s.next())).toEqual({ event: 'catchup', data: { reason: 'wake', candlesOnly: false, at: 123 } })
     expect(parse(await s.next())).toEqual({ event: 'backfill', data: { symbol: BTC, doneMs: 5, totalMs: 10 } })
     await s.close()
   })
 
-  it('price sembol başına 250 ms pencerede kısılır, sonuncu gönderilir', async () => {
+  it('price is throttled per symbol in a 250 ms window, the last one is sent', async () => {
     const s = await connect()
     const t = (last: number) => bus.emit('ticker', { symbol: BTC, last, open24h: 1, ts: last })
     t(1); t(2); t(3)
@@ -337,7 +337,7 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
-  it('signal:new → signal, signal:update → signalUpdate olayı (gönderilmemiş aday dahil)', async () => {
+  it('signal:new → signal, signal:update → signalUpdate event (including unsent candidates)', async () => {
     const s = await connect()
     const sg = { ...sigRow(), id: 7, sent: false } as Signal
     const update: SignalUpdate = { signalId: 7, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 }
@@ -348,7 +348,7 @@ describe('GET /api/stream', () => {
     await s.close()
   })
 
-  /** bus.on aboneliklerini sayar: canlı abonelik sayısını döner. */
+  /** Counts bus.on subscriptions: returns the number of live subscriptions. */
   function countSubs() {
     const orig = bus.on.bind(bus)
     const state = { live: 0, total: 0 }
@@ -360,7 +360,7 @@ describe('GET /api/stream', () => {
     return state
   }
 
-  it('istemci kapanınca tüm abonelikler bırakılır', async () => {
+  it('all subscriptions are released when the client closes', async () => {
     const subs = countSubs()
     const s = await connect()
     expect(subs.total).toBeGreaterThanOrEqual(5)
@@ -370,7 +370,7 @@ describe('GET /api/stream', () => {
     expect(subs.live).toBe(0)
   })
 
-  it('HEAD 200 text/event-stream döner ve abonelik bırakmaz', async () => {
+  it('HEAD returns 200 text/event-stream and leaves no subscription', async () => {
     const subs = countSubs()
     for (let i = 0; i < 3; i++) {
       const res = await call('/api/stream', { method: 'HEAD' })
@@ -382,13 +382,13 @@ describe('GET /api/stream', () => {
     expect(subs.live).toBe(0)
   })
 
-  it('bekleyen price zamanlayıcısı abort ile temizlenir ve sonra yazılmaz', async () => {
+  it('a pending price timer is cleared on abort and nothing is written afterwards', async () => {
     vi.useFakeTimers()
     const subs = countSubs()
     const res = await call('/api/stream')
     const reader = res.body!.getReader()
     const t = (last: number) => bus.emit('ticker', { symbol: BTC, last, open24h: 1, ts: last })
-    t(1); t(2) // 1 hemen gider, 2 bekler (250 ms zamanlayıcı + 15 sn kalp atışı)
+    t(1); t(2) // 1 goes out immediately, 2 waits (250 ms timer + 15 s heartbeat)
     expect(vi.getTimerCount()).toBe(2)
     await reader.cancel()
     await vi.advanceTimersByTimeAsync(0)
@@ -396,7 +396,7 @@ describe('GET /api/stream', () => {
     expect(vi.getTimerCount()).toBe(0)
   })
 
-  it('15 sn\'de bir adlandırılmış ping olayı (kalp atışı) gönderilir', async () => {
+  it('a named ping event (heartbeat) is sent every 15 s', async () => {
     vi.useFakeTimers()
     const res = await call('/api/stream')
     const reader = res.body!.getReader()
@@ -409,7 +409,7 @@ describe('GET /api/stream', () => {
 })
 
 describe('GET /api/signals', () => {
-  it('varsayılan: yalnız gönderilenler, yeniden eskiye', async () => {
+  it('default: only the sent ones, newest to oldest', async () => {
     const a = add(); const b = add({ sent: false }); const c = add()
     expect(await ids('/api/signals')).toEqual([c, a])
     expect(await ids('/api/signals?sent=all')).toEqual([c, b, a])
@@ -417,7 +417,7 @@ describe('GET /api/signals', () => {
     expect(await ids('/api/signals?sent=sent')).toEqual([c, a])
   })
 
-  it('süzgeçler: symbol, tf, trigger, taken, version, from/to', async () => {
+  it('filters: symbol, tf, trigger, taken, version, from/to', async () => {
     const a = add({ symbol: ETH, ts: 100 })
     const b = add({ tf: '15m', ts: 200, userAction: 'taken' })
     const c = add({ trigger: 'crt', ts: 300, paramVersion: 2, userAction: 'skipped' })
@@ -427,10 +427,10 @@ describe('GET /api/signals', () => {
     expect(await ids('/api/signals?taken=taken')).toEqual([b])
     expect(await ids('/api/signals?taken=all')).toEqual([c, b, a])
     expect(await ids('/api/signals?version=2')).toEqual([c])
-    expect(await ids('/api/signals?from=200&to=300')).toEqual([b]) // to hariç
+    expect(await ids('/api/signals?from=200&to=300')).toEqual([b]) // to is exclusive
   })
 
-  it('sayfalama: limit ve beforeId; limit 200 ile sınırlanır', async () => {
+  it('paging: limit and beforeId; limit is capped at 200', async () => {
     const all = Array.from({ length: 5 }, () => add())
     expect(await ids('/api/signals?limit=2')).toEqual([all[4], all[3]])
     expect(await ids(`/api/signals?limit=2&beforeId=${all[3]}`)).toEqual([all[2], all[1]])
@@ -440,7 +440,7 @@ describe('GET /api/signals', () => {
     expect(await ids('/api/signals')).toHaveLength(50)
   })
 
-  it('geçersiz parametre 400', async () => {
+  it('invalid parameter 400', async () => {
     for (const q of [
       'symbol=XRP', 'tf=1d', 'trigger=x', 'sent=maybe', 'taken=skipped', 'version=abc', 'version=0', 'from=abc', 'to=-1',
       'limit=0', 'limit=abc', 'limit=1.5', 'beforeId=abc', 'beforeId=0',
@@ -453,7 +453,7 @@ describe('GET /api/signals', () => {
 })
 
 describe('GET /api/signals/:id', () => {
-  it('sinyal ve güncellemeleri', async () => {
+  it('the signal and its updates', async () => {
     const id = add()
     insertSignalUpdate(db, { signalId: id, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 })
     const res = await call(`/api/signals/${id}`)
@@ -463,14 +463,14 @@ describe('GET /api/signals/:id', () => {
     expect(body.updates).toEqual([{ signalId: id, ts: 5, state: 'sl', price: 95, rGross: -1, rNet: -1.1 }])
   })
 
-  it('olmayan ya da geçersiz kimlik 404', async () => {
+  it('a missing or invalid ID gives 404', async () => {
     expect((await call('/api/signals/999')).status).toBe(404)
     expect((await call('/api/signals/abc')).status).toBe(404)
   })
 })
 
 describe('GET /api/signals/stats', () => {
-  it('computeStats çıktısı; varsayılan yalnız gönderilenler', async () => {
+  it('computeStats output; by default only the sent ones', async () => {
     add({ state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 2 })
     add({ state: 'tp2', tp1Hit: true, rGross: 3, rNet: 2.9, resolvedAt: 3 })
     add({ sent: false, state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 2 })
@@ -484,7 +484,7 @@ describe('GET /api/signals/stats', () => {
     expect(all.totals.n).toBe(3)
   })
 
-  it('süzgeçler: symbol, version, taken', async () => {
+  it('filters: symbol, version, taken', async () => {
     add()
     add({ symbol: ETH, paramVersion: 2 })
     add({ userAction: 'taken' })
@@ -495,7 +495,7 @@ describe('GET /api/signals/stats', () => {
     expect(await n('')).toBe(3)
   })
 
-  it('geçersiz parametre 400; /stats bir kimlik sayılmaz', async () => {
+  it('invalid parameter 400; /stats is not treated as an ID', async () => {
     for (const q of ['symbol=XRP', 'sent=x', 'taken=x', 'version=abc']) {
       expect((await call(`/api/signals/stats?${q}`)).status, q).toBe(400)
     }
@@ -507,7 +507,7 @@ describe('POST /api/signals/:id/action', () => {
   const act = (id: number | string, body: unknown) =>
     call(`/api/signals/${id}/action`, { method: 'POST', body: typeof body === 'string' ? body : JSON.stringify(body) })
 
-  it('taken / skipped / null kaydeder ve sinyali döner', async () => {
+  it('saves taken / skipped / null and returns the signal', async () => {
     const id = add()
     for (const action of ['taken', 'skipped', null] as const) {
       const res = await act(id, { action })
@@ -517,20 +517,20 @@ describe('POST /api/signals/:id/action', () => {
     }
   })
 
-  it('geçersiz eylem 400', async () => {
+  it('invalid action 400', async () => {
     const id = add()
-    for (const body of [{ action: 'maybe' }, { action: 1 }, {}, [], 'null', '{bozuk', { action: undefined }]) {
+    for (const body of [{ action: 'maybe' }, { action: 1 }, {}, [], 'null', '{broken', { action: undefined }]) {
       expect((await act(id, body)).status, JSON.stringify(body)).toBe(400)
     }
     expect(getSignal(db, id)!.userAction).toBeNull()
   })
 
-  it('olmayan ya da geçersiz kimlik 404', async () => {
+  it('a missing or invalid ID gives 404', async () => {
     expect((await act(999, { action: 'taken' })).status).toBe(404)
     expect((await act('abc', { action: 'taken' })).status).toBe(404)
   })
 
-  it('JSON içerik türü zorunlu (güvenlik ara katmanı)', async () => {
+  it('a JSON content type is required (security middleware)', async () => {
     const id = add()
     const res = await app.request(`/api/signals/${id}/action`, {
       method: 'POST', headers: { host: 'localhost:8787', 'content-type': 'text/plain' }, body: '{"action":"taken"}',
@@ -540,7 +540,7 @@ describe('POST /api/signals/:id/action', () => {
 })
 
 describe('/api/settings', () => {
-  it('position: varsayılan, PUT ile kaydet, tekrar oku', async () => {
+  it('position: default, save with PUT, read again', async () => {
     expect(await (await call('/api/settings/position')).json()).toEqual({ balance: null, riskPct: 1, feePct: 0.05 })
     const res = await put('/api/settings/position', { balance: 5000, riskPct: 0.5, feePct: 0.04 })
     expect(res.status).toBe(200)
@@ -549,7 +549,7 @@ describe('/api/settings', () => {
     expect((await put('/api/settings/position', { balance: null, riskPct: 0.5, feePct: 0.04 })).status).toBe(200)
   })
 
-  it('position: doğrulama hatasında 400 ve kayıt değişmez', async () => {
+  it('position: 400 on a validation error and the stored value does not change', async () => {
     for (const body of [
       { balance: 0, riskPct: 1, feePct: 0.05 },
       { balance: -5, riskPct: 1, feePct: 0.05 },
@@ -565,17 +565,17 @@ describe('/api/settings', () => {
       expect(res.status, JSON.stringify(body)).toBe(400)
       expect(await res.json()).toHaveProperty('error')
     }
-    expect((await put('/api/settings/position', '{bozuk')).status).toBe(400)
+    expect((await put('/api/settings/position', '{broken')).status).toBe(400)
     expect(await (await call('/api/settings/position')).json()).toEqual({ balance: null, riskPct: 1, feePct: 0.05 })
   })
 
-  it('position: eksik alanlar mevcut değeri korur', async () => {
+  it('position: missing fields keep the current value', async () => {
     await put('/api/settings/position', { balance: 1000, riskPct: 2, feePct: 0.05 })
     const res = await put('/api/settings/position', { riskPct: 0.5 })
     expect(await res.json()).toEqual({ balance: 1000, riskPct: 0.5, feePct: 0.05 })
   })
 
-  it('signal: salt okunur ayarlar ve parametre sürümü', async () => {
+  it('signal: read-only settings and the parameter version', async () => {
     const res = await call('/api/settings/signal')
     expect(res.status).toBe(200)
     const body = await res.json() as { settings: unknown; paramVersion: number }
@@ -585,29 +585,29 @@ describe('/api/settings', () => {
     const next = await (await call('/api/settings/signal')).json() as { settings: { minScore: number }; paramVersion: number }
     expect(next.settings.minScore).toBe(60)
     expect(next.paramVersion).toBe(2)
-    expect((await put('/api/settings/signal', {})).status).toBe(404) // yazan uç yok (P2-K5)
+    expect((await put('/api/settings/signal', {})).status).toBe(404) // there is no writing endpoint (P2-K5)
   })
 })
 
-describe('statik dosyalar', () => {
-  it('staticDir yokken bilinmeyen yol 404', async () => {
+describe('static files', () => {
+  it('an unknown path gives 404 without staticDir', async () => {
     expect((await call('/nope')).status).toBe(404)
   })
 
-  it('staticDir ile dosya, SPA yedeği ve /api 404 JSON', async () => {
+  it('with staticDir: a file, the SPA fallback and a /api 404 JSON', async () => {
     writeFileSync(join(dir, 'index.html'), '<html>spa</html>')
-    writeFileSync(join(dir, 'a.txt'), 'dosya')
+    writeFileSync(join(dir, 'a.txt'), 'file')
     setup(dir)
-    expect(await (await call('/a.txt')).text()).toBe('dosya')
-    expect(await (await call('/baska/yol')).text()).toContain('spa')
-    const r = await call('/api/yok')
+    expect(await (await call('/a.txt')).text()).toBe('file')
+    expect(await (await call('/other/path')).text()).toContain('spa')
+    const r = await call('/api/missing')
     expect(r.status).toBe(404)
     expect(await r.json()).toHaveProperty('error')
   })
 })
 
-describe('hata işleyici', () => {
-  it('beklenmeyen hata JSON 500 döner ve sunucuda loglanır', async () => {
+describe('error handler', () => {
+  it('an unexpected error returns JSON 500 and is logged on the server', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     vi.spyOn(engine, 'get').mockImplementation(() => { throw new Error('boom') })
     const res = await call(`/api/levels?symbol=${BTC}`)
@@ -617,18 +617,18 @@ describe('hata işleyici', () => {
     log.mockRestore()
   })
 
-  it('index.html yoksa SPA yedeği JSON 500 döner', async () => {
+  it('without index.html the SPA fallback returns JSON 500', async () => {
     const log = vi.spyOn(console, 'error').mockImplementation(() => {})
     setup(dir)
-    const res = await call('/baska')
+    const res = await call('/other')
     expect(res.status).toBe(500)
     expect(await res.json()).toHaveProperty('error')
     log.mockRestore()
   })
 })
 
-describe('Host / Origin / Content-Type koruması', () => {
-  it('yanlış Host: GET ve POST 403', async () => {
+describe('Host / Origin / Content-Type protection', () => {
+  it('wrong Host: GET and POST give 403', async () => {
     const g = await call('/api/instruments', { headers: { host: 'evil.example:8787' } })
     expect(g.status).toBe(403)
     expect(await g.json()).toHaveProperty('error')
@@ -636,20 +636,20 @@ describe('Host / Origin / Content-Type koruması', () => {
     expect((await call('/api/stream', { headers: { host: 'evil.example:8787' } })).status).toBe(403)
   })
 
-  it('Host başlığı yoksa 403', async () => {
+  it('403 if there is no Host header', async () => {
     const res = await app.request('/api/instruments')
     expect(res.status).toBe(403)
   })
 
-  it('izinli Host 200 (ALLOWED_HOSTS girdisi dahil)', async () => {
+  it('an allowed Host gives 200 (including an ALLOWED_HOSTS entry)', async () => {
     expect((await call('/api/instruments', { headers: { host: 'pc.tail.ts.net:8787' } })).status).toBe(200)
     expect((await call('/api/instruments', { headers: { host: '127.0.0.1:8787' } })).status).toBe(200)
   })
 
-  it('Host karşılaştırması büyük/küçük harfe duyarsız', async () => {
+  it('Host comparison is case-insensitive', async () => {
     expect((await call('/api/instruments', { headers: { host: 'PC.Tail.TS.net:8787' } })).status).toBe(200)
     expect((await call('/api/instruments', { headers: { host: 'LOCALHOST:8787' } })).status).toBe(200)
-    // İzin listesi büyük harfli verilse de (config küçültür) eşleşir; Origin da küçük harfle kabul edilir.
+    // It matches even if the allowlist is given in upper case (config lowercases it); the Origin is accepted in lower case too.
     app = createApi({ db, bus, engine, health, instruments, allowedHosts: loadConfig({ ALLOWED_HOSTS: 'LAPTOP:8787' }).allowedHosts })
     expect((await call('/api/instruments', { headers: { host: 'laptop:8787' } })).status).toBe(200)
     expect((await call('/api/instruments', { headers: { host: 'Laptop:8787' } })).status).toBe(200)
@@ -662,12 +662,12 @@ describe('Host / Origin / Content-Type koruması', () => {
     expect(await res.json()).toHaveProperty('error')
   })
 
-  it('DELETE de JSON içerik türü ister', async () => {
+  it('DELETE also requires a JSON content type', async () => {
     const res = await app.request('/api/levels/manual/1', { method: 'DELETE', headers: { host: 'localhost:8787' } })
     expect(res.status).toBe(415)
   })
 
-  it('yabancı Origin 403, izinli Origin 201', async () => {
+  it('a foreign Origin gives 403, an allowed Origin gives 201', async () => {
     expect((await post({ symbol: BTC, price: 5 }, { origin: 'http://evil.example' })).status).toBe(403)
     expect((await post({ symbol: BTC, price: 5 }, { origin: 'https://localhost:8787' })).status).toBe(403)
     expect((await post({ symbol: BTC, price: 5 }, { origin: 'http://localhost:8787' })).status).toBe(201)
@@ -675,16 +675,16 @@ describe('Host / Origin / Content-Type koruması', () => {
   })
 })
 
-describe('statik dosya yol geçişi', () => {
-  it('üst dizindeki dosya sızmaz', async () => {
+describe('static file path traversal', () => {
+  it('a file in the parent directory does not leak', async () => {
     const pub = join(dir, 'public')
     mkdirSync(pub)
     writeFileSync(join(pub, 'index.html'), '<html>spa</html>')
-    writeFileSync(join(dir, 'secret.txt'), 'GIZLI-ICERIK')
+    writeFileSync(join(dir, 'secret.txt'), 'SECRET-CONTENT')
     setup(pub)
     for (const path of ['/..%2fsecret.txt', '/%2e%2e/secret.txt', '/../secret.txt', '/%2e%2e%2fsecret.txt', '/..%5csecret.txt']) {
       const res = await call(path)
-      expect(await res.text()).not.toContain('GIZLI-ICERIK')
+      expect(await res.text()).not.toContain('SECRET-CONTENT')
     }
   })
 })
@@ -692,12 +692,12 @@ describe('statik dosya yol geçişi', () => {
 describe('GET /api/alerts', () => {
   const alertRow = (over: Partial<Omit<LevelAlert, 'id'>> = {}): Omit<LevelAlert, 'id'> => ({
     ts: 1000, symbol: BTC, side: 'from_below', price: 100.4, zoneLow: 100, zoneHigh: 100.5,
-    members: [{ id: 'MANUAL:1', symbol: BTC, kind: 'MANUAL', family: 'manual', price: 100, label: 'destek' }],
+    members: [{ id: 'MANUAL:1', symbol: BTC, kind: 'MANUAL', family: 'manual', price: 100, label: 'support' }],
     nextAbove: 110, nextBelow: null, sent: false, touchNo: 1, retest: false, plan: null, outcome: null, telegramMsgId: null, ...over,
   })
   const aids = async (path: string) => (await (await call(path)).json() as LevelAlert[]).map(a => a.id)
 
-  it('en yeni başta, LevelAlert biçiminde', async () => {
+  it('newest first, in LevelAlert shape', async () => {
     const a = insertAlert(db, alertRow({ ts: 100 }))
     const b = insertAlert(db, alertRow({ ts: 300, sent: true }))
     const c = insertAlert(db, alertRow({ ts: 200 }))
@@ -708,7 +708,7 @@ describe('GET /api/alerts', () => {
     expect(body[0]).toEqual({ id: b, ...alertRow({ ts: 300, sent: true }) })
   })
 
-  it('plan, sonuç ve Telegram kimliği döner (eski satırlarda null)', async () => {
+  it('returns the plan, outcome and Telegram ID (null on old rows)', async () => {
     const plan = { dir: 'long', entry: 99, tp: 110, sl: 77, feeR: 0.05, skip: null } as const
     const old = insertAlert(db, alertRow({ ts: 100 }))
     const withPlan = insertAlert(db, alertRow({ ts: 200, plan, outcome: { result: 'tp', ts: 260, rNet: 0.45 }, telegramMsgId: 77 }))
@@ -719,7 +719,7 @@ describe('GET /api/alerts', () => {
     expect(body.find(x => x.id === skipped)!.plan).toEqual({ dir: 'short', entry: 99, skip: 'no_key_level', feeR: null })
   })
 
-  it('süzgeçler: symbol, from/to (to hariç), limit', async () => {
+  it('filters: symbol, from/to (to is exclusive), limit', async () => {
     const a = insertAlert(db, alertRow({ ts: 100, symbol: ETH }))
     const b = insertAlert(db, alertRow({ ts: 200 }))
     const c = insertAlert(db, alertRow({ ts: 300 }))
@@ -731,7 +731,7 @@ describe('GET /api/alerts', () => {
     expect(await aids('/api/alerts')).toHaveLength(50)
   })
 
-  it('geçersiz parametre 400', async () => {
+  it('invalid parameter 400', async () => {
     for (const q of ['symbol=XRP', 'from=abc', 'to=-1', 'limit=0', 'limit=abc', 'limit=1.5']) {
       expect((await call(`/api/alerts?${q}`)).status, q).toBe(400)
     }

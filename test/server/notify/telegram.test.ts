@@ -12,7 +12,7 @@ import type { Level } from '../../../src/shared/types.ts'
 import type { Signal, SignalUpdate } from '../../../src/shared/signals.ts'
 import type { AlertPlan, LevelAlert } from '../../../src/shared/alerts.ts'
 
-// Gerçek ağ yok: gerçek grammy Bot'u, tüm API çağrılarını yakalayan sahte transformer ile.
+// No real network: a real grammy Bot with a fake transformer that captures all API calls.
 const TOKEN = '123456:FAKE-TEST-TOKEN-NOT-REAL'
 const OWNER = 4242
 const FOREIGN = 999
@@ -35,12 +35,12 @@ function mk(over: Partial<Signal> = {}): Omit<Signal, 'id'> {
 
 interface Call { method: string; payload: Record<string, any> }
 
-/** Telegram'ı taklit eder: çağrıları kaydeder, getUpdates'e enjekte edilen güncellemeleri verir, hata enjekte edilebilir. */
+/** Imitates Telegram: records calls, serves injected updates to getUpdates, errors can be injected. */
 class FakeTelegram {
   calls: Call[] = []
   unauthorized = false
-  offline = false // getMe/getUpdates ağ hatası (HttpError) verir
-  serverError: number | null = null // getUpdates ok:false + bu kod
+  offline = false // getMe/getUpdates give a network error (HttpError)
+  serverError: number | null = null // getUpdates ok:false + this code
   private updates: unknown[] = []
   private wake: (() => void) | null = null
   private failures = new Map<string, { error_code: number; description: string; parameters?: { retry_after: number } }[]>()
@@ -55,7 +55,7 @@ class FakeTelegram {
     this.updates.push({ update_id: this.nextUpdateId++, ...update })
     this.wake?.()
   }
-  nudge(): void { this.wake?.() } // bekleyen getUpdates'i boş yanıtla bitirir
+  nudge(): void { this.wake?.() } // ends the pending getUpdates with an empty response
   text(chatId: number, text: string): void {
     const cmd = text.startsWith('/') ? [{ type: 'bot_command', offset: 0, length: text.split(' ')[0]!.length }] : undefined
     this.inject({ message: {
@@ -66,7 +66,7 @@ class FakeTelegram {
   press(chatId: number, data: string, msgId = 777): void {
     this.inject({ callback_query: {
       id: `cb-${this.nextUpdateId}`, chat_instance: 'ci', data, from: { id: chatId, is_bot: false, first_name: 'x' },
-      message: { message_id: msgId, date: 1, chat: { id: chatId, type: 'private', first_name: 'x' }, text: 'sinyal' },
+      message: { message_id: msgId, date: 1, chat: { id: chatId, type: 'private', first_name: 'x' }, text: 'signal' },
     } })
   }
 
@@ -81,7 +81,7 @@ class FakeTelegram {
         return { ok: true, result: { id: 1, is_bot: true, first_name: 'radar', username: 'radar_test_bot', can_join_groups: true, can_read_all_group_messages: false, supports_inline_queries: false } } as never
       case 'deleteWebhook': return { ok: true, result: true } as never
       case 'getUpdates': {
-        if ((payload as { timeout?: number }).timeout === undefined) return { ok: true, result: [] } as never // bot.stop() son onayı
+        if ((payload as { timeout?: number }).timeout === undefined) return { ok: true, result: [] } as never // the final confirmation of bot.stop()
         if (this.offline) throw new HttpError("Network request for 'getUpdates' failed!", new Error('fetch failed'))
         if (this.serverError !== null) return { ok: false, error_code: this.serverError, description: 'Bad Gateway' } as never
         if (this.updates.length === 0) {
@@ -108,7 +108,7 @@ let db: ReturnType<typeof openDb>
 let notifiers: TelegramNotifier[] = []
 let errorLog: ReturnType<typeof vi.spyOn>
 let factoryCalls: number
-let clock: number // sahte saat; her now() çağrısında 5 sn ilerler, testler ileri atlatabilir
+let clock: number // fake clock; advances 5 s on every now() call, tests can jump it forward
 
 function make(o: { token?: string | null; chatId?: number | null } = {}): TelegramNotifier {
   const n = new TelegramNotifier({
@@ -121,7 +121,7 @@ function make(o: { token?: string | null; chatId?: number | null } = {}): Telegr
       bot.api.config.use(tg.transformer)
       return bot
     },
-    now: () => (clock += 5_000), // kuyruğun 1 sn aralığı beklemeden akması için
+    now: () => (clock += 5_000), // so the queue flows without waiting for its 1 s gap
   })
   notifiers.push(n)
   return n
@@ -149,13 +149,13 @@ beforeEach(() => {
 
 afterEach(async () => {
   await Promise.all(notifiers.map(n => n.stop()))
-  expect(JSON.stringify(errorLog.mock.calls)).not.toContain('FAKE-TEST-TOKEN') // token günlüğe sızmaz
+  expect(JSON.stringify(errorLog.mock.calls)).not.toContain('FAKE-TEST-TOKEN') // the token does not leak into the log
   vi.useRealTimers()
   vi.restoreAllMocks()
 })
 
-describe('TelegramNotifier: devre dışı ve bağlanmamış', () => {
-  it('token yok → disabled, bot kurulmaz, hiçbir çağrı yok', async () => {
+describe('TelegramNotifier: disabled and unbound', () => {
+  it('no token → disabled, no bot is created, no calls', async () => {
     const n = make({ token: null })
     await n.start()
     expect(n.status).toBe('disabled')
@@ -165,7 +165,7 @@ describe('TelegramNotifier: devre dışı ve bağlanmamış', () => {
     expect(tg.calls).toEqual([])
   })
 
-  it('sohbet yok → unbound: /start kimliği yanıtlar, sinyal gitmez, /test yok sayılır', async () => {
+  it('no chat → unbound: /start replies with the ID, no signal is sent, /test is ignored', async () => {
     const n = make({ chatId: null })
     await n.start()
     expect(n.status).toBe('unbound')
@@ -184,7 +184,7 @@ describe('TelegramNotifier: devre dışı ve bağlanmamış', () => {
 })
 
 describe('TelegramNotifier: running', () => {
-  it('gönderilen sinyal → tek sesli mesaj + 2 buton, mesaj kimliği kaydedilir', async () => {
+  it('a sent signal → a single audible message + 2 buttons, the message ID is recorded', async () => {
     const n = make()
     await n.start()
     expect(n.status).toBe('running')
@@ -196,16 +196,16 @@ describe('TelegramNotifier: running', () => {
     expect(p.chat_id).toBe(OWNER)
     expect(p.parse_mode).toBe('HTML')
     expect(p.disable_notification).toBeFalsy()
-    expect(p.text).toContain('🟢 LONG · BTC · 1h · Güven 72')
+    expect(p.text).toContain('🟢 LONG · BTC · 1h · Confidence 72')
     expect(p.reply_markup.inline_keyboard).toEqual([[
-      { text: '✅ Girdim', callback_data: `t:${s.id}` },
-      { text: '❌ Geçtim', callback_data: `k:${s.id}` },
+      { text: '✅ Took it', callback_data: `t:${s.id}` },
+      { text: '❌ Skipped', callback_data: `k:${s.id}` },
     ]])
     expect(p.reply_parameters).toBeUndefined()
     expect(getSignal(db, s.id)!.telegramMsgId).toBe(1000)
   })
 
-  it('sent: false aday için mesaj da güncelleme de yok', async () => {
+  it('no message or update for a sent: false candidate', async () => {
     const n = make()
     await n.start()
     const cand = addSignal({ sent: false })
@@ -216,11 +216,11 @@ describe('TelegramNotifier: running', () => {
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     await new Promise(r => setTimeout(r, 20))
     expect(sends()).toHaveLength(1)
-    expect(sends()[0]!.payload.text).toContain('Güven 72')
+    expect(sends()[0]!.payload.text).toContain('Confidence 72')
     expect(getSignal(db, cand.id)!.telegramMsgId).toBeNull()
   })
 
-  it('güncelleme → sinyal mesajına yanıt olarak sessiz mesaj', async () => {
+  it('update → a silent message as a reply to the signal message', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
@@ -230,13 +230,13 @@ describe('TelegramNotifier: running', () => {
     const sig = sends()[0]!.payload
     const upd = sends()[1]!.payload
     expect(sig.text).toContain('LONG')
-    expect(upd.text).toBe(`🎯 TP1 geldi · BTC LONG #${s.id} · +1,8R — stopu girişe çekmeyi düşün`)
+    expect(upd.text).toBe(`🎯 TP1 hit · BTC LONG #${s.id} · +1.8R — consider moving the stop to entry`)
     expect(upd.disable_notification).toBe(true)
     expect(upd.reply_parameters).toMatchObject({ message_id: 1000 })
     expect(upd.reply_markup).toBeUndefined()
   })
 
-  it('mesajı daha önce gönderilmiş sinyalin güncellemesi kayıtlı mesaj kimliğine yanıt olur', async () => {
+  it('the update of a signal whose message was sent earlier replies to the recorded message ID', async () => {
     const n = make()
     await n.start()
     const s = addSignal({ telegramMsgId: 55 })
@@ -245,18 +245,18 @@ describe('TelegramNotifier: running', () => {
     expect(sends()[0]!.payload.reply_parameters).toMatchObject({ message_id: 55 })
   })
 
-  it('sinyal ayarlarındaki bakiye mesajdaki Boyut satırına yansır', async () => {
+  it('the balance in the signal settings is reflected in the Size line of the message', async () => {
     db.prepare("INSERT INTO settings (key, value) VALUES ('positionSettings', ?)").run(JSON.stringify({ balance: 5000, riskPct: 2, feePct: 0.05 }))
     const n = make()
     await n.start()
     bus.emit('signal:new', addSignal())
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
-    expect(sends()[0]!.payload.text).toContain('Boyut:')
+    expect(sends()[0]!.payload.text).toContain('Size:')
   })
 })
 
-describe('TelegramNotifier: buton basışları', () => {
-  it('t: → taken, answerCallbackQuery çağrılır, düğmeler seçimi gösterir', async () => {
+describe('TelegramNotifier: button presses', () => {
+  it('t: → taken, answerCallbackQuery is called, the buttons show the choice', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
@@ -268,20 +268,20 @@ describe('TelegramNotifier: buton basışları', () => {
     expect(ans[0]!.payload.callback_query_id).toMatch(/^cb-/)
     const edit = tg.of('editMessageReplyMarkup')[0]!.payload
     expect(edit).toMatchObject({ chat_id: OWNER, message_id: 777 })
-    expect(edit.reply_markup.inline_keyboard).toEqual([[{ text: '✅ Girdin', callback_data: `t:${s.id}` }]])
+    expect(edit.reply_markup.inline_keyboard).toEqual([[{ text: '✅ Took it', callback_data: `t:${s.id}` }]])
   })
 
-  it('k: → skipped, düğme ❌ Geçtin', async () => {
+  it('k: → skipped, button ❌ Skipped', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
     tg.press(OWNER, `k:${s.id}`)
     await vi.waitFor(() => expect(tg.of('editMessageReplyMarkup')).toHaveLength(1))
     expect(getSignal(db, s.id)!.userAction).toBe('skipped')
-    expect(tg.of('editMessageReplyMarkup')[0]!.payload.reply_markup.inline_keyboard).toEqual([[{ text: '❌ Geçtin', callback_data: `k:${s.id}` }]])
+    expect(tg.of('editMessageReplyMarkup')[0]!.payload.reply_markup.inline_keyboard).toEqual([[{ text: '❌ Skipped', callback_data: `k:${s.id}` }]])
   })
 
-  it('yabancı sohbetten basış yok sayılır (kayıt yok, answer yok)', async () => {
+  it('a press from a foreign chat is ignored (no record, no answer)', async () => {
     const n = make()
     await n.start()
     const foreign = addSignal()
@@ -293,7 +293,7 @@ describe('TelegramNotifier: buton basışları', () => {
     expect(getSignal(db, own.id)!.userAction).toBe('taken')
   })
 
-  it('geç basış: answerCallbackQuery 400 verse de kayıt ve düğme güncellemesi sürer, hata günlüğe yazılır', async () => {
+  it('late press: even if answerCallbackQuery gives 400 the record and button update continue, the error is logged', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
@@ -306,7 +306,7 @@ describe('TelegramNotifier: buton basışları', () => {
     expect(logged).toContain('query is too old')
   })
 
-  it('bilinmeyen sinyal ya da bozuk veri: kayıt yok, düğme güncellenmez, basış yine de yanıtlanır', async () => {
+  it('unknown signal or malformed data: no record, the button is not updated, the press is still answered', async () => {
     const n = make()
     await n.start()
     tg.press(OWNER, 't:99999')
@@ -317,7 +317,7 @@ describe('TelegramNotifier: buton basışları', () => {
 })
 
 describe('TelegramNotifier: /test (P2-K8)', () => {
-  it('yapılandırılmış sohbetten: son kayıtlı sinyal TEST etiketiyle, butonsuz', async () => {
+  it('from the configured chat: the last stored signal with a TEST label, no buttons', async () => {
     const n = make()
     await n.start()
     addSignal({ direction: 'short', entry: 94310, sl: 94700, tp1: 93500, tp2: null })
@@ -326,12 +326,12 @@ describe('TelegramNotifier: /test (P2-K8)', () => {
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     const p = sends()[0]!.payload
     expect(p.text.split('\n')[0]).toBe('🧪 TEST')
-    expect(p.text).toContain('Güven 61')
+    expect(p.text).toContain('Confidence 61')
     expect(p.reply_markup).toBeUndefined()
-    expect(getSignal(db, last.id)!.telegramMsgId).toBeNull() // gerçek sinyalin kaydına dokunmaz
+    expect(getSignal(db, last.id)!.telegramMsgId).toBeNull() // does not touch the real signal's record
   })
 
-  it('kayıtlı sinyal yoksa sabit örnek sinyal', async () => {
+  it('a fixed sample signal if there is no stored signal', async () => {
     const n = make()
     await n.start()
     tg.text(OWNER, '/test')
@@ -342,21 +342,21 @@ describe('TelegramNotifier: /test (P2-K8)', () => {
     expect(p.reply_markup).toBeUndefined()
   })
 
-  it('yabancı sohbetten /test yok sayılır', async () => {
+  it('/test from a foreign chat is ignored', async () => {
     const n = make()
     await n.start()
     tg.text(FOREIGN, '/test')
     tg.text(OWNER, '/start')
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     expect(sends()[0]!.payload.chat_id).toBe(OWNER)
-    expect(sends()[0]!.payload.text).toContain('zaten')
+    expect(sends()[0]!.payload.text).toContain('already connected')
     await new Promise(r => setTimeout(r, 20))
     expect(sends()).toHaveLength(1)
   })
 })
 
-describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
-  it('bot API 401 → error, süreç ayakta; 60 sn sonra yeniden başlar', async () => {
+describe('TelegramNotifier: errors and lifecycle', () => {
+  it('bot API 401 → error, the process stays up; restarts after 60 s', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     tg.unauthorized = true
     const n = make()
@@ -374,7 +374,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     expect(n.status).toBe('running')
   })
 
-  it('getUpdates ağ hatası → error; sonraki başarılı çağrıda running (grammy kendi yeniden dener)', async () => {
+  it('getUpdates network error → error; running on the next successful call (grammy retries on its own)', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const n = make()
     await n.start()
@@ -384,16 +384,16 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     tg.nudge()
     await vi.advanceTimersByTimeAsync(1)
     expect(n.status).toBe('error')
-    expect(factoryCalls).toBe(1) // yeniden deneme grammy'de; yeni Bot kurulmaz
+    expect(factoryCalls).toBe(1) // the retry is in grammy; no new Bot is created
     tg.offline = false
-    await vi.advanceTimersByTimeAsync(3_100) // grammy 3 sn sonra getUpdates'i yeniden dener
-    tg.nudge() // uzun yoklama yanıtı gelince (gerçekte en geç 30 sn) başarı görülür
+    await vi.advanceTimersByTimeAsync(3_100) // grammy retries getUpdates after 3 s
+    tg.nudge() // success is seen when the long-poll response arrives (in reality at most 30 s)
     await vi.advanceTimersByTimeAsync(1)
     expect(n.status).toBe('running')
     expect(JSON.stringify(errorLog.mock.calls)).not.toContain('fetch failed')
   })
 
-  it('getUpdates 5xx → error; düzelince running', async () => {
+  it('getUpdates 5xx → error; running once it recovers', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     const n = make()
     await n.start()
@@ -409,7 +409,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     expect(n.status).toBe('running')
   })
 
-  it('çevrimdışı açılış (getMe ağ hatası) → error; ağ gelince running', async () => {
+  it('offline startup (getMe network error) → error; running when the network returns', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     tg.offline = true
     const n = make()
@@ -422,7 +422,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     expect(n.status).toBe('running')
   })
 
-  it('unbound: ağ kesilince error, dönünce unbound', async () => {
+  it('unbound: error when the network drops, unbound when it returns', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     tg.offline = true
     const n = make({ chatId: null })
@@ -434,7 +434,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     expect(n.status).toBe('unbound')
   })
 
-  it('stop(): sonraki sinyaller gönderilmez, bekleyen yeniden başlatma iptal olur', async () => {
+  it('stop(): later signals are not sent, the pending restart is cancelled', async () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] })
     tg.unauthorized = true
     const n = make()
@@ -446,7 +446,7 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
     expect(factoryCalls).toBe(1)
   })
 
-  it('stop() sonrası sinyal olayları mesaj üretmez', async () => {
+  it('signal events after stop() produce no message', async () => {
     const n = make()
     await n.start()
     await n.stop()
@@ -457,16 +457,16 @@ describe('TelegramNotifier: hata ve yaşam döngüsü', () => {
 })
 
 const MIN = 60_000
-const signalSends = (): Call[] => sends().filter(c => c.payload.text.includes('Güven '))
+const signalSends = (): Call[] => sends().filter(c => c.payload.text.includes('Confidence '))
 const settle = (): Promise<unknown> => new Promise(r => setTimeout(r, 20))
 
-describe('TelegramNotifier: gönderim anı kontrolleri', () => {
-  it('kuyruktayken sonuçlanan sinyal gönderilmez, sonraki güncellemesi de', async () => {
+describe('TelegramNotifier: send-time checks', () => {
+  it('a signal that resolved while queued is not sent, nor is its later update', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
     bus.emit('signal:new', s)
-    // kuyruğun ilk denemesi bir mikro görev sonra: sinyal o ana kadar sonuçlanır
+    // the queue's first attempt is one microtask later: the signal resolves by then
     updateSignalOutcome(db, s.id, { state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 1 })
     bus.emit('signal:update', { signal: getSignal(db, s.id)!, update: update(s, 'sl') })
     const control = addSignal({ score: 61 })
@@ -474,12 +474,12 @@ describe('TelegramNotifier: gönderim anı kontrolleri', () => {
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     await settle()
     expect(sends()).toHaveLength(1)
-    expect(sends()[0]!.payload.text).toContain('Güven 61')
+    expect(sends()[0]!.payload.text).toContain('Confidence 61')
     expect(getSignal(db, s.id)!.telegramMsgId).toBeNull()
-    expect(JSON.stringify(errorLog.mock.calls)).toContain(`sinyal #${s.id} gönderilmedi: kuyruktayken sonuçlandı (sl)`)
+    expect(JSON.stringify(errorLog.mock.calls)).toContain(`signal #${s.id} not sent: resolved while queued (sl)`)
   })
 
-  it("kuyruktayken TP1'i gelen (durum hâlâ open) sinyal gönderilmez", async () => {
+  it("a signal that hit TP1 while queued (state still open) is not sent", async () => {
     const n = make()
     await n.start()
     const s = addSignal()
@@ -488,10 +488,10 @@ describe('TelegramNotifier: gönderim anı kontrolleri', () => {
     bus.emit('signal:update', { signal: getSignal(db, s.id)!, update: update(s, 'tp1') })
     await settle()
     expect(sends()).toHaveLength(0)
-    expect(JSON.stringify(errorLog.mock.calls)).toContain('kuyruktayken sonuçlandı (tp1)')
+    expect(JSON.stringify(errorLog.mock.calls)).toContain('resolved while queued (tp1)')
   })
 
-  it('mum kapanışından 6 dk sonra giden sinyalin ilk satırı gecikme uyarısı', async () => {
+  it('a signal sent 6 min after the candle close has a late warning as its first line', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
@@ -499,23 +499,23 @@ describe('TelegramNotifier: gönderim anı kontrolleri', () => {
     bus.emit('signal:new', s)
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     const lines = sends()[0]!.payload.text.split('\n')
-    expect(lines[0]).toBe('\u26A0\uFE0F 6 dk gecikmeli')
+    expect(lines[0]).toBe('\u26A0\uFE0F 6 min late')
     expect(lines[1]).toContain('🟢 LONG')
   })
 
-  it('5 dk içinde giden sinyalde gecikme satırı yok', async () => {
+  it('no late line for a signal sent within 5 min', async () => {
     const n = make()
     await n.start()
     const s = addSignal()
     clock = s.ts + 3 * MIN
     bus.emit('signal:new', s)
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
-    expect(sends()[0]!.payload.text).not.toContain('gecikmeli')
+    expect(sends()[0]!.payload.text).not.toContain('late')
   })
 })
 
-describe('TelegramNotifier: /start bağlıyken', () => {
-  it('bağlıyken yabancı sohbetten /start yanıtsız, kendi sohbetten yanıtlı', async () => {
+describe('TelegramNotifier: /start while connected', () => {
+  it('while connected, /start from a foreign chat gets no reply, from the own chat it does', async () => {
     const n = make()
     await n.start()
     tg.text(FOREIGN, '/start')
@@ -527,14 +527,14 @@ describe('TelegramNotifier: /start bağlıyken', () => {
   })
 })
 
-describe('TelegramNotifier: /sessiz ve /ac', () => {
-  it('/sessiz 30 → sonraki sinyal bildirimsiz; 30 dk sonra sesli', async () => {
-    clock = Date.UTC(2026, 11, 5, 10, 0) // 13:00 TSİ
+describe('TelegramNotifier: /mute and /unmute', () => {
+  it('/mute 30 → the next signal is without notification; audible after 30 min', async () => {
+    clock = Date.UTC(2026, 11, 5, 10, 0) // 13:00 TRT
     const n = make()
     await n.start()
-    tg.text(OWNER, '/sessiz 30')
+    tg.text(OWNER, '/mute 30')
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
-    expect(sends()[0]!.payload.text).toBe("Sinyaller 13:30 TSİ'ye kadar sessiz gelecek. Açmak için /ac")
+    expect(sends()[0]!.payload.text).toBe('Signals will be silent until 13:30 TRT. To unmute: /unmute')
     expect(kvGet<number>(db, 'telegramMuteUntil')).toBeGreaterThan(clock)
 
     bus.emit('signal:new', addSignal())
@@ -547,37 +547,37 @@ describe('TelegramNotifier: /sessiz ve /ac', () => {
     expect(sends()[2]!.payload.disable_notification).toBe(false)
   })
 
-  it('/sessiz argümansız 60 dk; /ac temizler ve sinyal yeniden sesli', async () => {
+  it('/mute without an argument is 60 min; /unmute clears it and the signal is audible again', async () => {
     const n = make()
     await n.start()
-    tg.text(OWNER, '/sessiz')
+    tg.text(OWNER, '/mute')
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     const until = kvGet<number>(db, 'telegramMuteUntil')!
     expect(until - clock).toBeGreaterThan(59 * MIN)
     expect(until - clock).toBeLessThanOrEqual(60 * MIN)
 
-    tg.text(OWNER, '/ac')
+    tg.text(OWNER, '/unmute')
     await vi.waitFor(() => expect(sends()).toHaveLength(2))
-    expect(sends()[1]!.payload.text).toBe('Sesli bildirim açık')
+    expect(sends()[1]!.payload.text).toBe('Sound notifications are on')
     bus.emit('signal:new', addSignal())
     await vi.waitFor(() => expect(sends()).toHaveLength(3))
     expect(sends()[2]!.payload.disable_notification).toBe(false)
   })
 
-  it('geçersiz argüman → kullanım metni, sessiz süre değişmez', async () => {
+  it('invalid argument → usage text, the mute period does not change', async () => {
     const n = make()
     await n.start()
-    for (const bad of ['/sessiz 0', '/sessiz 1441', '/sessiz abc', '/sessiz 1.5', '/sessiz -5']) tg.text(OWNER, bad)
+    for (const bad of ['/mute 0', '/mute 1441', '/mute abc', '/mute 1.5', '/mute -5']) tg.text(OWNER, bad)
     await vi.waitFor(() => expect(sends()).toHaveLength(5))
-    for (const c of sends()) expect(c.payload.text).toContain('Kullanım: /sessiz')
+    for (const c of sends()) expect(c.payload.text).toContain('Usage: /mute')
     expect(kvGet(db, 'telegramMuteUntil')).toBeUndefined()
   })
 
-  it('yabancı sohbetten /sessiz ve /ac yok sayılır', async () => {
+  it('/mute and /unmute from a foreign chat are ignored', async () => {
     const n = make()
     await n.start()
-    tg.text(FOREIGN, '/sessiz 30')
-    tg.text(FOREIGN, '/ac')
+    tg.text(FOREIGN, '/mute 30')
+    tg.text(FOREIGN, '/unmute')
     tg.text(OWNER, '/test')
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     await settle()
@@ -587,8 +587,8 @@ describe('TelegramNotifier: /sessiz ve /ac', () => {
   })
 })
 
-describe('TelegramNotifier: taşma sigortası', () => {
-  it('30 dk içinde 7. sinyal sessiz gider ve tek bir uyarı gelir; /ac temizler', async () => {
+describe('TelegramNotifier: flood guard', () => {
+  it('the 7th signal within 30 min goes silently and a single warning arrives; /unmute clears it', async () => {
     const n = make()
     await n.start()
     for (let i = 0; i < 8; i++) bus.emit('signal:new', addSignal())
@@ -600,18 +600,18 @@ describe('TelegramNotifier: taşma sigortası', () => {
     expect(sig.slice(0, 6).every(c => c.payload.disable_notification === false)).toBe(true)
     expect(sig[6]!.payload.disable_notification).toBe(true)
     expect(sig[7]!.payload.disable_notification).toBe(true)
-    const notices = sends().filter(c => c.payload.text.includes("6'dan fazla sinyal"))
+    const notices = sends().filter(c => c.payload.text.includes('More than 6 signals'))
     expect(notices).toHaveLength(1)
-    expect(notices[0]!.payload.text).toBe("Son 30 dk'da 6'dan fazla sinyal: sonraki 30 dk sessiz gelecek. Açmak için /ac")
+    expect(notices[0]!.payload.text).toBe('More than 6 signals in the last 30 min: the next 30 min will be silent. To unmute: /unmute')
     expect(notices[0]!.payload.disable_notification).toBe(false)
     expect(kvGet<number>(db, 'telegramMuteUntil')).toBeGreaterThan(clock)
 
-    tg.text(OWNER, '/ac')
+    tg.text(OWNER, '/unmute')
     await vi.waitFor(() => expect(sends()).toHaveLength(10))
     expect(kvGet(db, 'telegramMuteUntil')).toBe(0)
   })
 
-  it('6 dk aralıklı sinyaller (pencerede en çok 5) sigortayı tetiklemez', async () => {
+  it('signals 6 min apart (at most 5 in the window) do not trigger the guard', async () => {
     const n = make()
     await n.start()
     for (let i = 1; i <= 7; i++) {
@@ -623,7 +623,7 @@ describe('TelegramNotifier: taşma sigortası', () => {
   })
 })
 
-describe('TelegramNotifier: seviye dokunma alarmı', () => {
+describe('TelegramNotifier: level touch alert', () => {
   const ALERT_TS = Date.UTC(2026, 11, 4, 11, 0)
   function addAlert(over: Partial<LevelAlert> = {}): LevelAlert {
     const a: Omit<LevelAlert, 'id'> = {
@@ -633,26 +633,26 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     return { ...a, id: insertAlert(db, a) }
   }
 
-  it('taze alarm → tek sesli mesaj (buton yok), gönderince sent işaretlenir', async () => {
+  it('a fresh alert → a single audible message (no buttons), sent is marked after sending', async () => {
     const n = make()
     await n.start()
     const a = addAlert()
-    clock = ALERT_TS + MIN + 10_000 // mum kapanışından 10 sn sonra
+    clock = ALERT_TS + MIN + 10_000 // 10 s after the candle close
     bus.emit('alert:new', a)
     await vi.waitFor(() => expect(getAlert(db, a.id)!.sent).toBe(true))
     expect(sends()).toHaveLength(1)
     const p = sends()[0]!.payload
     expect(p.chat_id).toBe(OWNER)
-    expect(p.text).toBe('🔔 BTC 94.200,0–94.210,0 bölgesine aşağıdan dokundu (PDL) — 1. dokunma. Üstte: 95.000,0')
+    expect(p.text).toBe('🔔 BTC 94,200.0–94,210.0 zone touched from below (PDL) — touch 1. Above: 95,000.0')
     expect(p.disable_notification).toBeFalsy()
     expect(p.reply_markup).toBeUndefined()
   })
 
-  describe('işlem planı', () => {
+  describe('trade plan', () => {
     const open: AlertPlan = { dir: 'long', entry: 94205, tp: 95000, sl: 92615, feeR: 0.05, skip: null }
     const skipPlan: AlertPlan = { dir: 'long', entry: 94205, skip: 'no_key_level', feeR: null }
 
-    it('plan satırı mesajda; sesli gider, Telegram kimliği alarma yazılır', async () => {
+    it('the plan line is in the message; goes audibly, the Telegram ID is written to the alert', async () => {
       const n = make()
       await n.start()
       const a = addAlert({ plan: open })
@@ -660,28 +660,28 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
       bus.emit('alert:new', a)
       await vi.waitFor(() => expect(getAlert(db, a.id)!.telegramMsgId).toBe(1000))
       const p = sends()[0]!.payload
-      expect(p.text.split('\n')[1]).toBe('➡️ Long · Giriş 94.205,0 · TP 95.000,0 (+%0,84) · SL 92.615,0 (−%1,69) · ücret 0,05R')
+      expect(p.text.split('\n')[1]).toBe('➡️ Long · Entry 94,205.0 · TP 95,000.0 (+0.84%) · SL 92,615.0 (−1.69%) · fee 0.05R')
       expect(p.disable_notification).toBeFalsy()
       expect(getAlert(db, a.id)!.sent).toBe(true)
     })
 
-    it('işlem yok alarmı sessiz gider (sigorta ya da /sessiz olmasa da) ve taşma sayacına girmez', async () => {
+    it('a no-trade alert goes silently (even without the guard or /mute) and does not enter the flood counter', async () => {
       const n = make()
       await n.start()
       clock = ALERT_TS + MIN
-      // 14 işlem yok alarmı: sigorta (12) tetiklenmez, taşma uyarısı yok
+      // 14 no-trade alerts: the guard (12) is not triggered, no flood warning
       for (let i = 0; i < 14; i++) bus.emit('alert:new', addAlert({ ts: ALERT_TS + 10 * MIN, plan: skipPlan }))
       await vi.waitFor(() => expect(sends()).toHaveLength(14))
       expect(sends().every(c => c.payload.disable_notification === true)).toBe(true)
-      expect(sends()[0]!.payload.text.split('\n')[1]).toBe('➡️ İşlem yok (yön tarafında VWAP-dışı bölge yok)')
-      // sonraki planlı alarm hâlâ sesli
+      expect(sends()[0]!.payload.text.split('\n')[1]).toBe('➡️ No trade (no non-VWAP zone in the trade direction)')
+      // the next alert with a plan is still audible
       bus.emit('alert:new', addAlert({ ts: ALERT_TS + 10 * MIN, plan: open }))
       await vi.waitFor(() => expect(sends()).toHaveLength(15))
       expect(sends()[14]!.payload.disable_notification).toBeFalsy()
       expect(getAlert(db, 1)!.telegramMsgId).toBe(1000)
     })
 
-    it('plan sonuçlanınca alarm mesajına sessiz yanıt gider', async () => {
+    it('when the plan resolves a silent reply goes to the alert message', async () => {
       const n = make()
       await n.start()
       const a = addAlert({ plan: open })
@@ -692,35 +692,35 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
       bus.emit('alert:resolved', getAlert(db, a.id)!)
       await vi.waitFor(() => expect(sends()).toHaveLength(2))
       const r = sends()[1]!.payload
-      expect(r.text).toBe('🎯 TP geldi · +0,45R net')
+      expect(r.text).toBe('🎯 TP hit · +0.45R net')
       expect(r.disable_notification).toBe(true)
       expect(r.reply_parameters).toMatchObject({ message_id: 1000 })
     })
 
-    it('stop sonucu; mesajı daha önce gönderilmiş alarmın kayıtlı kimliğine yanıt', async () => {
+    it('stop outcome; a reply to the recorded ID of an alert whose message was sent earlier', async () => {
       const n = make()
       await n.start()
       const a = addAlert({ plan: open, telegramMsgId: 55 })
       saveAlertOutcome(db, a.id, { result: 'sl', ts: ALERT_TS + 5 * MIN, rNet: -1.05 })
       bus.emit('alert:resolved', getAlert(db, a.id)!)
       await vi.waitFor(() => expect(sends()).toHaveLength(1))
-      expect(sends()[0]!.payload.text).toBe('🛑 Stop oldu · −1,05R net')
+      expect(sends()[0]!.payload.text).toBe('🛑 Stopped out · −1.05R net')
       expect(sends()[0]!.payload.reply_parameters).toMatchObject({ message_id: 55 })
     })
 
-    it('alarm hiç gönderilmediyse (mesaj kimliği yok) yanıt da gitmez', async () => {
+    it('if the alert was never sent (no message ID) no reply is sent either', async () => {
       const n = make()
       await n.start()
       const a = addAlert({ plan: open })
       saveAlertOutcome(db, a.id, { result: 'tp', ts: ALERT_TS + 5 * MIN, rNet: 0.45 })
       bus.emit('alert:resolved', getAlert(db, a.id)!)
-      // ardından bir sinyal: kuyruk çalışıyor ve yanıt hiç gitmedi
+      // then a signal: the queue is running and the reply never went out
       bus.emit('signal:new', addSignal())
       await vi.waitFor(() => expect(sends()).toHaveLength(1))
       expect(sends()[0]!.payload.text).toContain('LONG')
     })
 
-    it('eski alarm (plan yok): mesaj değişmez, yine de kimlik kaydedilir', async () => {
+    it('old alert (no plan): the message is unchanged, the ID is still recorded', async () => {
       const n = make()
       await n.start()
       const a = addAlert()
@@ -731,7 +731,7 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     })
   })
 
-  it('son ticker taze ise "Şu an" satırı eklenir; 1 dk\'dan eskiyse eklenmez', async () => {
+  it('if the last ticker is fresh the "Now" line is added; if older than 1 min it is not', async () => {
     const n = make()
     await n.start()
     clock = ALERT_TS + MIN
@@ -740,46 +740,46 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     clock += 10_000
     bus.emit('alert:new', a)
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
-    expect(sends()[0]!.payload.text.split('\n')[1]).toBe('💲 Şu an: 94.100,0 · bölgenin 100,0 altında (%0,11)')
+    expect(sends()[0]!.payload.text.split('\n')[1]).toBe('💲 Now: 94,100.0 · 100.0 below the zone (0.11%)')
 
     const b = addAlert({ ts: ALERT_TS + 2 * MIN })
-    clock = ALERT_TS + 3 * MIN + 10_000 // son ticker ~2 dk önce
+    clock = ALERT_TS + 3 * MIN + 10_000 // the last ticker was ~2 min ago
     bus.emit('alert:new', b)
     await vi.waitFor(() => expect(sends()).toHaveLength(2))
-    expect(sends()[1]!.payload.text).not.toContain('Şu an')
+    expect(sends()[1]!.payload.text).not.toContain('Now:')
   })
 
-  it('geri doldurulan eski alarm (kapanıştan 5 dk fazla) gönderilmez, kayıtlı kalır', async () => {
+  it('an old backfilled alert (more than 5 min after the close) is not sent, it stays recorded', async () => {
     const n = make()
     await n.start()
     const a = addAlert()
     clock = ALERT_TS + MIN + 6 * MIN
     bus.emit('alert:new', a)
-    // ardından taze bir sinyal: kuyruk çalışıyor ve alarm mesajı hiç gitmedi
+    // then a fresh signal: the queue is running and the alert message never went out
     bus.emit('signal:new', addSignal())
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     expect(sends()[0]!.payload.text).toContain('LONG')
     expect(getAlert(db, a.id)!.sent).toBe(false)
   })
 
-  it('kuyrukta beklerken bayatlayan alarm gönderim anında bırakılır', async () => {
+  it('an alert that went stale while waiting in the queue is dropped at send time', async () => {
     const n = make()
     await n.start()
     const a = addAlert()
     clock = ALERT_TS + MIN + 10_000
     bus.emit('alert:new', a)
-    clock = ALERT_TS + MIN + 10 * MIN // gönderimden önce 10 dk geçti
+    clock = ALERT_TS + MIN + 10 * MIN // 10 min passed before sending
     bus.emit('signal:new', addSignal())
     await vi.waitFor(() => expect(sends().length).toBeGreaterThan(0))
-    expect(sends().every(c => !String(c.payload.text).includes('dokundu'))).toBe(true)
+    expect(sends().every(c => !String(c.payload.text).includes('touched'))).toBe(true)
     expect(getAlert(db, a.id)!.sent).toBe(false)
   })
 
-  it('/sessiz sırasında alarm bildirimsiz gider', async () => {
+  it('during /mute an alert goes without notification', async () => {
     clock = ALERT_TS + MIN
     const n = make()
     await n.start()
-    tg.text(OWNER, '/sessiz 30')
+    tg.text(OWNER, '/mute 30')
     await vi.waitFor(() => expect(sends()).toHaveLength(1))
     const a = addAlert()
     bus.emit('alert:new', a)
@@ -787,12 +787,12 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     expect(sends()[1]!.payload.disable_notification).toBe(true)
   })
 
-  describe('taşma sigortası: alarmların ayrı sayacı (12 / 30 dk)', () => {
-    // Sahte saat her now() çağrısında 5 sn ilerler: alarmlar 'bayat' sayılmasın diye ts ileride.
+  describe('flood guard: separate counter for alerts (12 / 30 min)', () => {
+    // The fake clock advances 5 s on every now() call: ts is in the future so alerts are not counted as 'stale'.
     const fresh = (): LevelAlert => addAlert({ ts: ALERT_TS + 10 * MIN })
-    const alertSends = (): Call[] => sends().filter(c => c.payload.text.includes('dokundu'))
+    const alertSends = (): Call[] => sends().filter(c => c.payload.text.includes('touched'))
 
-    it('13. alarm sessiz gider, tek taşma uyarısı gelir; /ac temizler', async () => {
+    it('the 13th alert goes silently, a single flood warning arrives; /unmute clears it', async () => {
       const n = make()
       await n.start()
       clock = ALERT_TS + MIN
@@ -805,31 +805,31 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
       expect(al.slice(0, 12).every(c => c.payload.disable_notification === false)).toBe(true)
       expect(al[12]!.payload.disable_notification).toBe(true)
       expect(al[13]!.payload.disable_notification).toBe(true)
-      const notices = sends().filter(c => c.payload.text.includes("12'dan fazla alarm"))
+      const notices = sends().filter(c => c.payload.text.includes('More than 12 alerts'))
       expect(notices).toHaveLength(1)
-      expect(notices[0]!.payload.text).toBe("Son 30 dk'da 12'dan fazla alarm: sonraki 30 dk sessiz gelecek. Açmak için /ac")
+      expect(notices[0]!.payload.text).toBe('More than 12 alerts in the last 30 min: the next 30 min will be silent. To unmute: /unmute')
       expect(notices[0]!.payload.disable_notification).toBe(false)
       expect(kvGet<number>(db, 'telegramAlertFloodUntil')).toBeGreaterThan(clock)
 
-      tg.text(OWNER, '/ac')
+      tg.text(OWNER, '/unmute')
       await vi.waitFor(() => expect(sends()).toHaveLength(16))
       expect(kvGet(db, 'telegramAlertFloodUntil')).toBe(0)
       expect(kvGet(db, 'telegramMuteUntil')).toBe(0)
     })
 
-    it('alarm seli sinyali susturmaz; 6 sinyal alarm sayacına girmez', async () => {
+    it('an alert flood does not silence a signal; 6 signals do not enter the alert counter', async () => {
       const n = make()
       await n.start()
       clock = ALERT_TS + MIN
       for (let i = 0; i < 13; i++) bus.emit('alert:new', fresh())
-      await vi.waitFor(() => expect(sends()).toHaveLength(14)) // 13 alarm + uyarı
+      await vi.waitFor(() => expect(sends()).toHaveLength(14)) // 13 alerts + warning
       bus.emit('signal:new', addSignal())
       await vi.waitFor(() => expect(signalSends()).toHaveLength(1))
       expect(signalSends()[0]!.payload.disable_notification).toBe(false)
       expect(kvGet(db, 'telegramMuteUntil')).toBeUndefined()
     })
 
-    it('6 sinyal gönderilmişken 12 alarm yine sesli gider (sayaçlar bağımsız)', async () => {
+    it('with 6 signals sent, 12 alerts still go audibly (counters are independent)', async () => {
       const n = make()
       await n.start()
       clock = ALERT_TS + MIN
@@ -843,11 +843,11 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
       expect(kvGet(db, 'telegramAlertFloodUntil')).toBeUndefined()
     })
 
-    it('/sessiz hem sinyali hem alarmı susturur', async () => {
+    it('/mute silences both signals and alerts', async () => {
       const n = make()
       await n.start()
       clock = ALERT_TS + MIN
-      tg.text(OWNER, '/sessiz 30')
+      tg.text(OWNER, '/mute 30')
       await vi.waitFor(() => expect(sends()).toHaveLength(1))
       bus.emit('alert:new', fresh())
       bus.emit('signal:new', addSignal())
@@ -857,7 +857,7 @@ describe('TelegramNotifier: seviye dokunma alarmı', () => {
     })
   })
 
-  it('sohbet bağlı değilken alarm gitmez', async () => {
+  it('no alert is sent while no chat is connected', async () => {
     const n = make({ chatId: null })
     await n.start()
     clock = ALERT_TS + MIN

@@ -35,7 +35,7 @@ export function listExtremes(db: DatabaseSync, symbol: string): DeepExtreme[] {
   }))
 }
 
-/** touched_at yalnızca küçülür (markTouched ile aynı). */
+/** touched_at only ever decreases (same as markTouched). */
 export function markExtremeTouched(
   db: DatabaseSync, symbol: string, period: 'M' | 'Y', periodStart: number, side: 'H' | 'L', ts: number,
 ): void {

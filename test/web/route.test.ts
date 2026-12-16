@@ -2,30 +2,30 @@ import { describe, expect, it } from 'vitest'
 import { instId, parseRoute } from '../../src/web/route.ts'
 
 describe('parseRoute', () => {
-  it('varsayılan BTC / panel', () => {
+  it('defaults to BTC / panel', () => {
     expect(parseRoute('')).toEqual({ sym: 'BTC', tab: 'panel', sig: null })
   })
-  it('geçerli değerleri okur', () => {
-    expect(parseRoute('?s=ETH&t=sistem')).toEqual({ sym: 'ETH', tab: 'sistem', sig: null })
+  it('reads valid values', () => {
+    expect(parseRoute('?s=ETH&t=system')).toEqual({ sym: 'ETH', tab: 'system', sig: null })
   })
-  it('sinyaller sekmesi', () => {
-    expect(parseRoute('?t=sinyaller')).toEqual({ sym: 'BTC', tab: 'sinyaller', sig: null })
-    expect(parseRoute('?s=ETH&t=sinyaller')).toEqual({ sym: 'ETH', tab: 'sinyaller', sig: null })
+  it('signals tab', () => {
+    expect(parseRoute('?t=signals')).toEqual({ sym: 'BTC', tab: 'signals', sig: null })
+    expect(parseRoute('?s=ETH&t=signals')).toEqual({ sym: 'ETH', tab: 'signals', sig: null })
   })
-  it('alarmlar sekmesi', () => {
-    expect(parseRoute('?t=alarmlar')).toEqual({ sym: 'BTC', tab: 'alarmlar', sig: null })
+  it('alerts tab', () => {
+    expect(parseRoute('?t=alerts')).toEqual({ sym: 'BTC', tab: 'alerts', sig: null })
   })
-  it('geçersiz s varsayılana düşer', () => {
-    expect(parseRoute('?s=DOGE&t=sistem')).toEqual({ sym: 'BTC', tab: 'sistem', sig: null })
+  it('invalid s falls back to the default', () => {
+    expect(parseRoute('?s=DOGE&t=system')).toEqual({ sym: 'BTC', tab: 'system', sig: null })
   })
-  it('geçersiz t varsayılana düşer', () => {
+  it('invalid t falls back to the default', () => {
     expect(parseRoute('?s=ETH&t=xyz')).toEqual({ sym: 'ETH', tab: 'panel', sig: null })
   })
-  it('sig: seçili sinyal kimliği', () => {
-    expect(parseRoute('?t=sinyaller&sig=12')).toEqual({ sym: 'BTC', tab: 'sinyaller', sig: 12 })
+  it('sig: selected signal id', () => {
+    expect(parseRoute('?t=signals&sig=12')).toEqual({ sym: 'BTC', tab: 'signals', sig: 12 })
     expect(parseRoute('?sig=3')).toEqual({ sym: 'BTC', tab: 'panel', sig: 3 })
   })
-  it('geçersiz sig yok sayılır', () => {
+  it('invalid sig is ignored', () => {
     for (const v of ['abc', '0', '-4', '1.5', '', '12x', '99999999999999999999']) expect(parseRoute(`?sig=${v}`).sig).toBeNull()
   })
   it('instId', () => {

@@ -1,12 +1,12 @@
 import type { Level, Zone } from '../../shared/types.ts'
 
-/** Bölge toleransı: max(pct·fiyat, atrMult·ATR); ATR yoksa pct·fiyat. */
+/** Zone tolerance: max(pct·price, atrMult·ATR); pct·price if there is no ATR. */
 export function zoneTolerance(price: number, atr1h: number | null, pct = 0.0015, atrMult = 0.25): number {
   const base = pct * price
   return atr1h === null ? base : Math.max(base, atrMult * atr1h)
 }
 
-/** Fiyata göre sıralı seviyeleri bölgelere toplar; bölge genişliği en çok 2·tol. */
+/** Groups price-sorted levels into zones; zone width is at most 2·tol. */
 export function buildZones(levels: Level[], tol: number): Zone[] {
   const sorted = [...levels].sort((a, b) => a.price - b.price)
   const groups: Level[][] = []

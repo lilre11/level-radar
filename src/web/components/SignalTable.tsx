@@ -8,7 +8,7 @@ import {
 } from '../signalFormat.ts'
 
 const TFS: SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
-const SYMBOL_OPTIONS = [{ v: '', label: 'Hepsi' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
+const SYMBOL_OPTIONS = [{ v: '', label: 'All' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
 const STATES = Object.keys(STATE_LABEL) as SignalState[]
 
 interface FiltersProps {
@@ -30,8 +30,8 @@ function Filters({ filter, onFilter, nSent, nCandidates, hasMore }: FiltersProps
     queueMicrotask(() => group.querySelector<HTMLElement>('[tabindex="0"]')?.focus())
   }
   return (
-    <div className="sg-filters" role="group" aria-label="Süzgeçler">
-      <div className="field"><span id="f-sym" className="lbl">Sembol</span>
+    <div className="sg-filters" role="group" aria-label="Filters">
+      <div className="field"><span id="f-sym" className="lbl">Symbol</span>
         <div className="seg" role="radiogroup" aria-labelledby="f-sym" onKeyDown={arrow}>
           {SYMBOL_OPTIONS.map(o => (
             <button key={o.v} type="button" role="radio" aria-checked={filter.symbol === o.v} tabIndex={filter.symbol === o.v ? 0 : -1}
@@ -39,37 +39,37 @@ function Filters({ filter, onFilter, nSent, nCandidates, hasMore }: FiltersProps
           ))}
         </div>
       </div>
-      <div className="field"><label htmlFor="f-trig">Tetik</label>
+      <div className="field"><label htmlFor="f-trig">Trigger</label>
         <select id="f-trig" className="input" value={filter.trigger} onChange={e => onFilter({ trigger: e.target.value as '' | Trigger })}>
-          <option value="">Hepsi</option>
+          <option value="">All</option>
           {(Object.keys(TRIGGER_LABEL) as Trigger[]).map(t => <option key={t} value={t}>{TRIGGER_LABEL[t]}</option>)}
         </select></div>
-      <div className="field"><label htmlFor="f-tf">Zaman dilimi</label>
+      <div className="field"><label htmlFor="f-tf">Timeframe</label>
         <select id="f-tf" className="input" value={filter.tf} onChange={e => onFilter({ tf: e.target.value as '' | SignalTf })}>
-          <option value="">Hepsi</option>
+          <option value="">All</option>
           {TFS.map(t => <option key={t} value={t}>{t}</option>)}
         </select></div>
-      <div className="field"><label htmlFor="f-fam">Aile</label>
+      <div className="field"><label htmlFor="f-fam">Family</label>
         <select id="f-fam" className="input" value={filter.family} onChange={e => onFilter({ family: e.target.value as '' | LevelFamily })}>
-          <option value="">Hepsi</option>
+          <option value="">All</option>
           {FAMILIES.map(f => <option key={f.id} value={f.id}>{f.name}</option>)}
         </select></div>
-      <div className="field"><label htmlFor="f-st">Durum</label>
+      <div className="field"><label htmlFor="f-st">State</label>
         <select id="f-st" className="input" value={filter.state} onChange={e => onFilter({ state: e.target.value as '' | SignalState })}>
-          <option value="">Hepsi</option>
+          <option value="">All</option>
           {STATES.map(s => <option key={s} value={s}>{STATE_LABEL[s]}</option>)}
         </select></div>
-      <div className="field"><span id="f-date" className="lbl">Tarih aralığı</span>
+      <div className="field"><span id="f-date" className="lbl">Date range</span>
         <div className="sg-dates" role="group" aria-labelledby="f-date">
-          <input type="date" className="input date num" aria-label="Başlangıç"
+          <input type="date" className="input date num" aria-label="From"
             onChange={e => onFilter({ from: dateToTs(e.target.value, false) })} />
           <span aria-hidden="true">–</span>
-          <input type="date" className="input date num" aria-label="Bitiş"
+          <input type="date" className="input date num" aria-label="To"
             onChange={e => onFilter({ to: dateToTs(e.target.value, true) })} />
         </div>
       </div>
       <span className="count num" role="status">
-        {nSent} sinyal{nCandidates > 0 ? ` · ${nCandidates} aday` : ''}{hasMore ? ' · daha fazlası var' : ''}
+        {nSent} {nSent === 1 ? 'signal' : 'signals'}{nCandidates > 0 ? ` · ${nCandidates} ${nCandidates === 1 ? 'candidate' : 'candidates'}` : ''}{hasMore ? ' · more available' : ''}
       </span>
     </div>
   )
@@ -78,11 +78,11 @@ function Filters({ filter, onFilter, nSent, nCandidates, hasMore }: FiltersProps
 function Row({ s, selected, onSelect }: { s: Signal; selected: boolean; onSelect: (id: number) => void }) {
   const [primary, ...rest] = s.primaryState ? [s.primaryState, ...s.reasons.filter(r => r !== s.primaryState)] : s.reasons
   const mark = !s.sent
-    ? <span className="reason" title={`Gönderilmedi: ${s.reasons.map(reasonLabel).join(', ')}`}>
-        aday{primary ? ` · ${reasonLabel(primary)}` : ''}{rest.length > 0 ? ` +${rest.length}` : ''}
+    ? <span className="reason" title={`Not sent: ${s.reasons.map(reasonLabel).join(', ')}`}>
+        candidate{primary ? ` · ${reasonLabel(primary)}` : ''}{rest.length > 0 ? ` +${rest.length}` : ''}
       </span>
-    : s.userAction === 'taken' ? <span className="mk in">Girdim</span>
-    : s.userAction === 'skipped' ? <span className="mk">Geçtim</span>
+    : s.userAction === 'taken' ? <span className="mk in">Took it</span>
+    : s.userAction === 'skipped' ? <span className="mk">Skipped</span>
     : <span className="mk">—</span>
   const onKey = (e: KeyboardEvent) => {
     if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); onSelect(s.id) }
@@ -123,29 +123,29 @@ interface Props extends FiltersProps {
   onMore: () => void
 }
 
-/** Süzgeçli sinyal listesi. Gönderilmeyen adaylar soluk; satır seçimi Task 15 çekmecesi için `onSelect`. */
+/** Filtered signal list. Candidates that were not sent are faded; row selection goes to `onSelect` for the Task 15 drawer. */
 export function SignalTable({ rows, selectedId, onSelect, loading, failed, onMore, ...f }: Props) {
   const mine = f.filter.scope === 'mine'
   return (
     <section className="sec" aria-labelledby="h-list">
-      <h2 id="h-list">Liste</h2>
+      <h2 id="h-list">List</h2>
       <Filters {...f} />
-      {failed && <p className="sg-note" role="status">Liste alınamadı. Sunucu çalışıyor mu?</p>}
+      {failed && <p className="sg-note" role="status">Could not load the list. Is the server running?</p>}
       <div className="table-wrap">
-        <table className="sg-table list" aria-label="Sinyal listesi">
+        <table className="sg-table list" aria-label="Signal list">
           <thead>
             <tr>
-              <th>Tarih</th><th>Sembol</th><th>Yön</th><th>Tetik · ZD</th><th>Bölge</th><th className="r">Güven</th><th>Durum</th>
-              <th className="r">Brüt R</th><th className="r">Net R</th><th>Girdim / Geçtim</th>
+              <th>Date</th><th>Symbol</th><th>Direction</th><th>Trigger · TF</th><th>Zone</th><th className="r">Confidence</th><th>State</th>
+              <th className="r">Gross R</th><th className="r">Net R</th><th>Took it / Skipped</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && (
               <tr><td colSpan={10} className="empty">
                 {loading
-                  ? 'Yükleniyor…'
-                  : <><strong>{mine ? 'Girdiğin sinyal yok' : 'Süzgeçlere uyan sinyal yok'}</strong>
-                      {mine ? 'Telegram’daki “Girdim” düğmesiyle işaretlenen sinyaller burada görünür.' : 'Süzgeçleri gevşet ya da tarih aralığını genişlet.'}</>}
+                  ? 'Loading…'
+                  : <><strong>{mine ? 'No signals you took' : 'No signals match the filters'}</strong>
+                      {mine ? 'Signals marked with the “Took it” button in Telegram appear here.' : 'Loosen the filters or widen the date range.'}</>}
               </td></tr>
             )}
             {rows.map(s => <Row key={s.id} s={s} selected={s.id === selectedId} onSelect={onSelect} />)}
@@ -153,7 +153,7 @@ export function SignalTable({ rows, selectedId, onSelect, loading, failed, onMor
         </table>
         {f.hasMore && (
           <div className="sg-more">
-            <button type="button" className="btn" disabled={loading} onClick={onMore}>{loading ? 'Yükleniyor…' : 'Daha fazla yükle'}</button>
+            <button type="button" className="btn" disabled={loading} onClick={onMore}>{loading ? 'Loading…' : 'Load more'}</button>
           </div>
         )}
       </div>

@@ -10,7 +10,7 @@ function decimals(x: number): number {
   return i < 0 ? 0 : s.length - i - 1
 }
 
-/** max(tickSz, round(sessionOpen·pct / tickSz)·tickSz), tickSz ondalığına yuvarlanır. */
+/** max(tickSz, round(sessionOpen·pct / tickSz)·tickSz), rounded to tickSz decimals. */
 export function rowSizeFor(sessionOpen: number, tickSz: number, pct = 0.0002): number {
   const raw = Math.round((sessionOpen * pct) / tickSz) * tickSz
   const clean = Number(raw.toFixed(decimals(tickSz)))
@@ -79,7 +79,7 @@ export function buildProfile(candles: Candle[], rowSize: number): Profile | null
   }
 }
 
-/** 1 sn mumlarından profil: her saniyenin hacmi tek fiyata (VWAP = volQuote/volCoin) konur. */
+/** Profile from 1 s candles: each second's volume goes at a single price (VWAP = volQuote/volCoin). */
 export function profileFromSeconds(seconds: Candle[], rowSize: number): Profile | null {
   const pts = seconds.filter(k => k.volCoin > 0).map(k => {
     const p = k.volQuote / k.volCoin

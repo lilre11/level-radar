@@ -1,6 +1,6 @@
-// Kullanım: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--set bufferAtr=0.5,timeframes=1m/5m/15m] [--control-shift 0.01] [--all]
-// DB_PATH kaynağını SALT OKUNUR açar; geçmiş 1m mumları sırayla gerçek seviye/sinyal/sonuç motorlarından
-// geçirir (ayrı bellek DB'sinde, Telegram yok) ve üretilecek sinyalleri ve sonuçlarını listeler.
+// Usage: npm run replay:signals -- --days 14 [--warm-days 400] [--end-days-ago 0] [--set bufferAtr=0.5,timeframes=1m/5m/15m] [--control-shift 0.01] [--all]
+// Opens the DB_PATH source READ-ONLY; runs historical 1m candles in order through the real level/signal/outcome
+// engines (in a separate in-memory DB, no Telegram) and lists the signals that would be produced and their outcomes.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
 import { appendFileSync, mkdirSync, readFileSync } from 'node:fs'
@@ -32,24 +32,25 @@ import type { Reason, Signal, SignalTf } from '../src/shared/signals.ts'
 import type { LevelAlert } from '../src/shared/alerts.ts'
 
 export interface ReplayOptions {
-  /** Salt okunur kullanılır; asla yazılmaz. */
+  /** Used read-only; never written. */
   sourceDb: DatabaseSync
   symbols: InstrumentInfo[]
-  /** Yeniden oynatılacak [fromTs, toTs) aralığı (dakikaya hizalı). */
+  /** The [fromTs, toTs) range to replay (minute-aligned). */
   fromTs: number
   toTs: number
-  /** fromTs'den önceki bu kadar günün geçmişi ısınma için kopyalanır. */
+  /** This many days of history before fromTs are copied for warm-up. */
   warmDays: number
-  /** Yalnızca TP1 ile SL'nin aynı 1m mumda olduğu dakikalarda 1 sn mumları için; yoksa o dakikalar 'ambiguous'. */
+  /** Only for 1 s candles in minutes where TP1 and SL fall in the same 1m candle; without it those minutes are 'ambiguous'. */
   rest?: OkxRest
-  /** Kaynaktaki `signalSettings` üzerine yalnızca geçici DB'de yazılır (ayar denemesi); kaynak değişmez. */
+  /** Written over the source's `signalSettings` only in the temporary DB (settings trial); the source is unchanged. */
   signalOverrides?: Partial<SignalSettings>
-  /** Kontrol denemesi: her seviyenin fiyatı (1 + controlShift) ile çarpılır (bkz. snapshotAt); yoksa 0. */
+  /** Control trial: every level's price is multiplied by (1 + controlShift) (see snapshotAt); 0 if absent. */
   controlShift?: number
   /**
-   * Alarm kipi (S12 §2.3(a) kod denkliği kaynağı): SignalEngine/OutcomeTracker yerine AlertEngine dinler (levelShift =
-   * controlShift). Mühür için kaynaktan yalnızca candles_1m ve candles_1h okunur: settings, levels_manual, seri tabloları ve
-   * 1 sn profiller kopyalanmaz; yalnızca deep1h:ready:<sembol> = true yazılır (DEFAULT_LEVEL_SETTINGS, manuel seviye yok).
+   * Alert mode (source of the S12 §2.3(a) code equivalence): AlertEngine listens instead of SignalEngine/OutcomeTracker
+   * (levelShift = controlShift). For the seal, only candles_1m and candles_1h are read from the source: settings,
+   * levels_manual, series tables and 1 s profiles are not copied; only deep1h:ready:<symbol> = true is written
+   * (DEFAULT_LEVEL_SETTINGS, no manual levels).
    */
   alerts?: boolean
 }
@@ -57,19 +58,19 @@ export interface ReplayOptions {
 const WARM_CHUNK_MS = 30 * DAY
 
 /**
- * Replay'de levels:update yükü kimse tarafından okunmaz (SSE yok); recompute yalnızca bu yükü ve get() önbelleğini üretir
- * ve compute() yan etkisizdir (yalnızca okur). SignalEngine yalnızca settings(), trackerFor ve deepFor kullanır; bu
- * yüzden recompute'u atlamak sinyalleri değiştirmez. 'candle1m:stored' kancasındaki yan etkiler (ensureProfiles,
- * deep.onCandle, tracker.onStored) recompute'tan önce çalışır ve aynen sürer. Her mumda iki sembol için tüm seviyeleri
- * yeniden hesaplamak replay süresinin büyük kısmıydı.
+ * In replay nobody reads the levels:update payload (no SSE); recompute only produces this payload and the get() cache,
+ * and compute() has no side effects (it only reads). SignalEngine uses only settings(), trackerFor and deepFor; so
+ * skipping recompute does not change the signals. The side effects in the 'candle1m:stored' hook (ensureProfiles,
+ * deep.onCandle, tracker.onStored) run before recompute and continue unchanged. Recomputing all levels for both symbols
+ * on every candle used to be most of the replay time.
  */
 export class ReplayLevelEngine extends LevelEngine {
   recompute(): void {}
 }
 
-const noRest = { get: async () => { throw new Error('REST istemcisi verilmedi') } } as unknown as OkxRest
+const noRest = { get: async () => { throw new Error('no REST client was provided') } } as unknown as OkxRest
 
-/** Zaman serisi tablolarında zaman sütunu; satırlar [from, to) için kopyalanır (sorgular kapanışa kadar baktığı için ileri bakış yok). */
+/** Time column in time-series tables; rows are copied for [from, to) (queries look only up to the close, so there is no look-ahead). */
 const SERIES: Array<[table: string, where: string]> = [
   ['oi', 'ts >= ? AND ts < ?'],
   ['funding', 'ts >= ? AND ts < ?'],
@@ -95,9 +96,9 @@ function copyRows(src: DatabaseSync, dst: DatabaseSync, table: string, where: st
 }
 
 /**
- * Kaynaktaki 1 sn günlük profilleri (session 'D', source '1s') kopyalar ve touched_at'i siler: kaynaktaki değer replay
- * zamanından sonrasını bilir; replay onu kendi mumlarından yeniden kurar (init'te ensureProfiles, sonra onStored).
- * Kaynakta source sütunu yoksa (Task 18 öncesi DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
+ * Copies the 1 s daily profiles in the source (session 'D', source '1s') and clears touched_at: the value in the source
+ * knows what comes after replay time; replay rebuilds it from its own candles (ensureProfiles at init, then onStored).
+ * If the source has no source column (a DB from before Task 18), nothing is copied. Returns the number of rows copied.
  */
 export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): number {
   if (!src.prepare("SELECT 1 FROM pragma_table_info('profiles') WHERE name = 'source'").get()) return 0
@@ -107,18 +108,18 @@ export function copySecondsProfiles(src: DatabaseSync, dst: DatabaseSync): numbe
 }
 
 /**
- * Kaynaktaki gerçek 1H mumlardan ts >= fromTs ve kapanışı (ts + HOUR) beforeTs'yi geçmeyenleri kopyalar; yalnızca kapanmış
- * saatler, ileri bakış yok. Kaynağın sentetik satırları kopyalanmaz: boşluktan sonraki mumun açılışını (henüz kapanmamış
- * olabilir) taşırlar. Boşluklar kopyadan sonra geçici DB'de o ana dek bilinen mumlardan doldurulur. Kaynakta candles_1h
- * tablosu yoksa (eski DB) hiçbir şey kopyalanmaz. Kopyalanan satır sayısını döner.
+ * Copies the real 1H candles in the source with ts >= fromTs whose close (ts + HOUR) does not pass beforeTs; closed
+ * hours only, no look-ahead. The source's synthetic rows are not copied: they carry the open of the candle after a gap
+ * (which may not have closed yet). Gaps are filled after the copy in the temporary DB from the candles known up to that
+ * moment. If the source has no candles_1h table (old DB), nothing is copied. Returns the number of rows copied.
  */
 export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: number, beforeTs: number): number {
   if (!src.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'candles_1h'").get()) return 0
   const symbols = src.prepare('SELECT DISTINCT symbol FROM candles_1h').all() as unknown as Array<{ symbol: string }>
   let n = 0
   for (const { symbol } of symbols) {
-    // Sembol başına kopyalanır ve yalnızca yeni satırların bıraktığı boşluk doldurulur: önceki çağrılardan kalan her boşluk
-    // o çağrıda zaten dolmuştu; yeni boşluk ya dst'nin son satırı ile yeni ilk satır arasında ya da yeni satırların içindedir.
+    // Copied per symbol, and only the gap left by the new rows is filled: every gap left from earlier calls was already
+    // filled in that call; a new gap is either between dst's last row and the new first row or inside the new rows.
     const prev = (dst.prepare('SELECT MAX(ts) AS ts FROM candles_1h WHERE symbol = ?').get(symbol) as { ts: number | null }).ts
     const copied = copyRows(src, dst, 'candles_1h', 'symbol = ? AND ts >= ? AND ts + ? <= ? AND synthetic = 0', [symbol, fromTs, HOUR, beforeTs])
     if (copied === 0) continue
@@ -130,18 +131,19 @@ export function copyHourlyCandles(src: DatabaseSync, dst: DatabaseSync, fromTs: 
 }
 
 /**
- * Kaynaktan ham veriyi kopyalar: ısınma mumları, oi/funding/likidasyon/boşluk satırları, ayarlar ve manuel seviyeler.
- * Profillerden yalnızca kayıtlı 1 sn günlük profiller kopyalanır (canlıyla aynı değerler; touched_at silinir, bkz.
- * copySecondsProfiles); kalanını canlı açılıştaki gibi LevelEngine.init() geçici DB'deki mumlardan 1m ile kurar.
- * İleri bakış yok: sinyal yolu yalnızca ts'den önce bitmiş oturumları (npocLevelsAt) ve biten günün VA'sını okur;
- * gelecekteki günlerin satırları yalnızca levels:update yüküne (npocLevels) girebilirdi; replay o yükü hiç hesaplamaz
- * (ReplayLevelEngine) ve yük sinyal üretmezdi zaten.
- * Bilinen fark: canlıda gün kapanışından ~6 dk sonrasına kadar 1m profil kullanılır; replay 1 sn'yi kapanıştan itibaren kullanır.
- * Derin seviyeler (1H): profil ve uçlar kopyalanmaz, geçici DB'deki 1H mumlardan LevelEngine kurar. Başta yalnızca fromTs'den
- * önce kapanmış saatler kopyalanır; replay saati her yeni saate geçtiğinde (canlı HourlySync gibi) o ana dek kapanmış saatler
- * eklenip derin seviyeler yeniden kurulur: pencere içinde kapanan ay/yıllar kurulur, gelecek hiç görünmez. Kaynağın
- * "denetlendi" işareti (deepCheckedKey) gelecekten haber taşıdığı için silinir; dokunuşlar geçici DB'deki 1H+1m mumlardan gelir.
- * Replay mumları geçici DB'ye tek tek yazılır; böylece "bu andan sonraki mum" sorguları hiç görünmez.
+ * Copies raw data from the source: warm-up candles, oi/funding/liquidation/gap rows, settings and manual levels.
+ * Of the profiles, only the stored 1 s daily profiles are copied (same values as live; touched_at is cleared, see
+ * copySecondsProfiles); the rest is built from 1m by LevelEngine.init() from the candles in the temporary DB, as at a live start.
+ * No look-ahead: the signal path reads only sessions that ended before ts (npocLevelsAt) and the VA of the day that ended;
+ * rows of future days could only enter the levels:update payload (npocLevels); replay never computes that payload
+ * (ReplayLevelEngine) and the payload would not produce signals anyway.
+ * Known difference: live uses the 1m profile until ~6 min after the day close; replay uses 1 s from the close.
+ * Deep levels (1H): profiles and extremes are not copied; LevelEngine builds them from the 1H candles in the temporary DB.
+ * Initially only hours closed before fromTs are copied; each time replay moves into a new hour (like live HourlySync) the
+ * hours closed up to that moment are added and the deep levels are rebuilt: months/years that close inside the window are
+ * built, the future is never seen. The source's "checked" mark (deepCheckedKey) is deleted because it carries news from the
+ * future; touches come from the 1H+1m candles in the temporary DB.
+ * Replay candles are written to the temporary DB one by one; so "the candle after this moment" queries never see anything.
  */
 export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal[]; profiles1s: number; paramSettings: string[]; alerts?: LevelAlert[] }> {
   const db = openDb(':memory:')
@@ -159,11 +161,11 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
       copyRows(o.sourceDb, db, 'settings', '', [])
       if (o.signalOverrides) kvSet(db, 'signalSettings', { ...kvGet<Partial<SignalSettings>>(db, 'signalSettings'), ...o.signalOverrides })
       for (const { instId } of o.symbols) db.prepare('DELETE FROM settings WHERE key = ?').run(deepCheckedKey(instId))
-      copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // pencere sonundan sonra eklenenler ileri bakış olur
+      copyRows(o.sourceDb, db, 'levels_manual', 'created_at < ?', [o.toTs]) // those added after the window end would be look-ahead
       for (const [table, where] of SERIES) copyRows(o.sourceDb, db, table, where, [warmFrom, o.toTs])
-      profiles1s = copySecondsProfiles(o.sourceDb, db) // levels.init()'ten önce: ensureProfiles bu satırları ezmez
+      profiles1s = copySecondsProfiles(o.sourceDb, db) // before levels.init(): ensureProfiles does not overwrite these rows
     }
-    let hourlyCopied = o.fromTs - (o.fromTs % HOUR) // 1H mumlar bu saat başına kadar kopyalı (fromTs saat ortasındaysa içinde bulunulan saat hariç)
+    let hourlyCopied = o.fromTs - (o.fromTs % HOUR) // 1H candles are copied up to this hour start (excluding the current hour if fromTs is mid-hour)
     copyHourlyCandles(o.sourceDb, db, 0, o.fromTs)
 
     let now = o.fromTs
@@ -172,8 +174,8 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     const engine = o.alerts ? null : new SignalEngine({ db, bus, instruments: o.symbols, levels, now: () => now, levelShift: o.controlShift })
     const alertEngine = o.alerts ? new AlertEngine({ db, bus, instruments: o.symbols, levels, levelShift: o.controlShift }) : null
     const outcome = new OutcomeTracker({ db, bus, rest: o.rest ?? noRest })
-    levels.init() // canlı açılışla aynı: profiller + ilk seviye hesabı
-    levels.start() // seviye motoru sinyal/alarm motorundan önce dinler
+    levels.init() // same as a live start: profiles + first level computation
+    levels.start() // the level engine listens before the signal/alert engine
     engine?.warmUp()
     engine?.start()
     alertEngine?.start()
@@ -182,13 +184,13 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     for (const { instId } of o.symbols) {
       for (const candle of getCandles(o.sourceDb, instId, o.fromTs, o.toTs)) feed.push({ symbol: instId, candle })
     }
-    feed.sort((a, b) => a.candle.ts - b.candle.ts) // kararlı: aynı dakikada sembol sırası korunur
+    feed.sort((a, b) => a.candle.ts - b.candle.ts) // stable: the symbol order within the same minute is preserved
 
     for (let i = 0; i < feed.length;) {
       const ts = feed[i]!.candle.ts
-      now = ts + MIN // motor "kapanıştan 60 sn içinde işlendi" kontrolünü geçsin
+      now = ts + MIN // so the engine passes the "processed within 60 s of the close" check
       const hourStart = ts - (ts % HOUR)
-      if (hourStart > hourlyCopied) { // yeni saat: kapanan saatler gelir (mum boşluğu olsa da atlanmaz), derin seviyeler yeniden kurulur
+      if (hourStart > hourlyCopied) { // new hour: the closed hours come in (not skipped even if there is a candle gap), deep levels are rebuilt
         copyHourlyCandles(o.sourceDb, db, hourlyCopied, hourStart)
         hourlyCopied = hourStart
         for (const { instId } of o.symbols) levels.refreshDeep(instId)
@@ -203,11 +205,13 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
     alertEngine?.stop()
     levels.stop()
     if (o.alerts) return { signals: [], profiles1s, paramSettings: [], alerts: listAlerts(db, { limit: 100_000_000 }).reverse() }
-    // Sonuçlar yalnızca mumlardan türetilir ve sinyal kararları sonuç durumuna bakmaz (tekrar kuralı yalnızca `sent`
-    // satırlarını okur): her dakika çözmek yerine tüm mumlar yazıldıktan sonra tek geçişte çözülür (aynı sonuç, çok daha hızlı).
+    // Outcomes are derived from candles only and signal decisions do not look at outcome state (the dedup rule reads only
+    // `sent` rows): instead of resolving every minute, all are resolved in one pass after all candles are written (same
+    // result, much faster).
     await outcome.resolveAll()
-    // Geçici DB yalnızca replay sırasında açılan ayar sürümlerini içerir (kaynaktan param_versions kopyalanmaz). Hiç aday
-    // çıkmasa da etkin ayarlar bir kez yazılır: deneme kaydındaki paramHash ayarları her zaman yansıtsın.
+    // The temporary DB contains only the setting versions opened during replay (param_versions is not copied from the
+    // source). Even if no candidate appears, the effective settings are written once: so the paramHash in the trial
+    // record always reflects the settings.
     currentParamVersion(db, levels.settings(), loadSignalSettings(db), now)
     const paramSettings = (db.prepare('SELECT settings FROM param_versions').all() as Array<{ settings: string }>).map(r => r.settings)
     return { signals: listSignals(db, { limit: 1_000_000 }).reverse(), profiles1s, paramSettings }
@@ -216,7 +220,7 @@ export async function replaySignals(o: ReplayOptions): Promise<{ signals: Signal
   }
 }
 
-// ---- Komut satırı ----
+// ---- Command line ----
 
 const TR_OFFSET = 3 * HOUR
 const tr = (ts: number) => new Date(ts + TR_OFFSET).toISOString().slice(0, 16).replace('T', ' ')
@@ -228,91 +232,92 @@ const counts = (xs: string[]) => {
 const avg = (xs: number[]) => (xs.length ? (xs.reduce((a, b) => a + b, 0) / xs.length).toFixed(3) : '-')
 
 const NUMERIC_SIGNAL_KEYS = Object.entries(DEFAULT_SIGNAL_SETTINGS).filter(([, v]) => typeof v === 'number').map(([k]) => k)
-/** Varsayılanı dizi olan ayarlar ve her birinin izin verilen öğeleri. */
+/** Settings whose default is an array, and the allowed items of each. */
 const LIST_SIGNAL_KEYS: Record<string, readonly string[]> = {
   timeframes: SIGNAL_TFS, crtTimeframes: SIGNAL_TFS, triggers: TRIGGERS,
 }
 
-/** Liste değeri: '/' ile ayrılmış öğeler (örn. 1m/5m/15m); boş değer boş liste. Bilinmeyen, boş ve tekrarlanan öğe hata verir. */
+/** List value: items separated by '/' (e.g. 1m/5m/15m); an empty value is an empty list. An unknown, empty or repeated item is an error. */
 function parseListValue(key: string, val: string): string[] {
   if (val === '') return []
   const allowed = LIST_SIGNAL_KEYS[key]!
   const items = val.split('/').map(x => x.trim())
   for (const [i, item] of items.entries()) {
-    if (item === '') throw new Error(`--set: "${key}" için boş öğe var (öğeleri / ile ayır, örn. ${allowed.slice(0, 2).join('/')}): "${val}"`)
-    if (!allowed.includes(item)) throw new Error(`--set: "${key}" için bilinmeyen öğe "${item}" (geçerli: ${allowed.join(', ')})`)
-    if (items.indexOf(item) !== i) throw new Error(`--set: "${key}" için "${item}" birden fazla kez verildi`)
+    if (item === '') throw new Error(`--set: empty item for "${key}" (separate items with /, e.g. ${allowed.slice(0, 2).join('/')}): "${val}"`)
+    if (!allowed.includes(item)) throw new Error(`--set: in "${key}": unknown item "${item}" (valid: ${allowed.join(', ')})`)
+    if (items.indexOf(item) !== i) throw new Error(`--set: in "${key}": "${item}" was given more than once`)
   }
   return items
 }
 
 /**
- * `--set` değeri: virgülle ayrılmış anahtar=değer çiftleri. Sayısal ayarlar sayı alır; liste ayarları (timeframes,
- * crtTimeframes, triggers) '/' ile ayrılmış öğeler alır (örn. timeframes=1m/5m/15m/1h/4h; boş değer = boş liste).
+ * `--set` value: comma-separated key=value pairs. Numeric settings take a number; list settings (timeframes,
+ * crtTimeframes, triggers) take '/'-separated items (e.g. timeframes=1m/5m/15m/1h/4h; empty value = empty list).
  */
 export function parseSetArg(raw: string): Partial<SignalSettings> {
   const out: Record<string, number | string[]> = {}
   for (const part of raw.split(',')) {
     const p = part.trim()
-    if (p === '') throw new Error(`--set: boş parça var (biçim: anahtar=değer,anahtar=değer): "${raw}"`)
+    if (p === '') throw new Error(`--set: empty part (format: key=value,key=value): "${raw}"`)
     const eq = p.indexOf('=')
     const key = (eq < 0 ? p : p.slice(0, eq)).trim()
     const val = eq < 0 ? '' : p.slice(eq + 1).trim()
-    if (eq < 0) throw new Error(`--set: "${p}" anahtar=değer biçiminde olmalı`)
+    if (eq < 0) throw new Error(`--set: "${p}" must be in key=value form`)
     const isList = Object.hasOwn(LIST_SIGNAL_KEYS, key)
-    if (!isList && !NUMERIC_SIGNAL_KEYS.includes(key)) throw new Error(`--set: bilinmeyen ayar "${key}" (geçerli: ${[...NUMERIC_SIGNAL_KEYS, ...Object.keys(LIST_SIGNAL_KEYS)].join(', ')})`)
-    if (Object.hasOwn(out, key)) throw new Error(`--set: "${key}" birden fazla kez verildi`)
+    if (!isList && !NUMERIC_SIGNAL_KEYS.includes(key)) throw new Error(`--set: unknown setting "${key}" (valid: ${[...NUMERIC_SIGNAL_KEYS, ...Object.keys(LIST_SIGNAL_KEYS)].join(', ')})`)
+    if (Object.hasOwn(out, key)) throw new Error(`--set: "${key}" was given more than once`)
     if (isList) {
       out[key] = parseListValue(key, val)
       continue
     }
     const v = val === '' ? NaN : Number(val)
-    if (!Number.isFinite(v)) throw new Error(`--set: "${key}" için değer sonlu bir sayı olmalı: "${val}"`)
+    if (!Number.isFinite(v)) throw new Error(`--set: the value for "${key}" must be a finite number: "${val}"`)
     out[key] = v
   }
   return out as Partial<SignalSettings>
 }
 
-/** `--set` bayrağının değeri; verilmemişse undefined. Bayrak yalnızca bir kez verilebilir. */
+/** Value of the `--set` flag; undefined if absent. The flag can be given only once. */
 function setArg(args: string[]): Partial<SignalSettings> | undefined {
   const i = args.indexOf('--set')
   if (i < 0) return undefined
-  if (args.indexOf('--set', i + 1) >= 0) throw new Error('--set yalnızca bir kez verilebilir (birden çok ayarı virgülle ayır)')
+  if (args.indexOf('--set', i + 1) >= 0) throw new Error('--set can be given only once (separate multiple settings with commas)')
   const raw = args[i + 1]
-  if (raw === undefined) throw new Error('--set bir değer ister (örn. --set bufferAtr=0.5,timeframes=1m/5m/15m)')
+  if (raw === undefined) throw new Error('--set needs a value (e.g. --set bufferAtr=0.5,timeframes=1m/5m/15m)')
   return parseSetArg(raw)
 }
 
-/** `allowZero` yalnızca 0'ın anlamlı olduğu bayraklar için (--end-days-ago); diğerleri pozitif ister. */
+/** `allowZero` only for flags where 0 is meaningful (--end-days-ago); the others require a positive number. */
 function numArg(args: string[], name: string, fallback: number, allowZero = false): number {
   const i = args.indexOf(name)
   if (i < 0) return fallback
   const raw = args[i + 1]
   const v = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
-  if (!Number.isFinite(v) || (allowZero ? v < 0 : v <= 0)) throw new Error(`${name} ${allowZero ? 'negatif olmayan' : 'pozitif'} bir sayı olmalı`)
+  if (!Number.isFinite(v) || (allowZero ? v < 0 : v <= 0)) throw new Error(`${name} must be a ${allowZero ? 'non-negative' : 'positive'} number`)
   return v
 }
 
-/** `--control-shift f`: kontrol denemesinde seviyelerin göreli kayması; sonlu ve |f| <= 0,2; verilmemişse 0. */
+/** `--control-shift f`: relative shift of the levels in a control trial; finite and |f| <= 0.2; 0 if absent. */
 export function controlShiftArg(args: string[]): number {
   const i = args.indexOf('--control-shift')
   if (i < 0) return 0
-  if (args.indexOf('--control-shift', i + 1) >= 0) throw new Error('--control-shift yalnızca bir kez verilebilir')
+  if (args.indexOf('--control-shift', i + 1) >= 0) throw new Error('--control-shift can be given only once')
   const raw = args[i + 1]
   const v = raw === undefined || raw.trim() === '' ? NaN : Number(raw)
-  if (!Number.isFinite(v) || Math.abs(v) > 0.2) throw new Error('--control-shift sonlu bir sayı olmalı ve |f| <= 0.2 (örn. --control-shift 0.01)')
+  if (!Number.isFinite(v) || Math.abs(v) > 0.2) throw new Error('--control-shift must be a finite number with |f| <= 0.2 (e.g. --control-shift 0.01)')
   return v
 }
 
 /**
- * Yeniden oynatılacak pencere: toTs = en erken son mumun kapanışı − endDaysAgo gün (dakikaya aşağı hizalı),
- * fromTs = toTs − days, en geç ortak ilk mumdan. Son endDaysAgo gün dışarıda kalır (ayar denemesi için "kör" son dilim).
+ * Window to replay: toTs = close of the earliest last candle − endDaysAgo days (floored to the minute),
+ * fromTs = toTs − days, no earlier than the first common candle. The last endDaysAgo days are left out (a "blind" final
+ * slice for settings trials).
  */
 export function replayWindow(o: { lasts: number[]; firsts: number[]; days: number; endDaysAgo: number }): { fromTs: number; toTs: number; coveredDays: number } {
   const rawTo = Math.min(...o.lasts) + MIN - o.endDaysAgo * DAY
   const toTs = Math.floor(rawTo / MIN) * MIN
   const fromTs = Math.max(toTs - o.days * DAY, Math.max(...o.firsts))
-  if (toTs <= fromTs) throw new Error(`pencere boş: bitiş ${tr(toTs)} TSİ ilk ortak mumdan (${tr(fromTs)}) önce; --end-days-ago değerini küçült`)
+  if (toTs <= fromTs) throw new Error(`empty window: end ${tr(toTs)} TRT is before the first common candle (${tr(fromTs)}); reduce --end-days-ago`)
   return { fromTs, toTs, coveredDays: (toTs - fromTs) / DAY }
 }
 
@@ -330,7 +335,7 @@ export interface ReportStats {
 
 const BOOT_RESAMPLES = 2000
 
-/** Küçük, tohumlu PRNG: aynı girdi her zaman aynı güven aralığını verir. */
+/** Small seeded PRNG: the same input always gives the same confidence interval. */
 function mulberry32(seed: number): () => number {
   let a = seed >>> 0
   return () => {
@@ -344,7 +349,7 @@ function mulberry32(seed: number): () => number {
 
 const mean = (xs: number[]) => xs.reduce((a, b) => a + b, 0) / xs.length
 
-/** Net R ortalaması için %95 bootstrap aralığı (2000 yeniden örnekleme, yüzdelik 2,5 / 97,5). */
+/** 95% bootstrap interval for the mean net R (2000 resamples, percentiles 2.5 / 97.5). */
 function bootstrapCi95(xs: number[]): [number, number] {
   const rnd = mulberry32(1)
   const means: number[] = []
@@ -358,8 +363,8 @@ function bootstrapCi95(xs: number[]): [number, number] {
 }
 
 /**
- * Sonucun ne kadar sağlam olduğunu gösteren istatistikler; "ortalama R" satırıyla aynı küme: gönderilmiş ve
- * rNet'i çözülmüş sinyaller. breakEvenFeePct: işlem başına tek yön ücret % değeri f için ortalama(rGross − 2·f/100·giriş/|giriş−SL|) = 0.
+ * Statistics showing how robust the result is; the same set as the "average R" line: sent signals with a resolved
+ * rNet. breakEvenFeePct: the one-way per-trade fee % value f for which mean(rGross − 2·f/100·entry/|entry−SL|) = 0.
  */
 export function reportStats(signals: Signal[]): ReportStats {
   const set = signals.filter(s => s.sent && s.rNet !== null)
@@ -373,7 +378,7 @@ export function reportStats(signals: Signal[]): ReportStats {
   const avgLoss = losses.length ? mean(losses) : null
   const totalNet = nets.reduce((a, b) => a + b, 0)
   const grossMean = mean(set.map(s => s.rGross!))
-  const feeUnit = mean(set.map(s => (2 * s.entry) / (100 * Math.abs(s.entry - s.sl)))) // %1 ücretin R maliyeti
+  const feeUnit = mean(set.map(s => (2 * s.entry) / (100 * Math.abs(s.entry - s.sl)))) // R cost of a 1% fee
   return {
     n, winRate, avgWin, avgLoss,
     expectancy: winRate * (avgWin ?? 0) + (1 - winRate) * (avgLoss ?? 0),
@@ -395,14 +400,14 @@ export interface ReasonRow {
 }
 
 /**
- * Tüm adayları (gönderilen ve gönderilmeyen) elenme nedenine göre gruplar; her aday bir kez, ilk nedeniyle sayılır.
- * Anahtar: gönderilenler 'gönderildi', diğerleri primaryState ?? reasons[0] ?? 'bilinmiyor'. Sıra: 'gönderildi' önce, sonra n azalan, eşitlikte anahtar.
- * Çözülen = rNet'i dolu olanlar; no_target / data_gap adayları hiç çözülmez.
+ * Groups all candidates (sent and unsent) by rejection reason; each candidate is counted once, by its first reason.
+ * Key: 'sent' for sent ones, otherwise primaryState ?? reasons[0] ?? 'unknown'. Order: 'sent' first, then n descending,
+ * ties by key. Resolved = those with rNet filled; no_target / data_gap candidates are never resolved.
  */
 export function reasonBreakdown(signals: Signal[]): ReasonRow[] {
   const groups = new Map<string, Signal[]>()
   for (const s of signals) {
-    const key = s.sent ? 'gönderildi' : (s.primaryState ?? s.reasons[0] ?? 'bilinmiyor')
+    const key = s.sent ? 'sent' : (s.primaryState ?? s.reasons[0] ?? 'unknown')
     const g = groups.get(key)
     if (g) g.push(s)
     else groups.set(key, [s])
@@ -420,11 +425,11 @@ export function reasonBreakdown(signals: Signal[]): ReasonRow[] {
       ci95: res.length < 2 ? null : bootstrapCi95(nets),
     }
   })
-  const rank = (r: ReasonRow) => (r.key === 'gönderildi' ? 0 : 1)
+  const rank = (r: ReasonRow) => (r.key === 'sent' ? 0 : 1)
   return rows.sort((a, b) => rank(a) - rank(b) || b.n - a.n || (a.key < b.key ? -1 : a.key > b.key ? 1 : 0))
 }
 
-/** Bir grubun çözülmüş adayları (rNet dolu) için ortak özet. */
+/** Common summary for a group's resolved candidates (rNet filled). */
 export interface GroupStats {
   n: number
   tp1Rate: number | null
@@ -448,7 +453,7 @@ function groupStats(resolved: Signal[]): GroupStats {
 
 export interface TfRow { tf: SignalTf; all: GroupStats; sent: GroupStats }
 
-/** Sinyal zaman dilimine göre: çözülmüş tüm adaylar ve yalnızca gönderilenler. Çözülmüş adayı olmayan TF atlanır; sıra 1m → 4h. */
+/** By signal timeframe: all resolved candidates and sent ones only. A TF with no resolved candidate is skipped; order 1m → 4h. */
 export function tfBreakdown(signals: Signal[]): TfRow[] {
   const resolved = signals.filter(s => s.rNet !== null)
   return SIGNAL_TFS
@@ -459,10 +464,10 @@ export function tfBreakdown(signals: Signal[]): TfRow[] {
     .filter(r => r.all.n > 0)
 }
 
-/** TP1'e planlanan net R (motorun minR filtresindeki değerle aynı: netR(rMultiple(...tp1), giriş, SL, ücret)). */
+/** Net R planned to TP1 (same as the value in the engine's minR filter: netR(rMultiple(...tp1), entry, SL, fee)). */
 const plannedNetR = (s: Signal, feePct: number): number => netR(rMultiple(s.direction, s.entry, s.sl, s.tp1), s.entry, s.sl, feePct)
 
-/** Alt sınır dahil, üst sınır hariç; null = açık uç. Karşılaştırma motorun minR süzgecindeki gte ile aynı kayan nokta payını kullanır. */
+/** Lower bound inclusive, upper bound exclusive; null = open end. The comparison uses the same floating-point tolerance as gte in the engine's minR filter. */
 const PLANNED_R_BUCKETS: Array<{ label: string; lo: number | null; hi: number | null }> = [
   { label: '<0.5', lo: null, hi: 0.5 },
   { label: '0.5-1', lo: 0.5, hi: 1 },
@@ -475,8 +480,8 @@ const PLANNED_R_BUCKETS: Array<{ label: string; lo: number | null; hi: number | 
 export interface PlannedRRow extends GroupStats { label: string }
 
 /**
- * Çözülmüş tüm adayları (gönderilen/gönderilmeyen) TP1'e planlanan net R aralığına göre gruplar; boş aralıklar da satır olur.
- * Riski 0 olan (planlanan R'si sonlu olmayan) adaylar atlanır.
+ * Groups all resolved candidates (sent/unsent) by the net R range planned to TP1; empty ranges also become rows.
+ * Candidates with zero risk (non-finite planned R) are skipped.
  */
 export function plannedRBreakdown(signals: Signal[], feePct: number): PlannedRRow[] {
   const planned = signals.filter(s => s.rNet !== null).map(s => ({ s, r: plannedNetR(s, feePct) })).filter(x => Number.isFinite(x.r))
@@ -487,15 +492,16 @@ export function plannedRBreakdown(signals: Signal[], feePct: number): PlannedRRo
 }
 
 export const MIN_R_THRESHOLDS = [0.5, 1.0, 1.5]
-/** minR benzetiminde baştan elenen adaylar: bu nedenlerden biri varsa minR'den bağımsız gönderilemezdi. */
+/** Candidates rejected up front in the minR simulation: with any of these reasons they could not be sent regardless of minR. */
 const MIN_R_SIM_EXCLUDED: Reason[] = ['no_target', 'sl_too_wide', 'data_gap', 'low_score']
 
 export interface MinRRow extends GroupStats { minR: number; perDay: number }
 
 /**
- * YAKLAŞIK minR benzetimi: uygun = çözülmüş ve nedenleri arasında no_target / sl_too_wide / data_gap / low_score olmayan adaylar;
- * benzetimde gönderilen = uygun ve planlanan net R >= eşik. Çakışma ve tekrar (dedup) kuralları yok sayılır: o kurallar
- * gönderilmiş sinyallere bağlı olduğundan farklı eşikte farklı sonuç verirdi; bu yüzden gerçek bir yeniden oynatma değildir.
+ * APPROXIMATE minR simulation: eligible = resolved candidates with none of no_target / sl_too_wide / data_gap / low_score
+ * among their reasons; sent in the simulation = eligible and planned net R >= threshold. Overlap and duplicate (dedup)
+ * rules are ignored: those rules depend on sent signals and would give a different result at a different threshold; so
+ * this is not a real replay.
  */
 export function minRSimulation(signals: Signal[], feePct: number, days: number, thresholds: number[] = MIN_R_THRESHOLDS): MinRRow[] {
   const eligible = signals
@@ -508,7 +514,7 @@ export function minRSimulation(signals: Signal[], feePct: number, days: number, 
   })
 }
 
-// ---- Deneme günlüğü ----
+// ---- Trial log ----
 
 export const TRIALS_PATH_DEFAULT = 'data/logs/replay-trials.jsonl'
 
@@ -526,18 +532,18 @@ export interface TrialEntry {
   avgNet: number | null
   ci95: [number, number] | null
   breakEvenFeePct: number | null
-  /** `--set` ile verilen ayar geçersiz kılmaları; yoksa null. */
+  /** Setting overrides given with `--set`; null if none. */
   overrides: Partial<SignalSettings> | null
-  /** `--control-shift` değeri (kontrol denemesi); yoksa 0. */
+  /** `--control-shift` value (control trial); 0 if absent. */
   controlShift: number
 }
 
-/** Kullanılan ayar sürümü JSON'larının (sıralı, '\n' ile birleşik) sha256'sının ilk 12 hex karakteri. */
+/** First 12 hex characters of the sha256 of the JSONs of the setting versions used (sorted, joined with '\n'). */
 export function paramHashOf(paramSettings: string[]): string {
   return createHash('sha256').update([...paramSettings].sort().join('\n')).digest('hex').slice(0, 12)
 }
 
-/** Günlüğe tek JSON satırı ekler (klasörü açar) ve ekleneni de sayarak aynı paramHash'li / toplam satır sayısını döner. */
+/** Appends a single JSON line to the log (creates the folder) and returns the number of rows with the same paramHash / total rows, counting the appended one too. */
 export function appendTrial(path: string, entry: TrialEntry): { sameParams: number; total: number } {
   mkdirSync(dirname(path), { recursive: true })
   appendFileSync(path, `${JSON.stringify(entry)}\n`)
@@ -548,7 +554,7 @@ export function appendTrial(path: string, entry: TrialEntry): { sameParams: numb
     total++
     try {
       if ((JSON.parse(line) as { paramHash?: string }).paramHash === entry.paramHash) sameParams++
-    } catch { /* bozuk satır yalnızca toplamda sayılır */ }
+    } catch { /* a corrupt line is counted only in the total */ }
   }
   return { sameParams, total }
 }
@@ -561,9 +567,9 @@ function gitOut(args: string[]): string | null {
   }
 }
 
-const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3).replace(/^-(0\.0+)$/, '$1')) // kayan nokta artığı '-0.000' basılmasın
+const f3 = (x: number | null) => (x === null ? '-' : x.toFixed(3).replace(/^-(0\.0+)$/, '$1')) // so that floating-point residue does not print '-0.000'
 
-/** Başlık + satırlar; ilk sütun sola, diğerleri sağa hizalı. */
+/** Header + rows; the first column is left-aligned, the others right-aligned. */
 function printTable(header: string[], body: string[][]): void {
   const widths = header.map((h, i) => Math.max(h.length, ...body.map(row => row[i]!.length)))
   const line = (cells: string[]) => cells.map((c, i) => (i === 0 ? c.padEnd(widths[i]!) : c.padStart(widths[i]!))).join('  ')
@@ -578,40 +584,40 @@ const groupCells = (g: GroupStats) => [String(g.n), pctText(g.tp1Rate), f3(g.avg
 export function printReport(signals: Signal[], all: boolean, days: number, feePct: number): void {
   const sent = signals.filter(s => s.sent)
   const unsent = signals.filter(s => !s.sent)
-  console.log('\nzaman (TSİ)       sembol          tf   tetik     yön    giriş      SL         TP1        TP2        puan  gönderildi  durum      netR')
+  console.log('\ntime (TRT)       symbol          tf   trigger   direction entry      SL         TP1        TP2        score sent        state      netR')
   for (const s of all ? signals : sent) {
     console.log([
-      tr(s.ts), s.symbol.padEnd(15), s.tf.padEnd(4), s.trigger.padEnd(9), s.direction.padEnd(6),
+      tr(s.ts), s.symbol.padEnd(15), s.tf.padEnd(4), s.trigger.padEnd(9), s.direction.padEnd(9),
       s.entry.toFixed(2).padEnd(10), s.sl.toFixed(2).padEnd(10), s.tp1.toFixed(2).padEnd(10), (s.tp2?.toFixed(2) ?? '-').padEnd(10),
-      String(Math.round(s.score)).padEnd(5), (s.sent ? 'evet' : (s.primaryState ?? s.reasons[0] ?? '-')).padEnd(11),
+      String(Math.round(s.score)).padEnd(5), (s.sent ? 'yes' : (s.primaryState ?? s.reasons[0] ?? '-')).padEnd(11),
       s.state.padEnd(10), s.rNet === null ? '-' : s.rNet.toFixed(2),
     ].join(' '))
   }
   const resolved = sent.filter(s => s.rNet !== null)
-  console.log(`\nadaylar: ${signals.length}  gönderilen: ${sent.length}  gönderilmeyen: ${unsent.length}  (gönderilen/gün: ${(sent.length / days).toFixed(2)})`)
-  console.log(`gönderilmeyen nedenleri: ${counts(unsent.map(s => s.primaryState ?? s.reasons[0] ?? 'bilinmiyor'))}`)
-  console.log(`gönderilen durum dağılımı: ${counts(sent.map(s => s.state))}`)
-  console.log(`tüm adayların durum dağılımı: ${counts(signals.map(s => s.state))}`)
-  console.log(`gönderilen tetik dağılımı: ${counts(sent.map(s => `${s.tf}/${s.trigger}`))}`)
-  console.log(`ortalama R (gönderilen, çözülmüş ${resolved.length}): brüt ${avg(resolved.map(s => s.rGross!))}  net ${avg(resolved.map(s => s.rNet!))}`)
+  console.log(`\ncandidates: ${signals.length}  sent: ${sent.length}  unsent: ${unsent.length}  (sent/day: ${(sent.length / days).toFixed(2)})`)
+  console.log(`reasons for unsent: ${counts(unsent.map(s => s.primaryState ?? s.reasons[0] ?? 'unknown'))}`)
+  console.log(`state distribution of sent: ${counts(sent.map(s => s.state))}`)
+  console.log(`state distribution of all candidates: ${counts(signals.map(s => s.state))}`)
+  console.log(`trigger distribution of sent: ${counts(sent.map(s => `${s.tf}/${s.trigger}`))}`)
+  console.log(`average R (sent, resolved ${resolved.length}): gross ${avg(resolved.map(s => s.rGross!))}  net ${avg(resolved.map(s => s.rNet!))}`)
   const st = reportStats(signals)
-  console.log(`isabet oranı: ${st.winRate === null ? '-' : `%${(st.winRate * 100).toFixed(1)}`}  ort. kazanç: ${f3(st.avgWin)}R  ort. kayıp: ${f3(st.avgLoss)}R  beklenti: ${f3(st.expectancy)}R`)
-  console.log(`toplam net R: ${f3(st.totalNet)}  en iyi işlem hariç: ${f3(st.totalNetWithoutBest)}`)
-  console.log(`ortalama net R %95 güven aralığı (bootstrap): ${st.ci95 ? `[${st.ci95[0].toFixed(3)}, ${st.ci95[1].toFixed(3)}]` : 'yok (n < 2)'}`)
-  console.log(`başa baş ücret (işlem başına tek yön): ${st.breakEvenFeePct === null ? 'yok (brüt ortalama ≤ 0 ya da riski 0 olan sinyal var)' : `%${st.breakEvenFeePct.toFixed(4)}`}`)
-  console.log('\nelenme nedenine göre sonuçlar (tüm adaylar; her aday bir kez, ilk nedeniyle)')
+  console.log(`hit rate: ${st.winRate === null ? '-' : `${(st.winRate * 100).toFixed(1)}%`}  avg win: ${f3(st.avgWin)}R  avg loss: ${f3(st.avgLoss)}R  expectancy: ${f3(st.expectancy)}R`)
+  console.log(`total net R: ${f3(st.totalNet)}  excluding the best trade: ${f3(st.totalNetWithoutBest)}`)
+  console.log(`average net R 95% confidence interval (bootstrap): ${st.ci95 ? `[${st.ci95[0].toFixed(3)}, ${st.ci95[1].toFixed(3)}]` : 'none (n < 2)'}`)
+  console.log(`breakeven fee (one-way per trade): ${st.breakEvenFeePct === null ? 'none (gross mean ≤ 0 or a signal with zero risk)' : `${st.breakEvenFeePct.toFixed(4)}%`}`)
+  console.log('\noutcomes by rejection reason (all candidates; each candidate once, by its first reason)')
   printTable(
-    ['neden', 'aday', 'çözülen', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık'],
+    ['reason', 'candidates', 'resolved', 'TP1 %', 'avg gross R', 'avg net R', 'net 95% interval'],
     reasonBreakdown(signals).map(r => [r.key, String(r.n), String(r.resolved), pctText(r.tp1Rate), f3(r.avgGross), f3(r.avgNet), ciText(r.ci95)]),
   )
-  console.log('not: no_target ve data_gap adayları hiç çözülmez (çözülemez); çözülen sütunu 0 görünür.')
-  const groupHeader = ['n', 'TP1 %', 'ort. brüt R', 'ort. net R', 'net %95 aralık']
-  console.log('\nsinyal zaman dilimine göre sonuçlar (yalnızca çözülmüş adaylar; "tümü" gönderilen ve gönderilmeyenleri kapsar)')
-  printTable(['tf / küme', ...groupHeader], tfBreakdown(signals).flatMap(r => [[`${r.tf} tümü`, ...groupCells(r.all)], [`${r.tf} gönderilen`, ...groupCells(r.sent)]]))
-  console.log(`\nTP1'e planlanan net R aralığına göre sonuçlar (çözülmüş tüm adaylar; planlanan = ücret %${feePct} taraf başına)`)
-  printTable(['planlanan net R', ...groupHeader], plannedRBreakdown(signals, feePct).map(r => [r.label, ...groupCells(r)]))
-  console.log('\nminR benzetimi (yaklaşık: çakışma ve tekrar kuralları yok sayılır; uygun = çözülmüş ve no_target/sl_too_wide/data_gap/low_score dışı)')
-  printTable(['minR', 'n', 'n/gün', ...groupHeader.slice(1)], minRSimulation(signals, feePct, days).map(r => {
+  console.log('note: no_target and data_gap candidates are never resolved (cannot be); the resolved column shows 0.')
+  const groupHeader = ['n', 'TP1 %', 'avg gross R', 'avg net R', 'net 95% interval']
+  console.log('\noutcomes by signal timeframe (resolved candidates only; "all" covers sent and unsent)')
+  printTable(['tf / group', ...groupHeader], tfBreakdown(signals).flatMap(r => [[`${r.tf} all`, ...groupCells(r.all)], [`${r.tf} sent`, ...groupCells(r.sent)]]))
+  console.log(`\noutcomes by net R planned to TP1 (all resolved candidates; planned = fee ${feePct}% per side)`)
+  printTable(['planned net R', ...groupHeader], plannedRBreakdown(signals, feePct).map(r => [r.label, ...groupCells(r)]))
+  console.log('\nminR simulation (approximate: overlap and duplicate rules are ignored; eligible = resolved and not no_target/sl_too_wide/data_gap/low_score)')
+  printTable(['minR', 'n', 'n/day', ...groupHeader.slice(1)], minRSimulation(signals, feePct, days).map(r => {
     const [n, ...rest] = groupCells(r)
     return [r.minR.toFixed(1), n!, r.perDay.toFixed(2), ...rest]
   }))
@@ -620,8 +626,8 @@ export function printReport(signals: Signal[], all: boolean, days: number, feePc
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   const days = numArg(args, '--days', 14)
-  const warmDays = numArg(args, '--warm-days', 400) // nPOC en çok 365 gün geriye bakar
-  const endDaysAgo = numArg(args, '--end-days-ago', 0, true) // son N gün dışarıda kalır (ayar denemeleri için)
+  const warmDays = numArg(args, '--warm-days', 400) // nPOC looks back at most 365 days
+  const endDaysAgo = numArg(args, '--end-days-ago', 0, true) // the last N days are left out (for settings trials)
   const overrides = setArg(args)
   const controlShift = controlShiftArg(args)
   const dbPath = process.env.DB_PATH ?? 'data/radar.db'
@@ -635,15 +641,15 @@ async function main(): Promise<void> {
     }
     const lasts = symbols.map(s => lastCandleTs(sourceDb, s.instId))
     const firsts = symbols.map(s => firstCandleTs(sourceDb, s.instId))
-    if (lasts.includes(null) || firsts.includes(null)) throw new Error('kaynakta 1m mum yok')
+    if (lasts.includes(null) || firsts.includes(null)) throw new Error('no 1m candles in the source')
     const { fromTs, toTs, coveredDays } = replayWindow({ lasts: lasts as number[], firsts: firsts as number[], days, endDaysAgo })
-    if (coveredDays < days) console.log(`uyarı: ${days} gün istendi, kaynakta ${coveredDays.toFixed(1)} gün var`)
-    console.log(`kaynak: ${dbPath} (salt okunur)  aralık: ${tr(fromTs)} → ${tr(toTs)} TSİ  ısınma: ${warmDays} gün${endDaysAgo > 0 ? `  son ${endDaysAgo} gün hariç` : ''}${overrides ? `  ayar: ${Object.entries(overrides).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`).join(' ')}` : ''}${controlShift !== 0 ? `  KONTROL: seviyeler ×${(1 + controlShift).toFixed(4)} kaydırıldı` : ''}`)
+    if (coveredDays < days) console.log(`warning: ${days} days requested, the source has ${coveredDays.toFixed(1)} days`)
+    console.log(`source: ${dbPath} (read-only)  range: ${tr(fromTs)} → ${tr(toTs)} TRT  warm-up: ${warmDays} days${endDaysAgo > 0 ? `  excluding the last ${endDaysAgo} days` : ''}${overrides ? `  settings: ${Object.entries(overrides).map(([k, v]) => `${k}=${Array.isArray(v) ? v.join('/') : v}`).join(' ')}` : ''}${controlShift !== 0 ? `  CONTROL: levels shifted ×${(1 + controlShift).toFixed(4)}` : ''}`)
 
     const t0 = Date.now()
     const { signals, profiles1s, paramSettings } = await replaySignals({ sourceDb, symbols, fromTs, toTs, warmDays, rest, signalOverrides: overrides, controlShift })
-    console.log(`tekrar oynatma ${((Date.now() - t0) / 1000).toFixed(1)} sn sürdü`)
-    console.log(`1 sn profil: ${profiles1s} gün (kalanı 1m)`)
+    console.log(`replay took ${((Date.now() - t0) / 1000).toFixed(1)} s`)
+    console.log(`1 s profiles: ${profiles1s} days (the rest 1m)`)
     printReport(signals, args.includes('--all'), coveredDays, loadPositionSettings(sourceDb).feePct)
 
     const st = reportStats(signals)
@@ -656,7 +662,7 @@ async function main(): Promise<void> {
       overrides: overrides ?? null, controlShift,
     }
     const { sameParams, total } = appendTrial(process.env.REPLAY_TRIALS_PATH ?? TRIALS_PATH_DEFAULT, entry)
-    console.log(`deneme: bu ayarlarla ${sameParams}. çalıştırma, kayıtta toplam ${total}`)
+    console.log(`trial: run ${sameParams} with these settings, ${total} in the log in total`)
   } finally {
     sourceDb.close()
   }

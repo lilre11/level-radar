@@ -9,7 +9,7 @@ import { PLAN_R_SL, PLAN_R_TP } from './plan.ts'
 
 type OpenPlan = Extract<AlertPlan, { skip: null }>
 
-/** Mumun aralığı TP'ye ya da SL'ye ulaştı mı; ikisi birden → 'sl' (docs/alarm-ileri-test.md). */
+/** Whether the candle's range reached TP or SL; both at once → 'sl' (docs/alert-forward-test.md). */
 export function planHit(plan: OpenPlan, bar: Pick<Candle, 'h' | 'l'>): 'tp' | 'sl' | null {
   const long = plan.dir === 'long'
   if (long ? bar.l <= plan.sl : bar.h >= plan.sl) return 'sl'
@@ -18,10 +18,10 @@ export function planHit(plan: OpenPlan, bar: Pick<Candle, 'h' | 'l'>): 'tp' | 's
 }
 
 /**
- * Açık alarm planlarını (plan var, sonuç yok) dokunan mumdan SONRAKİ 1m mumlarla sonuçlandırır; zaman sınırı yok.
- * Her kayıtlı mumda (canlı ya da geri doldurulan) o sembolün açık planlarına bakılır. Yakalama REST ile mum yazar ama
- * 'candle1m:stored' yayınlamaz, ayrıca yeniden başlatmada kapalıyken oluşan mumlar vardır: açılışta ve her 'catchup:done'da
- * açık planlar kayıtlı mumlardan baştan sona sırayla taranır. Net R = brüt R − ücret R.
+ * Resolves open alert plans (a plan exists, no outcome) with the 1m candles AFTER the touching candle; no time limit.
+ * On every stored candle (live or backfilled) the open plans of that symbol are checked. Catch-up writes candles via REST but
+ * does not emit 'candle1m:stored', and there are candles formed while the app was closed across restarts: at startup and on every
+ * 'catchup:done' the open plans are scanned in order over the stored candles from the start. Net R = gross R − fee R.
  */
 export class AlertOutcomeTracker {
   private readonly db: DatabaseSync
@@ -47,12 +47,12 @@ export class AlertOutcomeTracker {
     this.unsubs = []
   }
 
-  /** Kayıtlı mum, dokunan mumdan sonra gelen açık planları sonuçlandırabilir. */
+  /** A stored candle can resolve open plans that come after the touching candle. */
   onStored(symbol: string, candle: Candle): void {
     for (const a of listOpenPlans(this.db, symbol, candle.ts)) this.apply(a, candle)
   }
 
-  /** Tüm açık planlar, dokunan mumdan sonraki kayıtlı mumlarla sırayla. */
+  /** All open plans, in order with the stored candles after the touching candle. */
   sweep(): void {
     for (const a of listOpenPlans(this.db, null, Number.MAX_SAFE_INTEGER)) {
       for (const candle of getCandles(this.db, a.symbol, a.ts + MIN, Number.MAX_SAFE_INTEGER)) {
@@ -61,7 +61,7 @@ export class AlertOutcomeTracker {
     }
   }
 
-  /** Mum planı sonuçlandırdıysa kaydeder, 'alert:resolved' yayınlar ve true döner. */
+  /** If the candle resolved the plan, saves it, emits 'alert:resolved' and returns true. */
   private apply(a: LevelAlert, candle: Candle): boolean {
     const plan = a.plan
     if (!plan || plan.skip !== null) return false

@@ -31,7 +31,7 @@ export function getFunding(db: DatabaseSync, symbol: string, kind: FundingSample
   return rows.map(r => ({ symbol, ts: r.ts, kind, rate: r.rate, premium: r.premium, intervalH: r.interval_h, fundingTime: r.funding_time }))
 }
 
-/** Tekrar ise false döner. */
+/** Returns false on a duplicate. */
 export function insertLiquidation(db: DatabaseSync, l: Liquidation): boolean {
   const res = db.prepare(`INSERT OR IGNORE INTO liquidations
     (venue, symbol, ts, received_at, liq_side, qty_coin, price, notional_usd, late)
@@ -40,7 +40,7 @@ export function insertLiquidation(db: DatabaseSync, l: Liquidation): boolean {
   return Number(res.changes) > 0
 }
 
-/** [fromTs, toTs) aralığında zamanında gelmiş (late = 0) likidasyonların toplam notional'ı (USD). */
+/** Total notional (USD) of on-time (late = 0) liquidations in [fromTs, toTs). */
 export function sumLiquidationNotional(
   db: DatabaseSync, venue: Liquidation['venue'], symbol: string, liqSide: Liquidation['liqSide'], fromTs: number, toTs: number,
 ): number {

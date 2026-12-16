@@ -8,7 +8,7 @@ export interface ChartLine {
   color: string
   style: 'solid' | 'dotted' | 'dashed'
   key: string
-  /** Sağ eksendeki fiyat etiketi; bölge üyelerinde kapalı (bölge sınırı etiket taşır). */
+  /** Price label on the right axis; off for zone members (the zone border carries the label). */
   axisLabel: boolean
 }
 export interface Band { low: number; high: number; key: string }
@@ -17,8 +17,8 @@ export interface Nearby { above: Zone[]; below: Zone[]; inside: Zone[] }
 const zoneKey = (z: Pick<Zone, 'low' | 'high'>) => `zone:${z.low}:${z.high}`
 
 /**
- * Sunucunun gruplamasını korur, ama yalnızca açık ailelerin üyelerini sayar:
- * sınırlar ve puan (farklı aile sayısı) etkin üyelerden yeniden hesaplanır; üyesi kalmayan bölge düşer.
+ * Keeps the server's grouping but only counts members of enabled families:
+ * the borders and the score (number of distinct families) are recomputed from the active members; a zone with no members left is dropped.
  */
 function enabledZones(p: LevelsPayload, enabled: EnabledFamilies): Zone[] {
   const out: Zone[] = []
@@ -37,7 +37,7 @@ function enabledZones(p: LevelsPayload, enabled: EnabledFamilies): Zone[] {
   return out
 }
 
-/** Açık ailelerin düz (VWAP noktalı) çizgileri + puanı ≥ 2 bölgelerin kesikli, nötr renkli sınır çizgileri. */
+/** Solid lines (dotted for VWAP) of the enabled families + dashed, neutral-coloured border lines of zones with score ≥ 2. */
 export function levelsToLines(p: LevelsPayload, enabled: EnabledFamilies, colors: LineColors): ChartLine[] {
   const lines: ChartLine[] = []
   for (const z of enabledZones(p, enabled)) {
@@ -50,7 +50,7 @@ export function levelsToLines(p: LevelsPayload, enabled: EnabledFamilies, colors
     }
     if (isZone) {
       const key = zoneKey(z)
-      const title = `bölge · ${z.score} aile · ${z.members.map(m => m.label).join(' · ')}`
+      const title = `zone · ${z.score} families · ${z.members.map(m => m.label).join(' · ')}`
       lines.push({ price: z.high, title, color: colors.zone, style: 'dashed', key: `${key}:high`, axisLabel: true })
       if (z.low !== z.high) lines.push({ price: z.low, title: '', color: colors.zone, style: 'dashed', key: `${key}:low`, axisLabel: true })
     }
@@ -58,14 +58,14 @@ export function levelsToLines(p: LevelsPayload, enabled: EnabledFamilies, colors
   return lines
 }
 
-/** Dolgulu bantlar: puanı ≥ 2 (etkin üyelerle) bölgeler. */
+/** Filled bands: zones with score ≥ 2 (counting active members). */
 export function zonesToBands(p: LevelsPayload, enabled: EnabledFamilies): Band[] {
   return enabledZones(p, enabled).filter(z => z.score >= 2).map(z => ({ low: z.low, high: z.high, key: zoneKey(z) }))
 }
 
 const ALL_ON: EnabledFamilies = { daily: true, weekly: true, monthly: true, npoc: true, vwap: true, va: true, manual: true }
 
-/** Fiyata ±maxPct içindeki bölgeler: üstte/altta en yakın `perSide` tane (en yakın önce), fiyatı içerenler ayrı. */
+/** Zones within ±maxPct of the price: the nearest `perSide` above/below (nearest first), those containing the price separate. */
 export function nearbyZones(p: LevelsPayload, price: number, maxPct = 0.10, perSide = 5, enabled: EnabledFamilies = ALL_ON): Nearby {
   const zones = enabledZones(p, enabled)
   const above = zones.filter(z => z.low > price && (z.low - price) / price <= maxPct)

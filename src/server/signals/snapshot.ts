@@ -11,10 +11,10 @@ import type { NpocTracker } from '../levels/npoc.ts'
 export interface Snapshot { levels: Level[]; zones: Zone[]; staticZones: Zone[]; tol1h: number }
 
 /**
- * [openTs, closeTs) mumu için tetik anındaki seviyeler (spec §10.1): sabit seviyeler, nPOC ve VA
- * mum AÇILIŞINA göre; VWAP kapanıştaki değeriyle. staticZones VWAP ailesi hariç (kırılım için).
- * levelShift (yalnızca replay'in kontrol denemesi; canlıda yok, varsayılan 0): bölgeler kurulmadan önce her seviyenin
- * fiyatı (1 + levelShift) ile çarpılır; 0 iken yol aynen eskisi gibidir.
+ * The levels at trigger time for the [openTs, closeTs) candle (spec §10.1): fixed levels, nPOC and VA
+ * as of the candle OPEN; VWAP at its closing value. staticZones excludes the VWAP family (for breakouts).
+ * levelShift (only the replay's control run; not live, default 0): before zones are built, every level's
+ * price is multiplied by (1 + levelShift); at 0 the path is exactly as before.
  */
 export function snapshotAt(
   d: { db: DatabaseSync; symbol: string; inst: InstrumentInfo; tracker: NpocTracker; deep: DeepTracker; settings: LevelSettings; levelShift?: number },

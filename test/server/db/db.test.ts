@@ -8,7 +8,7 @@ import { openDb } from '../../../src/server/db/db.ts'
 const MIGRATIONS = join(import.meta.dirname, '..', '..', '..', 'src', 'server', 'db', 'migrations')
 
 describe('openDb', () => {
-  it('aynı dosyada iki kez açılınca göç yeniden uygulanmaz', () => {
+  it('opening the same file twice does not re-apply the migration', () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-'))
     try {
       const path = join(dir, 'radar.db')
@@ -24,7 +24,7 @@ describe('openDb', () => {
     }
   })
 
-  it('003: sürüm 2 veritabanındaki eski profil satırları source = 1m alır', () => {
+  it('003: old profile rows in a version-2 database get source = 1m', () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-'))
     try {
       const path = join(dir, 'radar.db')
@@ -46,7 +46,7 @@ describe('openDb', () => {
     }
   })
 
-  it('007: eski alarm satırları plan olmadan kalır (sütunlar NULL), yeni satır plan alır', () => {
+  it('007: old alert rows stay without a plan (columns NULL), a new row gets a plan', () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-'))
     try {
       const path = join(dir, 'radar.db')
@@ -69,13 +69,13 @@ describe('openDb', () => {
     }
   })
 
-  it('meşgul bekleme süresi 5 sn', () => {
+  it('busy timeout is 5 s', () => {
     const db = openDb(':memory:')
     expect(db.prepare('PRAGMA busy_timeout').get()).toEqual({ timeout: 5000 })
     db.close()
   })
 
-  it(':memory: şemayı kurar', () => {
+  it(':memory: sets up the schema', () => {
     const db = openDb(':memory:')
     const names = db.prepare("SELECT name FROM sqlite_master WHERE type='table'").all().map(r => r.name)
     for (const t of ['candles_1m', 'oi', 'funding', 'liquidations', 'profiles', 'levels_manual', 'gaps', 'settings']) {

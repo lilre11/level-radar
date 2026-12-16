@@ -52,7 +52,7 @@ export class ReconnectingSocket {
     this.markClosed()
   }
 
-  /** Mevcut bağlantıyı bırakıp hemen yeniden bağlanır (örn. OKX 64008 bildirimi). */
+  /** Drops the current connection and reconnects right away (e.g. OKX 64008 notice). */
   reconnect(): void {
     if (this.stopped) return
     this.clearTimers()
@@ -61,7 +61,7 @@ export class ReconnectingSocket {
     this.connect()
   }
 
-  /** Yalnızca bağlantı açıkken gönderir; gönderildiyse true. Asla fırlatmaz. */
+  /** Sends only while the connection is open; returns true if sent. Never throws. */
   send(text: string): boolean {
     if (!this.ws || this.ws.readyState !== 1) return false
     this.ws.send(text)
@@ -81,7 +81,7 @@ export class ReconnectingSocket {
       try {
         this.o.onOpen(this)
       } catch (err) {
-        console.error(`[${this.o.name}] açılış işlenemedi`, err)
+        console.error(`[${this.o.name}] failed to process open`, err)
       }
     }
     ws.onmessage = (e: MessageEvent) => {
@@ -90,15 +90,15 @@ export class ReconnectingSocket {
       this.armIdle()
       const text = String(e.data)
       if (this.o.isPong(text)) return
-      // Bozuk/beklenmedik bir mesaj süreci düşürmesin: hata loglanır, soket açık kalır.
+      // A malformed/unexpected message must not take the process down: the error is logged, the socket stays open.
       try {
         this.o.onMessage(text, at)
       } catch (err) {
-        console.error(`[${this.o.name}] mesaj işlenemedi`, err)
+        console.error(`[${this.o.name}] failed to process message`, err)
       }
     }
     ws.onclose = () => this.handleClose(ws)
-    ws.onerror = () => {} // onclose her zaman ardından gelir
+    ws.onerror = () => {} // onclose always follows
   }
 
   private handleClose(ws: WebSocket): void {
@@ -118,7 +118,7 @@ export class ReconnectingSocket {
     }, delay)
   }
 
-  /** Boşta ping: idlePingMs sessizlik → ping; bir idlePingMs daha sessizlik → bağlantıyı kopar. */
+  /** Idle ping: idlePingMs of silence → ping; another idlePingMs of silence → drop the connection. */
   private armIdle(): void {
     if (this.idleTimer) this.clearT(this.idleTimer)
     this.idleTimer = this.setT(() => {
@@ -145,7 +145,7 @@ export class ReconnectingSocket {
     if (!ws) return
     this.ws = null
     ws.onopen = ws.onmessage = ws.onclose = ws.onerror = null
-    try { ws.close() } catch { /* zaten kapalı */ }
+    try { ws.close() } catch { /* already closed */ }
   }
 
   private markClosed(): void {

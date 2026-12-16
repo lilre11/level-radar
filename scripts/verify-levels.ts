@@ -1,5 +1,5 @@
-// Kullanım: npm run verify:levels
-// Yerel 1m mumlardan toplanan 1d/1w/1M/4h barları OKX'in UTC hizalı barlarıyla karşılaştırır.
+// Usage: npm run verify:levels
+// Compares the 1d/1w/1M/4h bars aggregated from local 1m candles with OKX's UTC-aligned bars.
 import { mkdirSync } from 'node:fs'
 import { dirname } from 'node:path'
 import { Bus } from '../src/server/bus.ts'
@@ -32,7 +32,7 @@ bus.on('backfill:progress', ({ symbol, doneMs, totalMs }) => {
   const now = Date.now()
   if (now - (lastPrinted.get(symbol) ?? 0) < PROGRESS_EVERY_MS && doneMs < totalMs) return
   lastPrinted.set(symbol, now)
-  console.log(`geri doldurma ${symbol}: %${((doneMs / totalMs) * 100).toFixed(1)}`)
+  console.log(`backfill ${symbol}: ${((doneMs / totalMs) * 100).toFixed(1)}%`)
 })
 
 const iso = (ts: number) => new Date(ts).toISOString()
@@ -47,24 +47,24 @@ try {
   const instruments = await Promise.all(SYMBOLS.map(s => fetchInstrument(rest, s)))
   await catchUp({ rest, db, bus, ingest, instruments, now: Date.now, candlesOnly: true })
 
-  console.log('\nsembol           bar    karşılaştırılan  eşleşen  uyuşmazlık')
+  console.log('\nsymbol           bar           compared  matched  mismatches')
   for (const inst of instruments) {
     const first = firstCandleTs(db, inst.instId)
     const last = lastCandleTs(db, inst.instId)
-    if (first === null || last === null) throw new Error(`${inst.instId}: yerel mum yok`)
+    if (first === null || last === null) throw new Error(`${inst.instId}: no local candles`)
     for (const [okxBar, tf, count] of BARS) {
       const remote = (await fetchRemote(inst.instId, okxBar, count))
         .filter(b => b.ts >= first && isBucketComplete(b.ts, tf, last))
       const local = remote.length ? queryTfCandles(db, inst.instId, tf, remote[0].ts, tfEnd(remote[remote.length - 1].ts, tf)) : []
       const { matched, mismatches } = compareBars(local, remote, inst.tickSz)
       console.log(`${inst.instId.padEnd(16)} ${okxBar.padEnd(6)} ${String(remote.length).padStart(15)}  ${String(matched).padStart(7)}  ${String(mismatches.length).padStart(10)}`)
-      for (const m of mismatches) console.log(`  ! ${iso(m.ts)} ${m.field} yerel=${m.local} uzak=${m.remote}`)
+      for (const m of mismatches) console.log(`  ! ${iso(m.ts)} ${m.field} local=${m.local} remote=${m.remote}`)
       if (mismatches.length > 0 || remote.length === 0) failed = true
-      if (remote.length === 0) console.log(`  ! ${okxBar}: karşılaştırılacak kova yok`)
+      if (remote.length === 0) console.log(`  ! ${okxBar}: no buckets to compare`)
     }
   }
 } finally {
   db.close()
 }
-console.log(failed ? '\nBAŞARISIZ' : '\nTÜM BARLAR EŞLEŞTİ')
+console.log(failed ? '\nFAILED' : '\nALL BARS MATCHED')
 process.exit(failed ? 1 : 0)

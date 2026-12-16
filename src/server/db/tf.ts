@@ -6,9 +6,9 @@ type Row = [ts: number, o: number, h: number, l: number, c: number,
   volCoin: number, volQuote: number, takerBuyCoin: number | null, takerCoverage: number | null]
 
 /**
- * [fromTs, toTs) aralığındaki 1m mumlardan tf mumları üretir; aggregate(getCandles(...)) ile aynı sonuç.
- * SQL SUM() Kahan toplaması kullanır ve JS toplamından son basamakta ayrışır; bu yüzden birleştirme
- * JS'te kalır; satırlar dizi olarak akıtılır (nesne satırlarına göre ~%35 hızlı, 1d × 500 gün < 1 sn).
+ * Builds tf candles from the 1m candles in [fromTs, toTs); same result as aggregate(getCandles(...)).
+ * SQL SUM() uses Kahan summation and differs from the JS sum in the last digit; so the merging
+ * stays in JS; rows are streamed as arrays (~35% faster than object rows, 1d × 500 days < 1 s).
  */
 export function queryTfCandles(db: DatabaseSync, symbol: string, tf: Tf, fromTs: number, toTs: number): Candle[] {
   const stmt = db.prepare(
@@ -22,7 +22,7 @@ export function queryTfCandles(db: DatabaseSync, symbol: string, tf: Tf, fromTs:
   return agg.result()
 }
 
-/** [fromTs, toTs) aralığının tek OHLC'si; veri yoksa null. */
+/** The single OHLC of the [fromTs, toTs) range; null if there is no data. */
 export function ohlcRange(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): Ohlc | null {
   const row = db.prepare(`
     SELECT
@@ -36,7 +36,7 @@ export function ohlcRange(db: DatabaseSync, symbol: string, fromTs: number, toTs
   return { o: row.o, h: row.h, l: row.l, c: row.c, volCoin: row.volCoin }
 }
 
-/** [fromTs, toTs) aralığındaki ilk 1m mumun açılışı; veri yoksa null. ohlcRange(...)?.o ile aynı satır, ama aralığı toplamadan. */
+/** Open of the first 1m candle in [fromTs, toTs); null if there is no data. Same row as ohlcRange(...)?.o, but without aggregating the range. */
 export function openAt(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): number | null {
   const row = db.prepare('SELECT o FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts LIMIT 1')
     .get(symbol, fromTs, toTs) as { o: number } | undefined

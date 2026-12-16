@@ -1,4 +1,4 @@
-# Seviye Radar — market-structure terminal and a disciplined negative result
+# Level Radar — market-structure terminal and a disciplined negative result
 
 **Status:** archived and cleanly shut down on 2026-12-15. The code, research harness, tests and documentation are
 preserved as an engineering case study; the live service is stopped and the project is not presented as a profitable
@@ -22,7 +22,7 @@ costs, so I shut it down instead of shipping it.
 | **Outcome** | Engineering system works end-to-end; the trading edge did **not** survive realistic costs; project deliberately killed |
 | **Repo state** | No live secrets, no API keys committed; local `.env` removed; generated data and local agent/tool state are git-ignored |
 
-![Seviye Radar UI design draft showing the chart, level families and nearby levels](docs/design/ui-draft-panel.png)
+![Level Radar UI design draft showing the chart, level families and nearby levels](docs/design/ui-draft-panel.png)
 
 *UI design draft from the approved design pass (`docs/design/ui-draft.html`); the shipped UI follows the same
 information architecture.*
@@ -69,13 +69,13 @@ The engineering was deliberately built to answer that last question rather than 
 - Outcomes are evaluated on subsequent 1m bars; when both TP and SL are touched in one bar, SL wins (conservative).
 - The live outcome tracker intentionally shows gross result and fee-R; it states that real fills, slippage and funding
   are not included. A later research harness models those costs properly.
-- A frozen forward-test rule was written down **before** promotion (`docs/alarm-ileri-test.md`) and left unchanged.
+- A frozen forward-test rule was written down **before** promotion (`docs/alert-forward-test.md`) and left unchanged.
 
 ### 4. Product UI and Telegram integration
 
 - React/Vite/Tailwind UI with a lightweight-charts price panel, level-family toggles, nearby-levels list, alerts table
   and system/status page; Hono API with server-sent events for updates.
-- Telegram bot (grammY) with alert buttons (“Girdim / Geçtim”), follow-up replies on TP/SL, `/sessiz` mute windows and
+- Telegram bot (grammY) with alert buttons (“Took it / Skipped”), follow-up replies on TP/SL, `/mute` mute windows and
   separate overflow protection for signals and level alerts.
 - No external auth or cloud account is required; the app is bound to `127.0.0.1` and optionally a private Tailscale
   address with an allow-list.
@@ -97,7 +97,7 @@ The key lesson of the project is that **an idea can look good in a win-rate tabl
 
 Earlier research lines (S11 funding carry, S12/S14 variants of the alert idea) were negative and all legacy signal
 families were disabled. For the final study (S15), I wrote and sealed a pre-registration before computing any new
-outcomes: [Turkish pre-registration](docs/research/2026-12-15-s15-on-kayit.md).
+outcomes: [pre-registration](docs/research/2026-12-15-s15-preregistration.md).
 
 ### Design
 
@@ -153,7 +153,7 @@ searching for another variation on the same mechanism with more researcher degre
 - deleted the local `.env` (which contained only a Telegram bot token, no OKX key — the app uses public endpoints);
 - preserved the data, code, tests, research scripts and closure notes;
 - wrote this case study and a closure note, with a single external follow-up (revoke/delete the Telegram bot in
-  BotFather) documented in [docs/kapanis.md](docs/kapanis.md).
+  BotFather) documented in [docs/closure.md](docs/closure.md).
 
 The result is a truthful portfolio piece: a working system with real production concerns (gaps, reconnects, ordering,
 state recovery, rate limits, deterministic tests), plus a research process that was willing to say “no” with evidence.
@@ -216,14 +216,14 @@ Do **not** run the live server expecting a trading edge; the project is archived
 
 ## Documentation map
 
-- [Closure note (Turkish)](docs/kapanis.md) — why and how the project was shut down.
-- [S15 pre-registration (Turkish)](docs/research/2026-12-15-s15-on-kayit.md) — sealed hypotheses, data scope, cost model,
+- [Closure note](docs/closure.md) — why and how the project was shut down.
+- [S15 pre-registration](docs/research/2026-12-15-s15-preregistration.md) — sealed hypotheses, data scope, cost model,
   candidate criterion.
-- [S15 results (Turkish)](docs/research/2026-12-15-s15-sonuclari.md) — full H0–H10 tables, per-symbol breakdown,
+- [S15 results](docs/research/2026-12-15-s15-results.md) — full H0–H10 tables, per-symbol breakdown,
   limitations.
 - [S15 results JSON](docs/research/2026-12-15-s15-results.json) — machine-readable metrics and `meta.candidates`.
-- [Frozen forward-test rules (Turkish)](docs/alarm-ileri-test.md) — rules fixed before promotion; unchanged at closure.
-- [Design direction (Turkish)](docs/design/ui-direction.md) and [UI draft](docs/design/ui-draft.html) — visual system
+- [Frozen forward-test rules](docs/alert-forward-test.md) — rules fixed before promotion; unchanged at closure.
+- [Design direction](docs/design/ui-direction.md) and [UI draft](docs/design/ui-draft.html) — visual system
   and screen composition.
 - [Signals draft](docs/design/signals-draft.png) — second UI exploration.
 - Source entry points: `src/server/main.ts`, `src/server/levels/engine.ts`, `src/server/alerts/engine.ts`,

@@ -1,5 +1,5 @@
-// Kullanım: npm run record:okx -- --seconds 180
-// OKX ham WS mesajlarını test/fixtures/okx/<kanal>.jsonl dosyalarına yazar (kanal başına en çok 50 satır).
+// Usage: npm run record:okx -- --seconds 180
+// Writes raw OKX WS messages to test/fixtures/okx/<channel>.jsonl files (at most 50 lines per channel).
 import { mkdirSync, writeFileSync } from 'node:fs'
 
 const MAX_LINES = 50
@@ -8,7 +8,7 @@ const OUT_DIR = new URL('../test/fixtures/okx/', import.meta.url)
 
 const argIdx = process.argv.indexOf('--seconds')
 const seconds = argIdx >= 0 ? Number(process.argv[argIdx + 1]) : 180
-if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('--seconds pozitif bir sayı olmalı')
+if (!Number.isFinite(seconds) || seconds <= 0) throw new Error('--seconds must be a positive number')
 
 const lines = new Map<string, string[]>()
 
@@ -30,7 +30,7 @@ function connect(url: string, args: Record<string, string>[]): { close: () => vo
     ping = setInterval(() => ws.send('ping'), 20_000)
   }
   ws.onmessage = (e) => record(String(e.data))
-  ws.onerror = () => console.error(`hata: ${url}`)
+  ws.onerror = () => console.error(`error: ${url}`)
   return { close: () => { clearInterval(ping); ws.close() } }
 }
 
@@ -46,8 +46,8 @@ setTimeout(() => {
   mkdirSync(OUT_DIR, { recursive: true })
   for (const [channel, arr] of lines) {
     writeFileSync(new URL(`${channel}.jsonl`, OUT_DIR), arr.join('\n') + '\n')
-    console.log(`${channel}: ${arr.length} satır`)
+    console.log(`${channel}: ${arr.length} lines`)
   }
-  if (lines.size === 0) console.log('hiç mesaj alınmadı')
+  if (lines.size === 0) console.log('no messages received')
   process.exit(0)
 }, seconds * 1000)

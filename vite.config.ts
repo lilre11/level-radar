@@ -12,8 +12,8 @@ export default defineConfig({
         target: 'http://127.0.0.1:8787',
         changeOrigin: true,
         configure: proxy => {
-          // Sunucu değiştiren isteklerde aynı kökenli Origin ister; yalnızca Vite'in kendi kökeni yeniden yazılır,
-          // başka her Origin olduğu gibi geçer ve sunucuda reddedilir.
+          // The server requires a same-origin Origin on mutating requests; only Vite's own origin is rewritten,
+          // any other Origin passes through unchanged and is rejected by the server.
           proxy.on('proxyReq', req => {
             const origin = req.getHeader('origin')
             if (origin === 'http://localhost:5173' || origin === 'http://127.0.0.1:5173') req.setHeader('origin', 'http://127.0.0.1:8787')

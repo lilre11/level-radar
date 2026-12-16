@@ -8,7 +8,7 @@ const one = (ts: number, o: number, h: number, l: number, c: number) => makeCand
 const sec = (ms: number) => ms / 1000 + TR_OFFSET_S
 
 describe('toBar', () => {
-  it('zaman TSİ için +3 sa kaydırılmış saniye', () => {
+  it('time is seconds shifted by +3 h for TRT', () => {
     expect(toBar(one(H0, 1, 2, 0.5, 1.5))).toEqual({ time: sec(H0), open: 1, high: 2, low: 0.5, close: 1.5 })
   })
 })
@@ -19,7 +19,7 @@ describe('mergeLiveCandle', () => {
     { time: sec(H0), open: 100, high: 105, low: 98, close: 101 },
   ]
 
-  it('aynı kova: açılış korunur, yüksek/düşük genişler, kapanış güncellenir; girdi değişmez', () => {
+  it('same bucket: open is kept, high/low widen, close is updated; input is not mutated', () => {
     const before = structuredClone(bars)
     const m = mergeLiveCandle(bars, one(H0 + 30 * MIN, 101, 107, 99, 106), '1h')!
     expect(m.bar).toEqual({ time: sec(H0), open: 100, high: 107, low: 98, close: 106 })
@@ -27,27 +27,27 @@ describe('mergeLiveCandle', () => {
     expect(bars).toEqual(before)
   })
 
-  it('yeni kova: 1m mumun değerleriyle yeni çubuk açılır', () => {
+  it('new bucket: a new bar opens with the 1m candle values', () => {
     const m = mergeLiveCandle(bars, one(H0 + HOUR + 2 * MIN, 106, 108, 104, 107), '1h')!
     expect(m.bar).toEqual({ time: sec(H0 + HOUR), open: 106, high: 108, low: 104, close: 107 })
     expect(m.bars).toEqual([...bars, m.bar])
   })
 
-  it('son çubuktan eski kova yok sayılır', () => {
+  it('a bucket older than the last bar is ignored', () => {
     expect(mergeLiveCandle(bars, one(H0 - 5 * MIN, 1, 1, 1, 1), '1h')).toBeNull()
   })
 
-  it('çubuk yoksa yok sayılır', () => {
+  it('ignored if there are no bars', () => {
     expect(mergeLiveCandle([], one(H0, 1, 1, 1, 1), '1h')).toBeNull()
   })
 
-  it('1G: kova UTC gün sınırına göre (TSİ kaydırması kovalamadan sonra uygulanır)', () => {
+  it('1D: bucket by UTC day boundary (the TRT shift is applied after bucketing)', () => {
     const day = Date.UTC(2026, 0, 12)
     const daily: Bar[] = [{ time: sec(day), open: 100, high: 110, low: 90, close: 105 }]
-    // 23:59 UTC (TSİ 02:59 ertesi gün) hâlâ aynı UTC günü
+    // 23:59 UTC (02:59 TRT next day) is still the same UTC day
     expect(mergeLiveCandle(daily, one(day + 24 * HOUR - MIN, 105, 112, 104, 111), '1d')!.bar)
       .toEqual({ time: sec(day), open: 100, high: 112, low: 90, close: 111 })
-    // 00:00 UTC yeni gün
+    // 00:00 UTC is a new day
     expect(mergeLiveCandle(daily, one(day + 24 * HOUR, 111, 113, 110, 112), '1d')!.bar)
       .toEqual({ time: sec(day + 24 * HOUR), open: 111, high: 113, low: 110, close: 112 })
   })

@@ -12,16 +12,16 @@ const ext = (over: Partial<DeepExtreme> = {}): DeepExtreme => ({
 })
 
 describe('deep_extremes', () => {
-  it('yazar ve okur; aynı anahtar günceller', () => {
+  it('writes and reads; the same key updates', () => {
     const db = openDb(':memory:')
     upsertExtreme(db, ext())
     upsertExtreme(db, ext({ side: 'L', price: 90 }))
     upsertExtreme(db, ext({ price: 111 }))
     expect(listExtremes(db, SYM)).toEqual([ext({ price: 111 }), ext({ side: 'L', price: 90 })])
-    expect(listExtremes(db, 'YOK')).toEqual([])
+    expect(listExtremes(db, 'NONE')).toEqual([])
   })
 
-  it('markExtremeTouched yalnızca küçültür', () => {
+  it('markExtremeTouched only decreases', () => {
     const db = openDb(':memory:')
     upsertExtreme(db, ext())
     markExtremeTouched(db, SYM, 'M', t0, 'H', 200)
@@ -33,8 +33,8 @@ describe('deep_extremes', () => {
   })
 })
 
-describe('profiles 1h kaynağı', () => {
-  it("upsertProfile(..., '1h') source yazar; 'Y' oturumu listelenir", () => {
+describe('profiles 1h source', () => {
+  it("upsertProfile(..., '1h') writes source; 'Y' session is listed", () => {
     const db = openDb(':memory:')
     const row = { symbol: SYM, session: 'Y' as const, sessionStart: t0, rowSize: 10, poc: 100, vah: 110, val: 90, touchedAt: null }
     upsertProfile(db, row, '1h')

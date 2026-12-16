@@ -23,13 +23,13 @@ import type { CrtState, TriggerHit } from './triggers.ts'
 
 const TF_MS: Record<SignalTf, number> = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
 const TF_ORDER: SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
-const TRIGGER_TR: Record<Trigger, string> = { reaction: 'tepki', crt: 'CRT', breakout: 'kırılım' }
+const TRIGGER_TEXT: Record<Trigger, string> = { reaction: 'reaction', crt: 'CRT', breakout: 'breakout' }
 const LIVE_MAX_DELAY_MS = 60_000
-const ATR_BARS = 100 // tetik dahil
+const ATR_BARS = 100 // including the trigger
 const WARM_BARS = 200
 const DROPPED: Reason[] = ['data_gap', 'no_target', 'sl_too_wide']
 
-/** Sembol × TF durumu. lastOpen: son işlenen mumun açılışı. Kırılım defteri yalnızca bellekte (P2-K4). */
+/** Symbol × timeframe state. lastOpen: open of the last processed candle. The breakout book is in memory only (P2-K4). */
 interface TfState { lastOpen: number; crt: CrtState; book: BreakoutBook }
 
 type Draft = Omit<Signal, 'id'>
@@ -38,19 +38,19 @@ interface BarCtx {
   symbol: string
   tf: SignalTf
   end: number
-  bars: Candle[] // son ATR_BARS mum, sonuncusu tetik
+  bars: Candle[] // the last ATR_BARS candles, the last one is the trigger
   snap: Snapshot
   atr: number
   tolTf: number
   gap: boolean
   ss: SignalSettings
-  feePct: number // taraf başına ücret %; minR filtresi net R'ye uygulanır
+  feePct: number // fee % per side; the minR filter is applied to net R
 }
 
-/** levelShift: yalnızca replay'in kontrol denemesi için (bkz. snapshotAt); canlıda verilmez. */
+/** levelShift: only for the replay's control run (see snapshotAt); not passed live. */
 interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; now?: () => number; levelShift?: number }
 
-/** Tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır; kapalı tetiklerin TF'leri değerlendirilmez. */
+/** Reaction and breakout run on `timeframes`, CRT on `crtTimeframes`; timeframes of disabled triggers are not evaluated. */
 const reactionOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('reaction') && ss.timeframes.includes(tf)
 const breakoutOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('breakout') && ss.timeframes.includes(tf)
 const crtOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.includes('crt') && ss.crtTimeframes.includes(tf)
@@ -58,7 +58,7 @@ const crtOn = (ss: SignalSettings, tf: SignalTf): boolean => ss.triggers.include
 const allTfs = (ss: SignalSettings): SignalTf[] =>
   TF_ORDER.filter(tf => reactionOn(ss, tf) || breakoutOn(ss, tf) || crtOn(ss, tf))
 
-/** Spec §10: TF kapanışlarında tetikleri değerlendirir, her adayı saklar ve 'signal:new' yayınlar. */
+/** Spec §10: evaluates triggers at timeframe closes, stores every candidate and emits 'signal:new'. */
 export class SignalEngine {
   private readonly db: DatabaseSync
   private readonly bus: Bus
@@ -78,14 +78,14 @@ export class SignalEngine {
     for (const inst of d.instruments) this.instruments.set(inst.instId, inst)
   }
 
-  /** Her sembol × TF için son kapanmış mumlara kadar CRT annesini kurar; sinyal üretmez, kırılım defterleri boş. */
+  /** For every symbol × timeframe, builds the CRT mother candle up to the last closed candles; produces no signals, breakout books are empty. */
   warmUp(): void {
     const ss = loadSignalSettings(this.db)
     for (const symbol of this.instruments.keys()) {
       const last = lastCandleTs(this.db, symbol)
       if (last === null) continue
       for (const tf of allTfs(ss)) {
-        // son kapanmış TF mumunun bitişi (isBucketComplete ile aynı ölçüt)
+        // end of the last closed timeframe candle (same criterion as isBucketComplete)
         const boundary = tfStart(last + MIN, tf)
         this.states.set(`${symbol}|${tf}`, this.rebuild(symbol, tf, boundary, crtOn(ss, tf)))
       }
@@ -111,7 +111,7 @@ export class SignalEngine {
     const ss = loadSignalSettings(this.db)
     const closing = allTfs(ss).filter(tf => tfStart(end, tf) === end)
     if (closing.length === 0) return
-    // Canlılık: REST/yeniden bağlanma mumları ve geciken kapanışlar yalnızca durumu ilerletir.
+    // Liveness: REST/reconnect candles and delayed closes only advance the state.
     const fresh = live && this.now() - end <= LIVE_MAX_DELAY_MS
     const ls = this.levels.settings()
 
@@ -127,7 +127,7 @@ export class SignalEngine {
     }
   }
 
-  /** Bir TF mumunu tam bir kez işler: CRT/kırılım durumunu ilerletir; `fresh` ise taslak adayları döndürür. */
+  /** Processes a timeframe candle exactly once: advances the CRT/breakout state; returns draft candidates if `fresh`. */
   private evaluate(
     symbol: string, inst: InstrumentInfo, tf: SignalTf, end: number, ss: SignalSettings, ls: LevelSettings, fresh: boolean,
   ): Draft[] {
@@ -140,7 +140,7 @@ export class SignalEngine {
     const bar = bars.at(-1)
     if (!bar || bar.ts !== openTs) return []
     const withCrt = crtOn(ss, tf)
-    // Süreksizlik (ilk mum ya da REST ile olay yayınlanmadan dolan aralık): CRT geçmişten yeniden kurulur, kurulumlar düşer.
+    // Discontinuity (the first candle, or a range filled by REST without events being emitted): CRT is rebuilt from history, setups are dropped.
     const base = !prev || openTs !== prev.lastOpen + tfMs ? this.rebuild(symbol, tf, openTs, withCrt) : prev
     let { crt, book } = base
 
@@ -159,16 +159,16 @@ export class SignalEngine {
       if (h) hits.push(h)
     }
     if (breakoutOn(ss, tf)) {
-      // spec §10.2(c): VWAP üyeleri hariç
+      // spec §10.2(c): excluding VWAP members
       const r = breakoutStep(book, bar, snap.staticZones, tolTf)
       book = r.book
       hits.push(...r.hits)
     }
-    // Durum yalnızca anlık görüntü/CRT/kırılım adımları başarılıysa yazılır; hata sonraki mumu süreksiz yapar.
+    // The state is written only if the snapshot/CRT/breakout steps succeeded; an error makes the next candle discontinuous.
     this.states.set(key, { lastOpen: openTs, crt, book })
 
     if (!fresh || atr === null || hits.length === 0) return []
-    // Eksik 1m satırı birleştirilmiş mumda görünmez (takerCoverage 1 kalır): puanlamadan önce kontrol.
+    // A missing 1m row is invisible in the aggregated candle (takerCoverage stays 1): checked before scoring.
     const gap = findMissingMinutes(this.db, symbol, openTs, end).length > 0
     const ctx: BarCtx = { symbol, tf, end, bars, snap, atr, tolTf, gap, ss, feePct: loadPositionSettings(this.db).feePct }
     return hits.map(h => this.draft(ctx, h))
@@ -183,9 +183,9 @@ export class SignalEngine {
     return { lastOpen: openTs - tfMs, crt, book: { setups: [], barIdx: 0 } }
   }
 
-  /** Hedef, durak, R filtresi ve puan; çakışma/tekrar/düşük puan finalize'da. */
+  /** Target, stop, R filter and score; conflict/duplicate/low score are handled in finalize. */
   private draft(c: BarCtx, hit: TriggerHit): Draft {
-    // Kırılımda hit.zone kırılım mumunda dondurulmuş üyeleri taşır (anlık görüntüde arama yok).
+    // For breakouts hit.zone carries the members frozen at the breakout candle (no lookup in the snapshot).
     const zone = hit.zone
     const zoneIds = new Set(zone.members.map(m => m.id))
     const long = hit.direction === 'long'
@@ -193,20 +193,20 @@ export class SignalEngine {
 
     const targets = selectTargets(hit, c.snap.zones, c.tolTf)
     const stop = applyStops(hit, c.atr, c.ss.bufferAtr, c.ss.minSlAtr, c.ss.maxSlPct)
-    // sl_too_wide: tamponlu gerçek durak saklanır (sonuç takibi için)
+    // sl_too_wide: the real buffered stop is stored (for outcome tracking)
     const sl = 'sl' in stop ? stop.sl : hit.slBase + (long ? -1 : 1) * c.ss.bufferAtr * c.atr
-    // no_target: tp1 yer tutucu = giriş (NOT NULL sütun); sonuç takibi bu adayları anlamlı çözemez
+    // no_target: tp1 placeholder = entry (NOT NULL column); outcome tracking cannot meaningfully resolve these candidates
     const tp1 = targets?.tp1 ?? hit.entry
     const tp2 = targets?.tp2 ?? null
 
     const reasons: Reason[] = []
     let parts: Signal['scoreParts'] = []
     if (c.gap) {
-      reasons.push('data_gap') // devam edilmez: puan, filtre, çakışma, tekrar yok
+      reasons.push('data_gap') // processing stops: no score, filter, conflict or duplicate check
     } else {
       if (!targets) reasons.push('no_target')
       if (!('sl' in stop)) reasons.push('sl_too_wide')
-      // minR filtresi NET R'ye uygulanır: TP1'e brüt R'den gidiş-dönüş ücreti düşülür (netR, plan.ts)
+      // The minR filter is applied to NET R: the round-trip fee is deducted from the gross R to TP1 (netR, plan.ts)
       if (targets && 'sl' in stop) {
         const netTp1 = netR(rMultiple(hit.direction, hit.entry, sl, tp1), hit.entry, sl, c.feePct)
         if (!gte(netTp1, c.ss.minR)) reasons.push('filtered')
@@ -217,7 +217,7 @@ export class SignalEngine {
       })
     }
 
-    // levels_snapshot: tetik bölgesinin üyeleri + hedef bölgelerin üyeleri (CRT hedefleri bölge değil)
+    // levels_snapshot: members of the trigger zone + members of the target zones (CRT targets are not zones)
     const snapshot = new Map<string, Level>(zone.members.map(m => [m.id, m]))
     if (targets && !hit.targetsOverride) {
       const tps = [targets.tp1, targets.tp2]
@@ -234,14 +234,14 @@ export class SignalEngine {
       levelsSnapshot: [...snapshot.values()], notes: hit.note ? [hit.note] : [],
       paramVersion: 0, sent: false, reasons, primaryState: null,
       state: 'open', tp1Hit: false, rGross: null, rNet: null, mfeR: 0, maeR: 0, resolvedAt: null,
-      lastCheckedTs: c.end - MIN, // taranan son 1m mumu = tetik mumunun son dakikası; tarama c.end'den başlar
+      lastCheckedTs: c.end - MIN, // last scanned 1m candle = the last minute of the trigger candle; scanning starts from c.end
       userAction: null, telegramMsgId: null,
     }
   }
 
-  /** Spec §10.4: çakışma (yalnızca düşmemiş adaylar), tekrar, düşük puan; sent = sebep yok. */
+  /** Spec §10.4: conflict (non-dropped candidates only), duplicate, low score; sent = no reasons. */
   private finalize(drafts: Draft[], symbol: string, end: number, ss: SignalSettings): Draft[] {
-    // Düşen aday (data_gap/no_target/sl_too_wide) kendi sebepleriyle saklanır; işlem yapılabilir adayı bastıramaz.
+    // A dropped candidate (data_gap/no_target/sl_too_wide) is stored with its own reasons; it cannot suppress a tradable candidate.
     const live = drafts.filter(d => !d.reasons.some(r => DROPPED.includes(r)))
     const { keep, conflict, superseded } = resolveConflicts(live)
     const winners = [...keep, ...conflict]
@@ -249,7 +249,7 @@ export class SignalEngine {
     for (const i of superseded) {
       const lost = live[i]!
       const win = live[winners.find(w => live[w]!.direction === lost.direction)!]!
-      const note = `ayrıca ${lost.tf}'de de (${TRIGGER_TR[lost.trigger]})`
+      const note = `also on ${lost.tf} (${TRIGGER_TEXT[lost.trigger]})`
       if (!win.notes.includes(note)) win.notes.push(note)
     }
     const dropped = new Set(superseded.map(i => live[i]!))

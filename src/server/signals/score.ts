@@ -14,25 +14,25 @@ export interface ScoreInput {
   trigger: Trigger
   direction: Direction
   zone: Zone
-  bar: Candle // tetik TF mumu (1m'lerden birleştirilmiş: takerCoverage 1 = tüm 1m'lerde kapsam tam)
-  prevBars: Candle[] // tetikten önceki TF mumları (≥ 20)
+  bar: Candle // trigger timeframe candle (aggregated from 1m: takerCoverage 1 = full coverage across all 1m candles)
+  prevBars: Candle[] // timeframe candles before the trigger (≥ 20)
   closeTs: number
 }
 
 const TRIGGER_POINTS: Record<Trigger, number> = { crt: 30, reaction: 25, breakout: 25 }
-const LIQ_STREAM = 'okx:liquidations' // catchup.ts UNRECOVERABLE_STREAMS ile aynı ad
+const LIQ_STREAM = 'okx:liquidations' // same name as in catchup.ts UNRECOVERABLE_STREAMS
 const LIQ_WINDOW = 60 * MIN
 const LIQ_MIN_USD = 1_000_000
 const OI_WINDOW = 30 * MIN
-const OI_SLACK = 3 * MIN // 1m OI kaydı bir dakika gecikmeyle yazılır; uç örnekler bu kadar kayabilir
+const OI_SLACK = 3 * MIN // the 1m OI record is written one minute late; the edge samples can shift by this much
 const OI_MIN_CHANGE = 0.005
 const FUNDING_FRESH = 10 * MIN
-const FUNDING_LONG_MAX = -0.0002 // 8 saatlik oran
+const FUNDING_LONG_MAX = -0.0002 // 8-hour rate
 const FUNDING_SHORT_MIN = 0.0005
 const FAMILY_POINTS = 8
 const FAMILY_MAX_EXTRA = 3
 
-/** Spec §10.5 bileşenleri; null = bilinmiyor (puana katılmaz). */
+/** Spec §10.5 components; null = unknown (not counted in the score). */
 export function scoreParts(d: ScoreInput): ScorePart[] {
   const reactionLike = d.trigger !== 'breakout'
   const parts: ScorePart[] = [{ key: 'trigger', points: TRIGGER_POINTS[d.trigger] }]
@@ -46,7 +46,7 @@ export function scoreParts(d: ScoreInput): ScorePart[] {
   parts.push({ key: 'funding', points: fundingPoints(d) })
   parts.push({ key: 'volume', points: volumePoints(d) })
   if (!reactionLike) parts.push({ key: 'taker', points: takerPoints(d) })
-  parts.push({ key: 'macro', points: null }) // P2-K2: makro takvim Aşama 3'te
+  parts.push({ key: 'macro', points: null }) // P2-K2: macro calendar comes in Phase 3
   return parts
 }
 
@@ -59,7 +59,7 @@ export function totalScore(parts: ScorePart[]): number {
 function liqPoints(d: ScoreInput, reactionLike: boolean): number | null {
   const from = d.closeTs - LIQ_WINDOW
   if (hasGap(d.db, LIQ_STREAM, from, d.closeTs)) return null
-  // Tepki/CRT'de LONG, süpürülen long likidasyonlarını arar; kırılımda tersi.
+  // For reaction/CRT, LONG looks for swept long liquidations; for breakouts it is the opposite.
   const side = (d.direction === 'long') === reactionLike ? 'long' : 'short'
   return sumLiquidationNotional(d.db, 'okx', d.symbol, side, from, d.closeTs) >= LIQ_MIN_USD ? 10 : 0
 }

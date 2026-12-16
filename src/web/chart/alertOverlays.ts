@@ -5,10 +5,10 @@ import { tfStart } from '../../shared/time.ts'
 import type { TimeRange } from './signalOverlays.ts'
 
 /**
- * Seviye alarmı işaretçileri: aşağıdan dokunuş çubuğun üstünde ▼ (üst bölgeye çarpıyor), yukarıdan dokunuş altında ▲.
- * Zaman = dokunan 1m mumun açılışı (`ts`) grafiğin zaman diliminin çubuğuna oturtulmuş + `shiftMs` (TSİ kaydırması).
- * `range` verilirse yüklü mumların dışındaki alarmlar düşer; `null` = mum yok, işaretçi yok.
- * `id` 'a' önekli ('a12'): sinyal işaretçisi tıklamasıyla (yalnızca rakam) karışmaz. Çıktı zamana göre artan sıralıdır.
+ * Level alert markers: a touch from below gets ▼ above the bar (hitting the upper zone), a touch from above gets ▲ below it.
+ * Time = open of the touching 1m candle (`ts`) snapped to the bar of the chart's timeframe + `shiftMs` (TRT shift).
+ * If `range` is given, alerts outside the loaded candles are dropped; `null` = no candles, no markers.
+ * `id` has an 'a' prefix ('a12'): it cannot be confused with a signal marker click (digits only). Output is sorted ascending by time.
  */
 export function alertMarkers(alerts: LevelAlert[], tf: Tf, shiftMs: number, range?: TimeRange | null): SeriesMarker<UTCTimestamp>[] {
   return alerts

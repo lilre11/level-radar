@@ -19,7 +19,7 @@ export class OkxFeed {
   private readonly pub: ReconnectingSocket
   private readonly biz: ReconnectingSocket
   private readonly lastClosedTs = new Map<string, number>()
-  private readonly lastForming = new Map<string, Candle>() // yalnızca sembol başına son forming dakikası
+  private readonly lastForming = new Map<string, Candle>() // only the last forming minute per symbol
   private unknownCount = 0
 
   constructor(d: { bus: Bus; instruments: InstrumentInfo[]; socketFactory?: (o: SocketOptions) => ReconnectingSocket; now?: () => number }) {
@@ -55,13 +55,13 @@ export class OkxFeed {
     sock.send(JSON.stringify({ op: 'subscribe', args }))
   }
 
-  /** true → olay işlendi, veri yolu devam etmesin. */
+  /** true → event handled, the data path should not continue. */
   private onEvent(sock: ReconnectingSocket, m: ReturnType<typeof routeOkxMessage>): boolean {
     if (m.kind === 'pong') return true
     if (m.kind !== 'event') return false
     if (m.event === 'notice' && m.code === '64008') sock.reconnect()
     else if (m.event === 'error') {
-      console.error(`[${sock.status.name}] OKX hata ${m.code ?? ''}: ${m.msg ?? ''}`)
+      console.error(`[${sock.status.name}] OKX error ${m.code ?? ''}: ${m.msg ?? ''}`)
       this.bus.emit('stream:status', { ...sock.status })
     } else if (m.event === 'unparseable' || m.event === 'unknown') this.unknownCount++
     return true

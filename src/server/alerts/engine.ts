@@ -11,14 +11,14 @@ import { snapshotAt } from '../signals/snapshot.ts'
 import { alertPlan } from './plan.ts'
 import { ALERT_DEDUP_HOURS, TOUCH_WINDOW_HOURS, detectTouches, neighbourMids, touchPrice } from './touch.ts'
 
-/** levelShift: yalnızca araştırma oynatıcısının kontrol denemesi (S12 kaydırılmış seviyeler, bkz. snapshotAt); canlıda verilmez, varsayılan 0. */
+/** levelShift: only for the research replayer's control experiment (S12 shifted levels, see snapshotAt); not passed live, defaults to 0. */
 interface Deps { db: DatabaseSync; bus: Bus; instruments: InstrumentInfo[]; levels: LevelEngine; levelShift?: number }
 
 /**
- * Seviye dokunma alarmı: her kapanmış 1m mumda, önceki mumun kapanışındaki bölgelerden birine dokunulduysa
- * (bölge puanı ≥ 1) bir alarm saklar ve 'alert:new' yayınlar. Sinyal motorundan bağımsızdır; alarma sabit bir işlem planı
- * (ya da işlem yok nedeni) yazılır, bkz. plan.ts; açık planları AlertOutcomeTracker sonuçlandırır.
- * Geri doldurulan (canlı olmayan) mumlar da saklanır; Telegram'a yalnızca yeni olanlar gider (bkz. TelegramNotifier).
+ * Level touch alert: on every closed 1m candle, if one of the zones at the previous candle's close was touched
+ * (zone score ≥ 1), stores an alert and emits 'alert:new'. Independent of the signal engine; a fixed trade plan
+ * (or a no-trade reason) is written to the alert, see plan.ts; AlertOutcomeTracker resolves the open plans.
+ * Backfilled (non-live) candles are stored too; only new ones go to Telegram (see TelegramNotifier).
  */
 export class AlertEngine {
   private readonly db: DatabaseSync
@@ -46,11 +46,11 @@ export class AlertEngine {
     this.unsubs = []
   }
 
-  /** Yeni alarmları döndürür (testler için); aynı mum yeniden işlenirse dedup yüzünden boş döner. */
+  /** Returns the new alerts (for tests); if the same candle is processed again the result is empty because of dedup. */
   onStored(symbol: string, candle: Candle): LevelAlert[] {
     const inst = this.instruments.get(symbol)
     if (!inst) return []
-    // Önceki mum yoksa (boşluk) yön bilinmez: alarm yok. Bölgeler önceki mumun kapanışındaki hâliyle (bu mumun seviye güncellemesi yok).
+    // With no previous candle (gap) the direction is unknown: no alert. Zones are as of the previous candle's close (without this candle's level update).
     const prev = getCandles(this.db, symbol, candle.ts - MIN, candle.ts)[0]
     if (!prev) return []
     const snap = snapshotAt({
@@ -60,9 +60,9 @@ export class AlertEngine {
 
     const out: LevelAlert[] = []
     for (const { zone, side } of detectTouches(prev.c, candle, snap.zones)) {
-      // Aynı mumda önceki bölge için az önce eklenen alarm da DB'de olduğundan kesişen komşu bölge de elenir (üye paylaşan bölge de, bkz. hasRecentAlert).
+      // An alert just added for a previous zone on the same candle is also in the DB, so an overlapping neighbouring zone is rejected too (as is a zone sharing members, see hasRecentAlert).
       if (hasRecentAlert(this.db, symbol, side, zone.low, zone.high, zone.members.map(m => m.id), candle.ts - ALERT_DEDUP_HOURS * HOUR)) continue
-      // Dokunma numarası ve retest: eklemeden önce hesaplanır (bu alarm sayılmaz); aynı mumda daha önce eklenen komşu bölge alarmı sayılır.
+      // Touch number and retest: computed before inserting (this alert is not counted); a neighbouring zone alert added earlier on the same candle is counted.
       const history = zoneTouchHistory(this.db, symbol, zone.low, zone.high, zone.members.map(m => m.id), candle.ts - TOUCH_WINDOW_HOURS * HOUR)
       const touchNo = history.count + 1
       const retest = history.lastSide !== null && history.lastSide !== side

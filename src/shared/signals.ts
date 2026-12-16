@@ -7,11 +7,11 @@ export type Trigger = typeof TRIGGERS[number]
 export type Direction = 'long' | 'short'
 export type Reason = 'no_target' | 'sl_too_wide' | 'conflict' | 'filtered' | 'dedup' | 'low_score' | 'data_gap'
 export type SignalState = 'open' | 'tp1' | 'tp2' | 'be' | 'sl' | 'timeout' | 'ambiguous'
-export type ScorePart = { key: string; points: number | null } // null = bilinmiyor (puana katılmaz)
+export type ScorePart = { key: string; points: number | null } // null = unknown (does not count toward the score)
 
 export interface Signal {
   id: number
-  ts: number // tetik mumunun kapanışı
+  ts: number // close of the trigger candle
   symbol: string
   tf: SignalTf
   trigger: Trigger
@@ -22,10 +22,10 @@ export interface Signal {
   tp2: number | null
   score: number
   scoreParts: ScorePart[]
-  zoneMembers: string[] // seviye kimlikleri
+  zoneMembers: string[] // level IDs
   families: LevelFamily[]
   levelsSnapshot: Level[]
-  notes: string[] // gerekçe ekleri: "ayrıca 15m'de de", diğer uygun bölgeler (spec §10.2(a), §10.4)
+  notes: string[] // rationale extras: "also on 15m", other eligible zones (spec §10.2(a), §10.4)
   paramVersion: number
   sent: boolean
   reasons: Reason[]

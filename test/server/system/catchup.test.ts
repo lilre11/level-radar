@@ -39,7 +39,7 @@ function setup(opts: { fakeOpts?: Parameters<typeof fakeOkxFetch>[1]; wrap?: (f:
 }
 
 describe('catchUp', () => {
-  it('boş DB, initialDays 2 -> aralıkta delik yok; ilerleme yayılır', async () => {
+  it('empty DB, initialDays 2 -> no holes in the range; progress is emitted', async () => {
     const { db, bus, run, dayStart, toMin } = setup()
     const progress: number[] = []
     bus.on('backfill:progress', p => progress.push(p.doneMs / p.totalMs))
@@ -50,7 +50,7 @@ describe('catchUp', () => {
     expect(progress.at(-1)).toBe(1)
   })
 
-  it('mevcut veri t-3sa’e kadar -> yalnızca ~180 dakika istenir', async () => {
+  it('existing data up to t-3h -> only ~180 minutes are requested', async () => {
     const requests: URL[] = []
     const { db, run, dayStart, toMin } = setup({ fakeOpts: { requests } })
     upsertCandles(db, I, makeCandles(dayStart, (toMin - 3 * HOUR - dayStart) / MIN))
@@ -61,11 +61,11 @@ describe('catchUp', () => {
     expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
   })
 
-  it('yarış penceresi sembolün kendi to değerinden başlar: uzun geri doldurmada saat ilerlese de eksik kalmaz', async () => {
+  it('the race window starts from the symbol\'s own to value: nothing is missing even if the clock advances during a long backfill', async () => {
     const { db, clock, run, dayStart, toMin } = setup({
       storeMinutes: (tfStart(NOW0, '1m') - tfStart(NOW0 - 2 * DAY, '1d')) / MIN + 40,
       wrap: base => (async (input, init) => {
-        clock.t = NOW0 + 25 * MIN // geri doldurma sırasında 25 dk geçti; canlı kapanış gelmiyor
+        clock.t = NOW0 + 25 * MIN // 25 min passed during the backfill; no live close arrives
         return base(input, init)
       }) as typeof fetch,
     })
@@ -75,7 +75,7 @@ describe('catchUp', () => {
     expect(findMissingMinutes(db, I, dayStart, end)).toEqual([])
   })
 
-  it('lastCandleTs gerisindeki delik doldurulur; en eski mumdan öteye istek gitmez', async () => {
+  it('a hole behind lastCandleTs is filled; no request goes beyond the oldest candle', async () => {
     const requests: URL[] = []
     const { db, run, dayStart, toMin } = setup({ fakeOpts: { requests } })
     const hole = { from: toMin - 5 * HOUR, to: toMin - 5 * HOUR + 15 * MIN }
@@ -89,7 +89,7 @@ describe('catchUp', () => {
     expect(afters).toContain(hole.to)
   })
 
-  it('geri doldurma sırasında gelen kapanış sonunda DB’dedir, delik yok', async () => {
+  it('a close arriving during the backfill ends up in the DB, no holes', async () => {
     let live: (() => void) | null = null
     const { db, bus, clock, run, dayStart, toMin } = setup({
       storeMinutes: undefined,
@@ -98,7 +98,7 @@ describe('catchUp', () => {
         return base(input, init)
       }) as typeof fetch,
     })
-    // mağaza yalnızca toMin'den önceki dakikaları içerir; toMin mumu canlı gelir
+    // the store only holds minutes before toMin; the toMin candle arrives live
     const stored: boolean[] = []
     bus.on('candle1m:stored', e => stored.push(e.live))
     live = () => {
@@ -112,7 +112,7 @@ describe('catchUp', () => {
     expect(stored.length).toBe(1)
   })
 
-  it('kalıcı REST hatasıyla düşen çağrı ikinci çağrıda tamamlanır; tutulan mum kaybolmaz', async () => {
+  it('a call that fails on a persistent REST error completes on the second call; the held candle is not lost', async () => {
     let broken = true
     let n = 0
     const { db, bus, run, dayStart, toMin } = setup({
@@ -128,7 +128,7 @@ describe('catchUp', () => {
     expect(findMissingMinutes(db, I, dayStart, toMin + MIN)).toEqual([])
   })
 
-  it('eşzamanlı çağrılar sıraya girer', async () => {
+  it('concurrent calls are queued', async () => {
     const order: string[] = []
     let inFlight = 0
     let maxInFlight = 0
@@ -149,7 +149,7 @@ describe('catchUp', () => {
     expect(maxInFlight).toBe(1)
   })
 
-  it('bir çağrı hata verse de sıradaki çağrı çalışır', async () => {
+  it('the next call still runs even if one call fails', async () => {
     let broken = true
     const { db, run, dayStart, toMin } = setup({
       wrap: base => (async (input, init) => {
@@ -165,7 +165,7 @@ describe('catchUp', () => {
     expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
   })
 
-  it('lastAlive 10 dk önce -> 4 akış için gap; 30 sn önce -> 0; candlesOnly -> 0', async () => {
+  it('lastAlive 10 min ago -> a gap for 4 feeds; 30 s ago -> 0; candlesOnly -> 0', async () => {
     const a = setup()
     kvSet(a.db, 'lastAlive', NOW0 - 10 * MIN)
     await a.run({ candlesOnly: true })
@@ -181,14 +181,14 @@ describe('catchUp', () => {
     expect(listGaps(b.db, 10)).toEqual([])
   })
 
-  it('REST hatası gap satırlarını silmez', async () => {
+  it('a REST error does not delete gap rows', async () => {
     const { db, run } = setup({ wrap: () => (async () => { throw new Error('down') }) as typeof fetch })
     kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
     await expect(run()).rejects.toThrow('down')
     expect(listGaps(db, 10).length).toBe(4)
   })
 
-  it('çağrıdan hemen sonra lastAlive ezilse de özgün çevrimdışı süre kaydedilir', async () => {
+  it('the original offline period is recorded even if lastAlive is overwritten right after the call', async () => {
     const { db, run } = setup()
     kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
     const p = run()
@@ -199,7 +199,7 @@ describe('catchUp', () => {
     expect(gaps.every(g => g.fromTs === NOW0 - 10 * MIN)).toBe(true)
   })
 
-  it('offlineFrom lastAlive’ı geçersiz kılar', async () => {
+  it('offlineFrom overrides lastAlive', async () => {
     const { db, run } = setup()
     kvSet(db, 'lastAlive', NOW0 - 10 * MIN)
     await run({ offlineFrom: NOW0 - 20 * MIN })
@@ -209,13 +209,13 @@ describe('catchUp', () => {
     expect(listGaps(b.db, 10).length).toBe(4)
   })
 
-  it('lastAlive yoksa (ilk çalışma) gap yazılmaz', async () => {
+  it('no gap is written if lastAlive is absent (first run)', async () => {
     const { db, run } = setup()
     await run()
     expect(listGaps(db, 10)).toEqual([])
   })
 
-  it('tam akış: OI ve funding geçmişi de yazılır', async () => {
+  it('full flow: OI and funding history are written too', async () => {
     const t = tfStart(NOW0, '1h')
     const { db, run } = setup({
       fakeOpts: {
@@ -229,20 +229,20 @@ describe('catchUp', () => {
     expect(getFunding(db, I, 'settled', 0, Infinity).length).toBe(1)
   })
 
-  it('OI geçmişi ucu hata verirse çağrı yine çözülür, mumlar tamamdır, hata günlüğe yazılır', async () => {
+  it('if the OI history endpoint fails the call still resolves, candles are complete, the error is logged', async () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     const { db, run, dayStart, toMin } = setup({
       fakeOpts: { failOnce: { path: '/api/v5/rubik/stat/contracts/open-interest-history', page: 1, code: '50000' } },
     })
     await expect(run()).resolves.toBeUndefined()
     expect(findMissingMinutes(db, I, dayStart, toMin)).toEqual([])
-    expect(errors).toHaveBeenCalledWith('[yakalama] OI/funding geçmişi alınamadı', expect.any(Error))
+    expect(errors).toHaveBeenCalledWith('[catch-up] could not fetch OI/funding history', expect.any(Error))
     errors.mockRestore()
   })
 })
 
 describe('startHeartbeat', () => {
-  it('hemen bir kez yazar, sonra her dakika; stop durdurur', () => {
+  it('writes once immediately, then every minute; stop halts it', () => {
     const db = openDb(':memory:')
     let t = 1000
     let tick: () => void = () => {}

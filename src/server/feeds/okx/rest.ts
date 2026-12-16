@@ -11,7 +11,7 @@ export class OkxError extends Error {
 }
 
 const WINDOW_MS = 2000
-/** 2 sn penceredeki kapasite: OKX sınırlarının %80'i. Sıra önemli: ilk eşleşen kazanır. */
+/** Capacity in the 2 s window: 80% of the OKX limits. Order matters: the first match wins. */
 const CAPACITY: Array<[suffix: string, capacity: number]> = [
   ['/market/history-candles', 16],
   ['/market/candles', 32],
@@ -66,7 +66,7 @@ export class OkxRest {
           if (body.code !== '50011') throw err
         }
       } catch (e) {
-        // Yalnızca ağ hatası yeniden denenir; OkxError (50011 hariç) hemen fırlar.
+        // Only network errors are retried; OkxError (except 50011) throws immediately.
         if (e instanceof OkxError) throw e
         err = e as Error
       }
@@ -80,6 +80,6 @@ export async function fetchInstrument(rest: OkxRest, instId: string): Promise<In
   const [d] = await rest.get<{ instId: string; ctVal: string; tickSz: string; lotSz: string }>(
     '/api/v5/public/instruments', { instType: 'SWAP', instId },
   )
-  if (!d) throw new OkxError('NO_DATA', `instrument bulunamadı: ${instId}`)
+  if (!d) throw new OkxError('NO_DATA', `instrument not found: ${instId}`)
   return { instId: d.instId, ctVal: Number(d.ctVal), tickSz: Number(d.tickSz), lotSz: Number(d.lotSz) }
 }

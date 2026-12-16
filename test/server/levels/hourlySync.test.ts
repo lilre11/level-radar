@@ -15,7 +15,7 @@ const instruments: InstrumentInfo[] = [
   { instId: BTC, ctVal: 0.01, tickSz: 0.1, lotSz: 1 },
   { instId: ETH, ctVal: 0.1, tickSz: 0.1, lotSz: 1 },
 ]
-const T0 = Date.UTC(2026, 11, 4, 10, 30) // saat başından 30 dk sonra
+const T0 = Date.UTC(2026, 11, 4, 10, 30) // 30 min after the top of the hour
 
 vi.mock('../../../src/server/feeds/okx/hourly.ts', () => ({ syncHourly: vi.fn() }))
 const { syncHourly } = await import('../../../src/server/feeds/okx/hourly.ts')
@@ -47,7 +47,7 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks() })
 
 describe('HourlySync', () => {
-  it('catchup:done: her sembol için syncHourly ve refreshDeep bir kez', async () => {
+  it('catchup:done: syncHourly and refreshDeep once per symbol', async () => {
     const s = setup()
     s.done()
     await vi.advanceTimersByTimeAsync(0)
@@ -56,7 +56,7 @@ describe('HourlySync', () => {
     s.h.stop()
   })
 
-  it('ikinci catchup:done yeni bir tur açar', async () => {
+  it('a second catchup:done opens a new round', async () => {
     const s = setup()
     s.done()
     await vi.advanceTimersByTimeAsync(0)
@@ -67,7 +67,7 @@ describe('HourlySync', () => {
     s.h.stop()
   })
 
-  it('saat başı + 2 dk geçince tekrar çalışır', async () => {
+  it('runs again at the top of the hour + 2 min', async () => {
     const s = setup() // 10:30
     await vi.advanceTimersByTimeAsync(31 * MIN) // 11:01
     expect(sync).not.toHaveBeenCalled()
@@ -80,7 +80,7 @@ describe('HourlySync', () => {
     s.h.stop()
   })
 
-  it('süren tur varken gelen tetik ikinci eşzamanlı tur açmaz', async () => {
+  it('a trigger arriving during a running round does not open a second concurrent round', async () => {
     const s = setup()
     let release!: () => void
     sync.mockImplementationOnce(() => new Promise(res => { release = () => res({ added: 0, complete: true }) }))
@@ -92,12 +92,12 @@ describe('HourlySync', () => {
     expect(sync).toHaveBeenCalledTimes(1)
     release()
     await vi.advanceTimersByTimeAsync(0)
-    expect(sync).toHaveBeenCalledTimes(2) // aynı turun ETH adımı; ek tur yok
+    expect(sync).toHaveBeenCalledTimes(2) // the ETH step of the same round; no extra round
     expect(symbols()).toEqual([BTC, ETH])
     s.h.stop()
   })
 
-  it('stop sonrası çağrı yok', async () => {
+  it('no calls after stop', async () => {
     const s = setup()
     s.h.stop()
     s.done()
@@ -105,9 +105,9 @@ describe('HourlySync', () => {
     expect(sync).not.toHaveBeenCalled()
   })
 
-  it('hazır olmayan sembolde hata: 5 dk sonra tek seferlik yeniden deneme turu', async () => {
+  it('error on a symbol that is not ready: a one-off retry round after 5 min', async () => {
     const s = setup()
-    sync.mockRejectedValueOnce(new Error('OKX yok'))
+    sync.mockRejectedValueOnce(new Error('OKX down'))
     s.done()
     await vi.advanceTimersByTimeAsync(0)
     expect(sync).toHaveBeenCalledTimes(2)
@@ -115,12 +115,12 @@ describe('HourlySync', () => {
     expect(sync).toHaveBeenCalledTimes(2)
     await vi.advanceTimersByTimeAsync(1)
     expect(symbols()).toEqual([BTC, ETH, BTC, ETH])
-    await vi.advanceTimersByTimeAsync(20 * MIN) // 10:55: başarılı turdan sonra yeni deneme yok, saatlik tur 11:02'de
+    await vi.advanceTimersByTimeAsync(20 * MIN) // 10:55: no new attempt after a successful round, the hourly round is at 11:02
     expect(sync).toHaveBeenCalledTimes(4)
     s.h.stop()
   })
 
-  it('tamamlanmayan geri doldurma da 5 dk sonra yeniden denenir; stop zamanlayıcıyı bırakır', async () => {
+  it('an incomplete backfill is also retried after 5 min; stop releases the timer', async () => {
     const s = setup()
     sync.mockResolvedValueOnce({ added: 300, complete: false })
     s.done()
@@ -136,10 +136,10 @@ describe('HourlySync', () => {
     expect(sync).toHaveBeenCalledTimes(6)
   })
 
-  it('hazır sembolde hata yeniden deneme kurmaz (saatlik tur yeter)', async () => {
+  it('an error on a ready symbol schedules no retry (the hourly round suffices)', async () => {
     const s = setup()
     kvSet(s.db, deepReadyKey(BTC), true)
-    sync.mockRejectedValueOnce(new Error('OKX yok'))
+    sync.mockRejectedValueOnce(new Error('OKX down'))
     s.done()
     await vi.advanceTimersByTimeAsync(0)
     await vi.advanceTimersByTimeAsync(30 * MIN) // 11:00
@@ -147,7 +147,7 @@ describe('HourlySync', () => {
     s.h.stop()
   })
 
-  it('hazır depoda rutin ekleme (≤ 24 mum) loglanmaz; büyük ekleme ve eksik geçmiş loglanır', async () => {
+  it('a routine addition (≤ 24 candles) to a ready store is not logged; a large addition and incomplete history are logged', async () => {
     const s = setup()
     sync.mockResolvedValueOnce({ added: 2, complete: true }).mockResolvedValueOnce({ added: 30, complete: true })
     s.done()
@@ -155,28 +155,28 @@ describe('HourlySync', () => {
     sync.mockResolvedValueOnce({ added: 5, complete: false })
     s.done()
     await vi.advanceTimersByTimeAsync(0)
-    expect(messages(console.log).filter(m => m.includes('mum eklendi'))).toEqual([
-      `[derin] ${ETH} 1H: 30 mum eklendi`,
-      `[derin] ${BTC} 1H: 5 mum eklendi (geçmiş henüz tamamlanmadı)`,
+    expect(messages(console.log).filter(m => m.includes('candles added'))).toEqual([
+      `[deep] ${ETH} 1H: 30 candles added`,
+      `[deep] ${BTC} 1H: 5 candles added (history not complete yet)`,
     ])
     s.h.stop()
   })
 
-  it('refreshDeep hatası kendi mesajıyla loglanır', async () => {
-    const s = setup({ refreshDeep: sym => { if (sym === BTC) throw new Error('disk dolu') } })
+  it('a refreshDeep error is logged with its own message', async () => {
+    const s = setup({ refreshDeep: sym => { if (sym === BTC) throw new Error('disk full') } })
     s.done()
     await vi.advanceTimersByTimeAsync(0)
     expect(s.refreshed).toEqual([BTC, ETH])
-    expect(messages(console.error)).toEqual([`[derin] ${BTC} derin seviyeler tazelenemedi: disk dolu`])
+    expect(messages(console.error)).toEqual([`[deep] ${BTC} deep levels could not be refreshed: disk full`])
     s.h.stop()
   })
 
-  it('rest hatası sonraki tura engel olmaz', async () => {
+  it('a rest error does not block the next round', async () => {
     const s = setup()
-    sync.mockRejectedValueOnce(new Error('OKX yok'))
+    sync.mockRejectedValueOnce(new Error('OKX down'))
     s.done()
     await vi.advanceTimersByTimeAsync(0)
-    expect(s.refreshed).toEqual([ETH]) // BTC hatalı: refreshDeep yok, ETH sürdü
+    expect(s.refreshed).toEqual([ETH]) // BTC failed: no refreshDeep, ETH continued
     expect(console.error).toHaveBeenCalled()
     s.done()
     await vi.advanceTimersByTimeAsync(0)

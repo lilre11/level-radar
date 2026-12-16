@@ -18,14 +18,14 @@ export interface BusEvents {
   'level:touch': { symbol: string; level: Level; ts: number; price: number }
   'system:wake': { from: number; to: number }
   'backfill:progress': { symbol: string; doneMs: number; totalMs: number }
-  /** Başarılı yakalama ve seviye yeniden hesabından sonra; istemci mumları yeniden yükler. */
+  /** After a successful catch-up and level recompute; the client reloads candles. */
   'catchup:done': { reason: string; candlesOnly: boolean; at: number }
-  /** Her aday (gönderilsin gönderilmesin), kayıttan sonra. */
+  /** Every candidate (sent or not), after it is stored. */
   'signal:new': Signal
   'signal:update': { signal: Signal; update: SignalUpdate }
-  /** Seviye dokunma alarmı, kayıttan sonra (Telegram yalnızca yeni olanları gönderir). */
+  /** Level touch alert, after it is stored (Telegram only sends new ones). */
   'alert:new': LevelAlert
-  /** Alarmın işlem planı sonuçlandı (TP ya da SL), kayıttan sonra; alert.outcome dolu. */
+  /** The alert's trade plan resolved (TP or SL), after it is stored; alert.outcome is set. */
   'alert:resolved': LevelAlert
 }
 

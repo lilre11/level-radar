@@ -7,11 +7,11 @@ import { startApp, WEB_DIR } from './startup.ts'
 type Handler = (req: Request, env: HttpBindings | Http2Bindings) => Response | Promise<Response>
 
 const cfg = loadConfig(process.env)
-if (!existsSync(WEB_DIR)) console.warn('Arayüz derlenmemiş: önce `npm run build` çalıştırın')
+if (!existsSync(WEB_DIR)) console.warn('The web UI is not built: run `npm run build` first')
 
-// Port, veritabanı ve akışlardan önce alınır: ikinci bir `npm start` hiçbir şey açmadan hemen çıkar.
-// Uygulama kurulana kadar istekler sakin bir 503 alır.
-let handle: Handler = () => new Response('Seviye Radar başlatılıyor; birkaç saniye sonra sayfayı yenileyin.', {
+// The port is taken before the database and feeds: a second `npm start` exits immediately without opening anything.
+// Until the app is set up, requests get a calm 503.
+let handle: Handler = () => new Response('Level Radar is starting; refresh the page in a few seconds.', {
   status: 503, headers: { 'Content-Type': 'text/plain; charset=utf-8', 'Retry-After': '5' },
 })
 try {
@@ -23,13 +23,13 @@ try {
 
 const app = await startApp(cfg)
 handle = (req, env) => app.api.fetch(req, env)
-void app.ready.then(() => console.log('Veriler güncel, seviyeler hesaplandı'))
+void app.ready.then(() => console.log('Data is up to date, levels computed'))
 
 let stopping = false
 const shutdown = async (signal: string) => {
   if (stopping) return
   stopping = true
-  console.log(`${signal} alındı, kapatılıyor...`)
+  console.log(`${signal} received, shutting down...`)
   try {
     await app.stop()
   } finally {

@@ -8,8 +8,8 @@ import type { Recorder } from './recorder.ts'
 const LIVE_MAX_AGE_MS = 60_000
 
 /**
- * Canlı mum kapanışlarını DB'ye yazar. `hold()` ile geri doldurma sürerken kapanışlar ara belleğe
- * alınır, `release()` ts sırasıyla yazar. Taker verisi varış anında birleştirilir (recorder 10 dk saklar).
+ * Writes live candle closes to the DB. While a backfill runs under `hold()`, closes are buffered
+ * and `release()` writes them in ts order. Taker data is merged on arrival (the recorder keeps 10 min).
  */
 export class CandleIngest {
   private readonly bus: Bus

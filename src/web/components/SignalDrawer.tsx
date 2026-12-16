@@ -8,22 +8,22 @@ import {
 import { onSignalEvent } from '../useStream.ts'
 import { SignalChart } from './SignalChart.tsx'
 
-/** Gönderme eşiği (spec §10.5). */
+/** Send threshold (spec §10.5). */
 const SCORE_THRESHOLD = 50
 
 type Mark = 'taken' | 'skipped' | null
-const MARKS: Array<{ v: Mark; label: string }> = [{ v: 'taken', label: 'Girdim' }, { v: 'skipped', label: 'Geçtim' }, { v: null, label: 'İşaretsiz' }]
+const MARKS: Array<{ v: Mark; label: string }> = [{ v: 'taken', label: 'Took it' }, { v: 'skipped', label: 'Skipped' }, { v: null, label: 'Unmarked' }]
 
 interface Props {
   id: number
-  /** Sembolün fiyat adımı (fiyat biçimi); bilinmiyorsa null. */
+  /** The symbol's tick size (price format); null if unknown. */
   tickSzOf: (symbol: string) => number | null
   onClose: () => void
-  /** Listedeki komşu sinyale geçiş; yoksa undefined. */
+  /** Move to the neighbouring signal in the list; undefined if there is none. */
   onPrev?: () => void
   onNext?: () => void
   onShowOnPanel: (s: Signal) => void
-  /** Girdim/Geçtim değişince güncellenmiş sinyal (listeyi ve istatistiği yenilemek için). */
+  /** The updated signal when Took it/Skipped changes (to refresh the list and the statistics). */
   onChange: (s: Signal) => void
 }
 
@@ -33,7 +33,7 @@ export function SignalDrawer({ id, tickSzOf, onClose, onPrev, onNext, onShowOnPa
   const [load, setLoad] = useState<Load>({ kind: 'loading' })
   const rootRef = useRef<HTMLElement>(null)
 
-  // Açılınca odak çekmeceye geçer; kapanınca önceki öğeye döner.
+  // On open, focus moves to the drawer; on close it returns to the previous element.
   useEffect(() => {
     const before = document.activeElement as HTMLElement | null
     rootRef.current?.focus({ preventScroll: true })
@@ -45,11 +45,11 @@ export function SignalDrawer({ id, tickSzOf, onClose, onPrev, onNext, onShowOnPa
     if (!keep) setLoad({ kind: 'loading' })
     getSignal(id)
       .then(r => { if (!off) setLoad({ kind: 'ok', signal: r.signal, updates: r.updates }) })
-      .catch(e => { if (!off && !keep) setLoad({ kind: 'error', message: e instanceof Error ? e.message : 'Sinyal alınamadı.' }) })
+      .catch(e => { if (!off && !keep) setLoad({ kind: 'error', message: e instanceof Error ? e.message : 'Could not load the signal.' }) })
     return () => { off = true }
   }, [id])
   useEffect(() => fetchDetail(false), [fetchDetail])
-  // Bu sinyalin durumu canlı değişince ayrıntı yenilenir (zaman çizelgesi dahil).
+  // When this signal's state changes live, the detail is refreshed (timeline included).
   useEffect(() => onSignalEvent(ev => { if (ev.signal.id === id) fetchDetail(true) }), [id, fetchDetail])
 
   const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') { e.stopPropagation(); onClose() } }
@@ -62,24 +62,24 @@ export function SignalDrawer({ id, tickSzOf, onClose, onPrev, onNext, onShowOnPa
           {signal
             ? <>
                 <span className={`dir ${signal.direction}`}>{signal.direction === 'long' ? '▲ Long' : '▼ Short'}</span>
-                {symbolShort(signal.symbol)} · {signal.tf} · {TRIGGER_LABEL[signal.trigger]} · Güven {signal.score}
+                {symbolShort(signal.symbol)} · {signal.tf} · {TRIGGER_LABEL[signal.trigger]} · Confidence {signal.score}
               </>
-            : 'Sinyal ayrıntısı'}
+            : 'Signal detail'}
         </div>
         {signal && (
           <div className="dr-sub num">
-            {formatTR(signal.ts)} TSİ · {signal.sent ? 'Telegram’a gönderildi' : 'gönderilmedi'} ·{' '}
-            {signal.sent ? <span className={`st ${signal.state}`}>{STATE_LABEL[signal.state]}</span> : 'aday'}
+            {formatTR(signal.ts)} TRT · {signal.sent ? 'sent to Telegram' : 'not sent'} ·{' '}
+            {signal.sent ? <span className={`st ${signal.state}`}>{STATE_LABEL[signal.state]}</span> : 'candidate'}
           </div>
         )}
         <div className="dr-close">
-          <button type="button" className="btn btn-ghost btn-icon" aria-label="Önceki sinyal" disabled={!onPrev} onClick={onPrev}>↑</button>
-          <button type="button" className="btn btn-ghost btn-icon" aria-label="Sonraki sinyal" disabled={!onNext} onClick={onNext}>↓</button>
-          <button type="button" className="btn btn-ghost btn-icon" aria-label="Kapat" onClick={onClose}>✕</button>
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Previous signal" disabled={!onPrev} onClick={onPrev}>↑</button>
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Next signal" disabled={!onNext} onClick={onNext}>↓</button>
+          <button type="button" className="btn btn-ghost btn-icon" aria-label="Close" onClick={onClose}>✕</button>
         </div>
       </div>
 
-      {load.kind === 'loading' && <p className="dr-note" role="status">Yükleniyor…</p>}
+      {load.kind === 'loading' && <p className="dr-note" role="status">Loading…</p>}
       {load.kind === 'error' && <p className="dr-note" role="alert">{load.message}</p>}
       {load.kind === 'ok' && (
         <Detail signal={load.signal} updates={load.updates} tickSz={tickSzOf(load.signal.symbol) ?? 0.1} onShowOnPanel={onShowOnPanel} onChange={s => {
@@ -100,8 +100,8 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
   const levels: Array<{ k: string; price: number; r: string; src: string }> = [
     ...(s.tp2 === null ? [] : [{ k: 'TP2', price: s.tp2, r: formatR(priceToR(s, s.tp2)), src: '' }]),
     { k: 'TP1', price: s.tp1, r: formatR(priceToR(s, s.tp1)), src: '' },
-    { k: 'Giriş', price: s.entry, r: '', src: 'tetik kapanışı' },
-    { k: 'SL', price: s.sl, r: formatR(-1), src: `−%${(100 * risk / s.entry).toFixed(2).replace('.', ',')}` },
+    { k: 'Entry', price: s.entry, r: '', src: 'trigger close' },
+    { k: 'SL', price: s.sl, r: formatR(-1), src: `−${(100 * risk / s.entry).toFixed(2)}%` },
   ]
   const known = s.scoreParts.filter(p => p.points !== null)
   const unknown = s.scoreParts.filter(p => p.points === null)
@@ -110,7 +110,7 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
   return (
     <>
       <section className="dr-sec" aria-labelledby="dr-h-chart">
-        <h3 id="dr-h-chart">Sinyal anı <span className="meta">{s.tf} · seviye anlık görüntüsüyle</span></h3>
+        <h3 id="dr-h-chart">Signal time <span className="meta">{s.tf} · with level snapshot</span></h3>
         <div className="dr-chart-box">
           <SignalChart signal={s} tickSz={tickSz} />
         </div>
@@ -121,34 +121,34 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
             </div>
           ))}
         </dl>
-        <button type="button" className="btn dr-panel-btn" onClick={() => onShowOnPanel(s)}>Panelde göster</button>
+        <button type="button" className="btn dr-panel-btn" onClick={() => onShowOnPanel(s)}>Show on Panel</button>
       </section>
 
       {s.sent && (
         <section className="dr-sec" aria-labelledby="dr-h-res">
-          <h3 id="dr-h-res">Sonuç <span className="meta num">brüt {formatR(s.rGross)} · net {formatR(s.rNet)}</span></h3>
+          <h3 id="dr-h-res">Outcome <span className="meta num">gross {formatR(s.rGross)} · net {formatR(s.rNet)}</span></h3>
           <Excursion s={s} />
         </section>
       )}
 
       <section className="dr-sec" aria-labelledby="dr-h-score">
-        <h3 id="dr-h-score">Güven puanı <span className="meta num">{s.score} / eşik {SCORE_THRESHOLD}</span></h3>
+        <h3 id="dr-h-score">Confidence score <span className="meta num">{s.score} / threshold {SCORE_THRESHOLD}</span></h3>
         <div className="dr-meter" aria-hidden="true"><span style={{ width: `${Math.max(0, Math.min(100, s.score))}%` }} /><i style={{ left: `${SCORE_THRESHOLD}%` }} /></div>
-        <div className="dr-scale num" aria-hidden="true"><span>0</span><span>eşik {SCORE_THRESHOLD}</span><span>100</span></div>
+        <div className="dr-scale num" aria-hidden="true"><span>0</span><span>threshold {SCORE_THRESHOLD}</span><span>100</span></div>
         <dl className="dr-parts num">
           {known.map(p => (
             <div key={p.key} className={p.points === 0 ? 'zero' : ''}>
               <dt>{scorePartLabel(p.key, s.trigger)}</dt><dd>{formatPoints(p.points!)}</dd>
             </div>
           ))}
-          <div className="total"><dt>Toplam</dt><dd>{s.score}</dd></div>
+          <div className="total"><dt>Total</dt><dd>{s.score}</dd></div>
         </dl>
         {unknown.length > 0 && (
           <>
-            <h4 className="dr-sub-h">Bilinmiyor <span>(puana katılmadı)</span></h4>
+            <h4 className="dr-sub-h">Unknown <span>(not counted in the score)</span></h4>
             <dl className="dr-parts num">
               {unknown.map(p => (
-                <div key={p.key} className="zero"><dt>{scorePartLabel(p.key, s.trigger)}</dt><dd>bilinmiyor</dd></div>
+                <div key={p.key} className="zero"><dt>{scorePartLabel(p.key, s.trigger)}</dt><dd>unknown</dd></div>
               ))}
             </dl>
           </>
@@ -156,15 +156,15 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
       </section>
 
       <section className="dr-sec" aria-labelledby="dr-h-why">
-        <h3 id="dr-h-why">Gönderilmeme sebepleri</h3>
+        <h3 id="dr-h-why">Reasons not sent</h3>
         {s.sent
-          ? <p className="dr-ok">Gönderildi; sebep yok.</p>
+          ? <p className="dr-ok">Sent; no reason.</p>
           : reasons.length === 0
-            ? <p className="dr-ok">Gönderilmedi; kayıtlı sebep yok.</p>
+            ? <p className="dr-ok">Not sent; no recorded reason.</p>
             : (
               <ul className="dr-reasons">
                 {reasons.map((r, i) => (
-                  <li key={r}><span className={`rk${i === 0 ? ' main' : ''}`}>{i === 0 ? 'ana' : 'ek'}</span><span>{REASON_LONG[r]}</span></li>
+                  <li key={r}><span className={`rk${i === 0 ? ' main' : ''}`}>{i === 0 ? 'main' : 'extra'}</span><span>{REASON_LONG[r]}</span></li>
                 ))}
               </ul>
             )}
@@ -174,23 +174,23 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
       </section>
 
       <section className="dr-sec" aria-labelledby="dr-h-tl">
-        <h3 id="dr-h-tl">Durum zaman çizelgesi <span className="meta">TSİ</span></h3>
+        <h3 id="dr-h-tl">State timeline <span className="meta">TRT</span></h3>
         <ol className="dr-timeline num">
           <li>
             <span className="pin on" aria-hidden="true" /><time>{formatTR(s.ts)}</time>
-            <span className="what">Oluştu · giriş {px(s.entry)}<small>{s.tf} kapanışı · {s.sent ? 'Telegram’a gönderildi' : 'gönderilmedi'}</small></span>
+            <span className="what">Created · entry {px(s.entry)}<small>{s.tf} close · {s.sent ? 'sent to Telegram' : 'not sent'}</small></span>
           </li>
           {updates.map(u => (
             <li key={`${u.ts}-${u.state}`}>
               <span className={`pin${u.state === 'tp1' || u.state === 'tp2' ? ' pos' : ' on'}`} aria-hidden="true" /><time>{formatTR(u.ts)}</time>
               <span className="what">
                 {STATE_LABEL[u.state]} · {px(u.price)}
-                {u.rGross !== null && <small>sonuç {formatR(u.rGross)} brüt / {formatR(u.rNet)} net</small>}
+                {u.rGross !== null && <small>result {formatR(u.rGross)} gross / {formatR(u.rNet)} net</small>}
               </span>
             </li>
           ))}
           {s.sent && s.resolvedAt === null && (
-            <li><span className="pin" aria-hidden="true" /><time /><span className="what">Takip ediliyor<small>açık sinyal</small></span></li>
+            <li><span className="pin" aria-hidden="true" /><time /><span className="what">Tracking<small>open signal</small></span></li>
           )}
         </ol>
       </section>
@@ -200,7 +200,7 @@ function Detail({ signal: s, updates, tickSz, onShowOnPanel, onChange }: {
   )
 }
 
-/** MAE–MFE aralığı, −1R / 0 / TP1 / TP2 işaretleriyle. */
+/** MAE–MFE range, with −1R / 0 / TP1 / TP2 marks. */
 function Excursion({ s }: { s: Signal }) {
   const tp1 = priceToR(s, s.tp1)
   const tp2 = s.tp2 === null ? null : priceToR(s, s.tp2)
@@ -238,7 +238,7 @@ function Marking({ s, onChange }: { s: Signal; onChange: (s: Signal) => void }) 
     setBusy(true)
     setErr('')
     try { onChange(await setSignalAction(s.id, v)) }
-    catch (e) { setErr(e instanceof Error ? e.message : 'İşaret kaydedilemedi.') }
+    catch (e) { setErr(e instanceof Error ? e.message : 'Could not save the mark.') }
     finally { setBusy(false) }
   }
   const keys = (e: KeyboardEvent) => {
@@ -251,7 +251,7 @@ function Marking({ s, onChange }: { s: Signal; onChange: (s: Signal) => void }) 
   }
   return (
     <section className="dr-sec last" aria-labelledby="dr-h-mk">
-      <h3 id="dr-h-mk">Girdim / Geçtim</h3>
+      <h3 id="dr-h-mk">Took it / Skipped</h3>
       <div className="dr-marking">
         <div className="seg" role="radiogroup" aria-labelledby="dr-h-mk" onKeyDown={keys}>
           {MARKS.map(m => (
@@ -259,7 +259,7 @@ function Marking({ s, onChange }: { s: Signal; onChange: (s: Signal) => void }) 
               disabled={busy} onClick={() => void set(m.v)}>{m.label}</button>
           ))}
         </div>
-        <span className="dr-src">Değiştirirsen “Girdiklerim” istatistikleri hemen güncellenir.</span>
+        <span className="dr-src">If you change it, the “My trades” statistics update immediately.</span>
         <div className="field-error" role="alert">{err}</div>
       </div>
     </section>

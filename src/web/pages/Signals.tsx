@@ -13,17 +13,17 @@ import {
 import { onSignalEvent, type StreamState } from '../useStream.ts'
 
 const PAGE_SIZE = 50
-/** Art arda gelen olaylarda istatistik bir kez yenilenir. */
+/** With consecutive events the statistics are refreshed once. */
 const STATS_DEBOUNCE_MS = 1500
 
-const SCOPES: Array<{ id: SignalFilter['scope']; label: string }> = [{ id: 'all', label: 'Hepsi' }, { id: 'mine', label: 'Girdiklerim' }]
+const SCOPES: Array<{ id: SignalFilter['scope']; label: string }> = [{ id: 'all', label: 'All' }, { id: 'mine', label: 'My trades' }]
 
 interface Props {
   stream: StreamState
   instruments: InstrumentInfo[]
-  /** Seçili sinyal (`?sig=`); null = çekmece kapalı. */
+  /** Selected signal (`?sig=`); null = drawer closed. */
   sig: number | null
-  /** Seçimi değiştirir; sembol verilirse üst çubuk sembolü de ona geçer (Panel çizgileri doğru grafikte görünsün). */
+  /** Changes the selection; if a symbol is given, the top bar symbol switches to it too (so the Panel lines show on the right chart). */
   onSig: (sig: number | null, sym?: Sym) => void
   onShowOnPanel: (sig: number, sym: Sym) => void
 }
@@ -32,7 +32,7 @@ const toSym = (instId: string): Sym | undefined => SYMBOLS.find(s => s === symbo
 
 export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Props) {
   const [filter, setFilter] = useState<SignalFilter>(DEFAULT_FILTER)
-  /** Sunucudaki güncel parametre sürümü; okunana (ya da okunamayana) kadar liste ve istatistik yüklenmez. */
+  /** Current parameter version on the server; the list and statistics are not loaded until it is read (or fails to be read). */
   const [currentVersion, setCurrentVersion] = useState<number | null>(null)
   const [ready, setReady] = useState(false)
 
@@ -47,14 +47,14 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
   const listQuery = signalQuery(filter).toString()
   const statsQuery = signalQuery(filter, true).toString()
 
-  // Güncel olay işleyicisi için son değerler.
+  // Latest values for the current event handler.
   const filterRef = useRef(filter)
   filterRef.current = filter
   const hasMoreRef = useRef(hasMore)
   hasMoreRef.current = hasMore
   const rowsRef = useRef(rows)
   rowsRef.current = rows
-  // Liste yüklenirken gelen olaylar tamponlanır, yanıt gelince sırayla uygulanır.
+  // Events that arrive while the list is loading are buffered and applied in order when the response arrives.
   const bufferRef = useRef<SignalEvent[] | null>(null)
   const loadSeq = useRef(0)
 
@@ -62,12 +62,12 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
     let cancelled = false
     getSignalSettings()
       .then(s => { if (!cancelled) { setCurrentVersion(s.paramVersion); setFilter(f => ({ ...f, version: s.paramVersion })) } })
-      .catch(() => { /* sürüm okunamazsa tüm sürümler gösterilir */ })
+      .catch(() => { /* if the version cannot be read, all versions are shown */ })
       .finally(() => { if (!cancelled) setReady(true) })
     return () => { cancelled = true }
   }, [])
 
-  // İlk sayfa: süzgeç değişince ve SSE yeniden bağlanınca (kaçan olaylar için) baştan yüklenir.
+  // First page: loaded from the start when the filter changes and when SSE reconnects (for missed events).
   useEffect(() => {
     if (!ready) return
     const seq = ++loadSeq.current
@@ -101,7 +101,7 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
     return () => { cancelled = true }
   }, [ready, statsQuery, stream.catchupSeq, statsTick])
 
-  // Canlı olaylar: yeni sinyal başa eklenir, durum değişimi yerinde işlenir; istatistik gecikmeli yenilenir.
+  // Live events: a new signal is added at the front, a state change is applied in place; the statistics are refreshed with a delay.
   useEffect(() => {
     let timer: ReturnType<typeof setTimeout> | null = null
     const off = onSignalEvent(ev => {
@@ -135,7 +135,7 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
   const select = useCallback((id: number) => onSig(id, toSym(rowsRef.current.find(r => r.id === id)?.symbol ?? '')), [onSig])
   const at = visible.findIndex(s => s.id === sig)
   const step = (d: -1 | 1) => { const n = visible[at + d]; if (n) select(n.id) }
-  // Girdim/Geçtim değişince satır yerinde güncellenir (Girdiklerim kapsamında düşebilir) ve istatistik yenilenir.
+  // When Took it/Skipped changes, the row is updated in place (it may drop out under My trades) and the statistics are refreshed.
   const marked = useCallback((s: Signal) => {
     setRows(r => applySignalEvent(r, { kind: 'new', signal: s }, filterRef.current, hasMoreRef.current))
     setStatsTick(t => t + 1)
@@ -150,34 +150,34 @@ export function Signals({ stream, instruments, sig, onSig, onShowOnPanel }: Prop
   }
 
   return (
-    <section className={`page sg${sig !== null ? ' has-drawer' : ''}`} role="tabpanel" id="page-sinyaller" aria-labelledby="tab-sinyaller">
+    <section className={`page sg${sig !== null ? ' has-drawer' : ''}`} role="tabpanel" id="page-signals" aria-labelledby="tab-signals">
       <div className="sg-main">
         <p className="sg-legacy" role="note">
-          <strong>Eski işlem sinyalleri.</strong> Bu strateji doğrulamayı geçemedi (bkz. docs/research altındaki sonuç raporları);
-          yeni sinyal üretimi kapalı. Bu sayfa doğrulanmamış geçmiş kayıtları salt okunur gösterir; bunlara dayanarak işlem yapma.
+          <strong>Legacy trade signals.</strong> This strategy did not pass validation (see the result reports under docs/research);
+          new signal generation is off. This page shows unvalidated historical records read-only; do not trade on them.
         </p>
         <div className="sg-head">
           <div className="sg-title">
-            <h1>Sinyaller</h1>
-            <p>Saatler Türkiye saati (TSİ).</p>
+            <h1>Signals</h1>
+            <p>Times are Turkey time (TRT).</p>
           </div>
           <div className="sg-ctrls">
-            <div className="seg" role="radiogroup" aria-label="Kapsam" onKeyDown={scopeKeys}>
+            <div className="seg" role="radiogroup" aria-label="Scope" onKeyDown={scopeKeys}>
               {SCOPES.map(s => (
                 <button key={s.id} type="button" role="radio" aria-checked={filter.scope === s.id} tabIndex={filter.scope === s.id ? 0 : -1}
                   onClick={() => patch({ scope: s.id })}>{s.label}</button>
               ))}
             </div>
-            <label className="sg-ctrl">Parametre sürümü
+            <label className="sg-ctrl">Parameter version
               <select className="input" value={filter.version === null ? 'all' : 'cur'} disabled={currentVersion === null}
                 onChange={e => patch({ version: e.target.value === 'cur' ? currentVersion : null })}>
-                {currentVersion !== null && <option value="cur">{`S${currentVersion} (şu anki)`}</option>}
-                <option value="all">Tüm sürümler</option>
+                {currentVersion !== null && <option value="cur">{`S${currentVersion} (current)`}</option>}
+                <option value="all">All versions</option>
               </select>
             </label>
             <label className="switch">
               <input type="checkbox" checked={filter.showUnsent} onChange={e => patch({ showUnsent: e.target.checked })} />
-              <span className="track" aria-hidden="true" />Gönderilmeyen adayları göster
+              <span className="track" aria-hidden="true" />Show unsent candidates
             </label>
           </div>
         </div>

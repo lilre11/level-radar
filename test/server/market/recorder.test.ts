@@ -8,7 +8,7 @@ import { MIN } from '../../../src/shared/time.ts'
 import { listGaps } from '../../../src/server/db/gaps.ts'
 
 const S = 'BTC-USDT-SWAP'
-const T0 = 1_800_000_000_000 - (1_800_000_000_000 % MIN) // dakika başı
+const T0 = 1_800_000_000_000 - (1_800_000_000_000 % MIN) // start of the minute
 
 function setup(now = () => T0) {
   const bus = new Bus()
@@ -26,7 +26,7 @@ const fund = (ts: number) => ({ symbol: S, ts, kind: 'predicted' as const, rate:
 const trade = (ts: number, side: 'buy' | 'sell', qtyCoin: number) => ({ symbol: S, ts, side, qtyCoin, price: 1 })
 
 describe('Recorder', () => {
-  it('aynı dakikada 3 oi + sonraki dakikada 1 → tek satır, son değerle', () => {
+  it('3 oi in the same minute + 1 in the next → a single row, with the last value', () => {
     const { bus, db } = setup()
     bus.emit('oi', oi(T0 + 1000, 1))
     bus.emit('oi', oi(T0 + 20_000, 2))
@@ -36,7 +36,7 @@ describe('Recorder', () => {
     expect(getOi(db, S, '1m', 0, T0 + 10 * MIN)).toEqual([{ symbol: S, ts: T0, period: '1m', oiCoin: 3 }])
   })
 
-  it('funding t, t+2dk, t+6dk → 2 satır', () => {
+  it('funding t, t+2min, t+6min → 2 rows', () => {
     const { bus, db } = setup()
     bus.emit('funding', fund(T0))
     bus.emit('funding', fund(T0 + 2 * MIN))
@@ -44,7 +44,7 @@ describe('Recorder', () => {
     expect(getFunding(db, S, 'predicted', 0, T0 + 10 * MIN)).toHaveLength(2)
   })
 
-  it('takerFor: dakikadan önce bağlı → {0.6, 1}', () => {
+  it('takerFor: connected before the minute → {0.6, 1}', () => {
     const { bus, rec, status } = setup()
     status(true, T0 - 5000)
     bus.emit('trade', trade(T0 + 1000, 'buy', 0.5))
@@ -55,21 +55,21 @@ describe('Recorder', () => {
     expect(r.takerCoverage).toBe(1)
   })
 
-  it('dakika ortasında bağlandı → takerCoverage 0', () => {
+  it('connected mid-minute → takerCoverage 0', () => {
     const { bus, rec, status } = setup()
     status(true, T0 + 30_000)
     bus.emit('trade', trade(T0 + 40_000, 'buy', 0.5))
     expect(rec.takerFor(S, T0).takerCoverage).toBe(0)
   })
 
-  it('bağlı ama işlem yok → 0 / 1; hiç bağlanmadı → null', () => {
+  it('connected but no trades → 0 / 1; never connected → null', () => {
     const { rec, status } = setup()
     expect(rec.takerFor(S, T0)).toEqual({ takerBuyCoin: null, takerCoverage: null })
     status(true, T0 - 1)
     expect(rec.takerFor(S, T0)).toEqual({ takerBuyCoin: 0, takerCoverage: 1 })
   })
 
-  it('dakika içinde kopma → coverage 0', () => {
+  it('disconnect within the minute → coverage 0', () => {
     const { bus, rec, status } = setup()
     status(true, T0 - 1)
     bus.emit('trade', trade(T0 + 1000, 'buy', 1))
@@ -78,7 +78,7 @@ describe('Recorder', () => {
     expect(rec.takerFor(S, T0).takerCoverage).toBe(0)
   })
 
-  it('10 dakikadan eski kovalar silinir', () => {
+  it('buckets older than 10 minutes are deleted', () => {
     const { bus, rec, status } = setup()
     status(true, T0 - 1)
     bus.emit('trade', trade(T0 + 1000, 'buy', 1))
@@ -86,7 +86,7 @@ describe('Recorder', () => {
     expect(rec.takerFor(S, T0).takerBuyCoin).toBe(0)
   })
 
-  it('liquidation kaydedilir (tekrar yazılmaz)', () => {
+  it('liquidation is recorded (not written again)', () => {
     const { bus, db } = setup()
     const l = { venue: 'okx' as const, symbol: S, ts: T0, receivedAt: T0, liqSide: 'long' as const, qtyCoin: 1, price: 1, notionalUsd: 1, late: false }
     bus.emit('liquidation', l)
@@ -94,7 +94,7 @@ describe('Recorder', () => {
     expect((db.prepare('SELECT COUNT(*) n FROM liquidations').get() as { n: number }).n).toBe(1)
   })
 
-  describe('OKX kesintisi (uyanıkken)', () => {
+  describe('OKX outage (while awake)', () => {
     function outageSetup() {
       let t = T0
       const ctx = setup(() => t)
@@ -102,7 +102,7 @@ describe('Recorder', () => {
     }
     const outages = (db: ReturnType<typeof openDb>) => listGaps(db, 100).filter((g) => g.reason === 'outage')
 
-    it('90 sn kopma → 4 outage satırı, doğru aralık', () => {
+    it('90 s disconnect → 4 outage rows, correct range', () => {
       const { db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)
@@ -112,7 +112,7 @@ describe('Recorder', () => {
       for (const g of rows) expect([g.fromTs, g.toTs]).toEqual([T0 + 10_000, T0 + 100_000])
     })
 
-    it('30 sn kopma → satır yok', () => {
+    it('30 s disconnect → no rows', () => {
       const { db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)
@@ -120,7 +120,7 @@ describe('Recorder', () => {
       expect(outages(db)).toHaveLength(0)
     })
 
-    it('kopma sırasında system:wake → satır yok', () => {
+    it('system:wake during the disconnect → no rows', () => {
       const { bus, db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)
@@ -129,7 +129,7 @@ describe('Recorder', () => {
       expect(outages(db)).toHaveLength(0)
     })
 
-    it('kopma içinde tekrarlayan connected:false başlangıcı sıfırlamaz', () => {
+    it('a repeated connected:false during the disconnect does not reset the start', () => {
       const { db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)
@@ -139,7 +139,7 @@ describe('Recorder', () => {
       expect(outages(db)).toHaveLength(4)
     })
 
-    it('iki ardışık kopma → iki ayrı küme', () => {
+    it('two consecutive disconnects → two separate clusters', () => {
       const { db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)
@@ -151,7 +151,7 @@ describe('Recorder', () => {
       expect(new Set(rows.map((g) => g.fromTs))).toEqual(new Set([T0 + 10_000, T0 + 200_000]))
     })
 
-    it('wake bayrağı bir sonraki kopmaya taşınmaz', () => {
+    it('the wake flag does not carry over to the next disconnect', () => {
       const { bus, db, status, at } = outageSetup()
       at(T0); status(true, T0 - 1000)
       at(T0 + 10_000); status(false, null)

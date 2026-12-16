@@ -38,17 +38,17 @@ describe('trigger', () => {
 })
 
 describe('families', () => {
-  it('tek aile: 0', () => expect(pts(parts({ zone: zoneOf('daily', 'daily') }), 'families')).toBe(0))
-  it('iki aile: +8', () => expect(pts(parts({ zone: zoneOf('daily', 'vwap') }), 'families')).toBe(8))
-  it('beş aile: en çok +24', () => {
+  it('single family: 0', () => expect(pts(parts({ zone: zoneOf('daily', 'daily') }), 'families')).toBe(0))
+  it('two families: +8', () => expect(pts(parts({ zone: zoneOf('daily', 'vwap') }), 'families')).toBe(8))
+  it('five families: at most +24', () => {
     expect(pts(parts({ zone: zoneOf('daily', 'weekly', 'monthly', 'npoc', 'vwap') }), 'families')).toBe(24)
   })
 })
 
 describe('htf', () => {
-  it('haftalık aile varsa +10', () => expect(pts(parts({ zone: zoneOf('daily', 'weekly') }), 'htf')).toBe(10))
-  it('aylık aile varsa +10', () => expect(pts(parts({ zone: zoneOf('monthly') }), 'htf')).toBe(10))
-  it('yalnızca günlük: 0', () => expect(pts(parts({ zone: zoneOf('daily', 'npoc') }), 'htf')).toBe(0))
+  it('+10 if there is a weekly family', () => expect(pts(parts({ zone: zoneOf('daily', 'weekly') }), 'htf')).toBe(10))
+  it('+10 if there is a monthly family', () => expect(pts(parts({ zone: zoneOf('monthly') }), 'htf')).toBe(10))
+  it('daily only: 0', () => expect(pts(parts({ zone: zoneOf('daily', 'npoc') }), 'htf')).toBe(0))
 })
 
 describe('tf4h', () => {
@@ -56,41 +56,41 @@ describe('tf4h', () => {
   it('1h: 0', () => expect(pts(parts({ tf: '1h' }), 'tf4h')).toBe(0))
 })
 
-describe('liq (OKX, son 60 dk, late=0)', () => {
-  it('tepki + LONG: long likidasyon >= 1 M$ -> +10', () => {
+describe('liq (OKX, last 60 min, late=0)', () => {
+  it('reaction + LONG: long liquidations >= 1 M$ -> +10', () => {
     const db = openDb(':memory:')
     liq(db, { liqSide: 'long', notionalUsd: 600_000 })
     liq(db, { liqSide: 'long', notionalUsd: 400_000, ts: closeTs - 50 * MIN, qtyCoin: 4 })
     expect(pts(parts({ db }), 'liq')).toBe(10)
   })
-  it('1 M$ altı: 0', () => {
+  it('below 1 M$: 0', () => {
     const db = openDb(':memory:')
     liq(db, { notionalUsd: 999_999 })
     expect(pts(parts({ db }), 'liq')).toBe(0)
   })
-  it('geç gelen (late) likidasyon sayılmaz', () => {
+  it('a late liquidation is not counted', () => {
     const db = openDb(':memory:')
     liq(db, { late: true, notionalUsd: 5_000_000 })
     expect(pts(parts({ db }), 'liq')).toBe(0)
   })
-  it('60 dk dışındaki ve yanlış taraftaki likidasyon sayılmaz', () => {
+  it('liquidations outside 60 min and on the wrong side are not counted', () => {
     const db = openDb(':memory:')
     liq(db, { ts: closeTs - 61 * MIN, notionalUsd: 5_000_000 })
     liq(db, { liqSide: 'short', notionalUsd: 5_000_000, qtyCoin: 11 })
     expect(pts(parts({ db }), 'liq')).toBe(0)
   })
-  it('başka sembol / Bybit sayılmaz', () => {
+  it('another symbol / Bybit is not counted', () => {
     const db = openDb(':memory:')
     liq(db, { symbol: 'ETH-USDT-SWAP', notionalUsd: 5_000_000 })
     liq(db, { venue: 'bybit', notionalUsd: 5_000_000, qtyCoin: 11 })
     expect(pts(parts({ db }), 'liq')).toBe(0)
   })
-  it('CRT + SHORT: short likidasyon aranır', () => {
+  it('CRT + SHORT: short liquidations are looked for', () => {
     const db = openDb(':memory:')
     liq(db, { liqSide: 'short', notionalUsd: 2_000_000 })
     expect(pts(parts({ db, trigger: 'crt', direction: 'short' }), 'liq')).toBe(10)
   })
-  it('kırılımda taraf tersine döner: LONG -> short likidasyon', () => {
+  it('for a breakout the side flips: LONG -> short liquidations', () => {
     const db = openDb(':memory:')
     liq(db, { liqSide: 'short', notionalUsd: 2_000_000 })
     expect(pts(parts({ db, trigger: 'breakout', direction: 'long' }), 'liq')).toBe(10)
@@ -98,13 +98,13 @@ describe('liq (OKX, son 60 dk, late=0)', () => {
     liq(db2, { liqSide: 'long', notionalUsd: 2_000_000 })
     expect(pts(parts({ db: db2, trigger: 'breakout', direction: 'long' }), 'liq')).toBe(0)
   })
-  it('pencereyi kesen okx:liquidations boşluğu -> null', () => {
+  it('an okx:liquidations gap overlapping the window -> null', () => {
     const db = openDb(':memory:')
     liq(db, { notionalUsd: 5_000_000 })
     addGap(db, { stream: 'okx:liquidations', fromTs: closeTs - 70 * MIN, toTs: closeTs - 59 * MIN, reason: 'outage' })
     expect(pts(parts({ db }), 'liq')).toBeNull()
   })
-  it('pencereyi kesmeyen ya da başka akımın boşluğu null yapmaz', () => {
+  it('a gap that does not overlap the window, or a gap of another feed, does not give null', () => {
     const db = openDb(':memory:')
     addGap(db, { stream: 'okx:liquidations', fromTs: closeTs - 120 * MIN, toTs: closeTs - 60 * MIN, reason: 'outage' })
     addGap(db, { stream: 'okx:oi-1m', fromTs: closeTs - 30 * MIN, toTs: closeTs - 20 * MIN, reason: 'outage' })
@@ -112,40 +112,40 @@ describe('liq (OKX, son 60 dk, late=0)', () => {
   })
 })
 
-describe('oi (30 dk coin OI değişimi, 1m kayıtlar)', () => {
+describe('oi (30 min coin OI change, 1m records)', () => {
   const seed = (db: DatabaseSync, startOi: number, endOi: number): void => {
     insertOi(db, { symbol: SYM, ts: closeTs - 30 * MIN, period: '1m', oiCoin: startOi })
     insertOi(db, { symbol: SYM, ts: closeTs - 15 * MIN, period: '1m', oiCoin: (startOi + endOi) / 2 })
     insertOi(db, { symbol: SYM, ts: closeTs - 1 * MIN, period: '1m', oiCoin: endOi })
   }
-  it('tepkide %1 düşüş -> +10', () => {
+  it('for a reaction, a 1% drop -> +10', () => {
     const db = openDb(':memory:'); seed(db, 10000, 9900)
     expect(pts(parts({ db }), 'oi')).toBe(10)
   })
-  it('tepkide artış -> 0', () => {
+  it('for a reaction, a rise -> 0', () => {
     const db = openDb(':memory:'); seed(db, 10000, 10100)
     expect(pts(parts({ db }), 'oi')).toBe(0)
   })
-  it('tepkide %0,4 düşüş (eşik altı) -> 0', () => {
+  it('for a reaction, a 0.4% drop (below the threshold) -> 0', () => {
     const db = openDb(':memory:'); seed(db, 10000, 9960)
     expect(pts(parts({ db }), 'oi')).toBe(0)
   })
-  it('kırılımda %1 artış -> +10; düşüş -> 0', () => {
+  it('for a breakout, a 1% rise -> +10; a drop -> 0', () => {
     const db = openDb(':memory:'); seed(db, 10000, 10100)
     expect(pts(parts({ db, trigger: 'breakout' }), 'oi')).toBe(10)
     const db2 = openDb(':memory:'); seed(db2, 10000, 9900)
     expect(pts(parts({ db: db2, trigger: 'breakout' }), 'oi')).toBe(0)
   })
-  it('OI kaydı yok -> null', () => {
+  it('no OI record -> null', () => {
     expect(pts(parts(), 'oi')).toBeNull()
   })
-  it('30 dk önceki örnek yok (yalnızca son dakikalar) -> null', () => {
+  it('no sample from 30 min ago (only the last minutes) -> null', () => {
     const db = openDb(':memory:')
     insertOi(db, { symbol: SYM, ts: closeTs - 5 * MIN, period: '1m', oiCoin: 10000 })
     insertOi(db, { symbol: SYM, ts: closeTs - 1 * MIN, period: '1m', oiCoin: 9000 })
     expect(pts(parts({ db }), 'oi')).toBeNull()
   })
-  it('son örnek bayat (>3 dk) -> null', () => {
+  it('the last sample is stale (>3 min) -> null', () => {
     const db = openDb(':memory:')
     insertOi(db, { symbol: SYM, ts: closeTs - 30 * MIN, period: '1m', oiCoin: 10000 })
     insertOi(db, { symbol: SYM, ts: closeTs - 10 * MIN, period: '1m', oiCoin: 9000 })
@@ -153,94 +153,94 @@ describe('oi (30 dk coin OI değişimi, 1m kayıtlar)', () => {
   })
 })
 
-describe('funding (8 saate normalize tahmini oran)', () => {
+describe('funding (predicted rate normalised to 8 hours)', () => {
   const fund = (db: DatabaseSync, rate: number, intervalH = 8, ts = closeTs - 2 * MIN): void =>
     insertFunding(db, { symbol: SYM, ts, kind: 'predicted', rate, premium: null, intervalH, fundingTime: closeTs + 3 * 3.6e6 })
-  it('LONG, r8 <= -0,0002 -> +10', () => {
+  it('LONG, r8 <= -0.0002 -> +10', () => {
     const db = openDb(':memory:'); fund(db, -0.0003)
     expect(pts(parts({ db, direction: 'long' }), 'funding')).toBe(10)
   })
-  it('LONG, r8 -0,0001 -> 0', () => {
+  it('LONG, r8 -0.0001 -> 0', () => {
     const db = openDb(':memory:'); fund(db, -0.0001)
     expect(pts(parts({ db, direction: 'long' }), 'funding')).toBe(0)
   })
-  it('SHORT, r8 >= 0,0005 -> +10; 0,0004 -> 0', () => {
+  it('SHORT, r8 >= 0.0005 -> +10; 0.0004 -> 0', () => {
     const db = openDb(':memory:'); fund(db, 0.0006)
     expect(pts(parts({ db, direction: 'short' }), 'funding')).toBe(10)
     const db2 = openDb(':memory:'); fund(db2, 0.0004)
     expect(pts(parts({ db: db2, direction: 'short' }), 'funding')).toBe(0)
   })
-  it('yön uyuşmazlığı -> 0', () => {
+  it('direction mismatch -> 0', () => {
     const db = openDb(':memory:'); fund(db, 0.0006)
     expect(pts(parts({ db, direction: 'long' }), 'funding')).toBe(0)
   })
-  it('1 saatlik aralık: oran 8 ile çarpılarak normalize edilir', () => {
+  it('1-hour interval: the rate is normalised by multiplying by 8', () => {
     const db = openDb(':memory:'); fund(db, 0.0001, 1) // r8 = 0.0008
     expect(pts(parts({ db, direction: 'short' }), 'funding')).toBe(10)
   })
-  it('4 saatlik aralık: oran 2 ile çarpılır', () => {
+  it('4-hour interval: the rate is multiplied by 2', () => {
     const db = openDb(':memory:'); fund(db, -0.00015, 4) // r8 = -0.0003
     expect(pts(parts({ db, direction: 'long' }), 'funding')).toBe(10)
   })
-  it('son 10 dk\'da örnek yok -> null', () => {
+  it('no sample in the last 10 min -> null', () => {
     expect(pts(parts(), 'funding')).toBeNull()
     const db = openDb(':memory:'); fund(db, -0.001, 8, closeTs - 11 * MIN)
     expect(pts(parts({ db }), 'funding')).toBeNull()
   })
-  it('son örnek kullanılır', () => {
+  it('the last sample is used', () => {
     const db = openDb(':memory:'); fund(db, -0.001, 8, closeTs - 8 * MIN); fund(db, 0, 8, closeTs - 1 * MIN)
     expect(pts(parts({ db, direction: 'long' }), 'funding')).toBe(0)
   })
 })
 
 describe('volume', () => {
-  it('>= 2x ortalama -> +5', () => expect(pts(parts({ bar: candle(20) }), 'volume')).toBe(5))
-  it('2x altı -> 0', () => expect(pts(parts({ bar: candle(19.9) }), 'volume')).toBe(0))
-  it('20 mumdan az -> null', () => expect(pts(parts({ prevBars: prev20().slice(0, 19) }), 'volume')).toBeNull())
-  it('yalnızca son 20 mum ortalamaya girer', () => {
+  it('>= 2x average -> +5', () => expect(pts(parts({ bar: candle(20) }), 'volume')).toBe(5))
+  it('below 2x -> 0', () => expect(pts(parts({ bar: candle(19.9) }), 'volume')).toBe(0))
+  it('fewer than 20 candles -> null', () => expect(pts(parts({ prevBars: prev20().slice(0, 19) }), 'volume')).toBeNull())
+  it('only the last 20 candles enter the average', () => {
     const prev = [candle(1000), ...prev20(10)]
     expect(pts(parts({ bar: candle(20), prevBars: prev }), 'volume')).toBe(5)
   })
 })
 
 describe('taker', () => {
-  it('tepki/CRT: bileşen yok', () => {
+  it('reaction/CRT: no component', () => {
     expect(pts(parts({ trigger: 'reaction' }), 'taker')).toBeUndefined()
     expect(pts(parts({ trigger: 'crt' }), 'taker')).toBeUndefined()
   })
-  it('kırılım LONG, alıcı payı >= 0,55 ve kapsam tam -> +5', () => {
+  it('breakout LONG, taker share >= 0.55 and full coverage -> +5', () => {
     expect(pts(parts({ trigger: 'breakout', direction: 'long', bar: candle(10, 5.5, 1) }), 'taker')).toBe(5)
     expect(pts(parts({ trigger: 'breakout', direction: 'long', bar: candle(10, 5.4, 1) }), 'taker')).toBe(0)
   })
-  it('kırılım SHORT, alıcı payı <= 0,45 -> +5', () => {
+  it('breakout SHORT, taker share <= 0.45 -> +5', () => {
     expect(pts(parts({ trigger: 'breakout', direction: 'short', bar: candle(10, 4.5, 1) }), 'taker')).toBe(5)
     expect(pts(parts({ trigger: 'breakout', direction: 'short', bar: candle(10, 4.6, 1) }), 'taker')).toBe(0)
   })
-  it('kapsam eksik ya da bilinmiyor -> null', () => {
+  it('coverage incomplete or unknown -> null', () => {
     expect(pts(parts({ trigger: 'breakout', bar: candle(10, 8, 0) }), 'taker')).toBeNull()
     expect(pts(parts({ trigger: 'breakout', bar: candle(10, 8, null) }), 'taker')).toBeNull()
     expect(pts(parts({ trigger: 'breakout', bar: candle(10, null, 1) }), 'taker')).toBeNull()
   })
-  it('hacim 0 -> null', () => {
+  it('volume 0 -> null', () => {
     expect(pts(parts({ trigger: 'breakout', bar: candle(0, 0, 1) }), 'taker')).toBeNull()
   })
 })
 
 describe('macro', () => {
-  it('bu aşamada her zaman null', () => {
+  it('always null in this phase', () => {
     expect(pts(parts(), 'macro')).toBeNull()
   })
 })
 
 describe('totalScore', () => {
-  it('null bileşenleri atlar', () => {
+  it('skips null components', () => {
     expect(totalScore([{ key: 'a', points: 30 }, { key: 'b', points: null }, { key: 'c', points: 8 }, { key: 'd', points: 0 }])).toBe(38)
   })
-  it('örnek: CRT + 2 aile + haftalık + 4h + likidasyon = 63', () => {
+  it('example: CRT + 2 families + weekly + 4h + liquidation = 63', () => {
     const db = openDb(':memory:')
     liq(db, { liqSide: 'long', notionalUsd: 1_500_000 })
     const ps = parts({ db, trigger: 'crt', tf: '4h', direction: 'long', zone: zoneOf('daily', 'weekly') })
-    // oi / funding / macro: veri yok -> null; volume 0
+    // oi / funding / macro: no data -> null; volume 0
     expect(pts(ps, 'oi')).toBeNull()
     expect(pts(ps, 'funding')).toBeNull()
     expect(pts(ps, 'volume')).toBe(0)

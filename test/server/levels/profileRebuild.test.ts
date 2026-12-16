@@ -19,7 +19,7 @@ const BTC = 'BTC-USDT-SWAP'
 const ETH = 'ETH-USDT-SWAP'
 const BTC_INST: InstrumentInfo = { instId: BTC, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
 const ETH_INST: InstrumentInfo = { instId: ETH, ctVal: 0.1, tickSz: 0.1, lotSz: 1 }
-const D = Date.UTC(2026, 11, 2) // çarşamba: haftası ve ayı NOW'da bitmemiş
+const D = Date.UTC(2026, 11, 2) // Wednesday: its week and month have not ended at NOW
 const NOW = D + DAY + 10 * HOUR
 const ROW = 0.1 // rowSizeFor(100, 0.1)
 const OLD_POC = 101.05
@@ -30,8 +30,8 @@ const candle = (ts: number, o: number, h: number, l: number, c: number, volCoin:
 const sec = (ts: number, price: number, vol: number): Candle => candle(ts, price, price, price, price, vol)
 
 /**
- * Seyrek gün: 12:00'deki geniş 1m mumu (100–102) hacmini 21 satıra yayar, 12:01 101'de → 1m POC 101.05.
- * 1 sn'de aynı 12:00 hacmi 102'de yoğunlaşır → 1 sn POC 102.05. Toplam hacim iki tarafta da 15.
+ * Sparse day: the wide 1m candle at 12:00 (100–102) spreads its volume over 21 rows, 12:01 is at 101 → 1m POC 101.05.
+ * In 1 s the same 12:00 volume concentrates at 102 → 1 s POC 102.05. Total volume is 15 on both sides.
  */
 const dayMinutes = (day: number): Candle[] => [
   candle(day, 100, 100, 100, 100, 1),
@@ -68,7 +68,7 @@ function setup(o: {
   instruments?: InstrumentInfo[]
   fakeOpts?: FakeOkxOpts
   wrap?: (f: typeof fetch) => typeof fetch
-  /** engine.init()'ten önce (ör. sonraki günün mumları, kv ayarları). */
+  /** Before engine.init() (e.g. the next day's candles, kv settings). */
   before?: (db: DatabaseSync) => void
 } = {}) {
   const instruments = o.instruments ?? [BTC_INST]
@@ -79,11 +79,11 @@ function setup(o: {
   const clock = { now: NOW }
   const bus = new Bus()
   const engine = new LevelEngine({ db, bus, instruments, now: () => clock.now })
-  engine.init() // biten günlerin 1m profilleri
+  engine.init() // 1m profiles of the finished days
   const requests: URL[] = []
   const seconds = o.seconds ?? new Map([[BTC, days.flatMap(d => daySeconds(d))]])
   const base = fakeOkxFetch(new Map(), { seconds, requests, ...o.fakeOpts })
-  // Hız sınırı kovası için ayrı sahte saat: beklemeler anında ilerler.
+  // Separate fake clock for the rate-limit bucket: waits advance instantly.
   let t = 0
   const rest = new OkxRest({ fetchFn: o.wrap ? o.wrap(base) : base, now: () => t, sleep: async ms => { t += ms } })
   const r = new ProfileRebuilder({ db, bus, rest, engine, instruments, now: () => clock.now })
@@ -95,7 +95,7 @@ function setup(o: {
 }
 
 describe('ProfileRebuilder', () => {
-  it('1m günlük satırı 1 sn profiliyle değiştirir; row_size aynı, levels:update yayınlanır', async () => {
+  it('replaces the 1m daily row with the 1 s profile; row_size is the same, levels:update is published', async () => {
     const s = setup()
     const before = rowOf(s.db, BTC, 'D', D)!
     expect(before).toMatchObject({ source: '1m', poc: OLD_POC })
@@ -116,14 +116,14 @@ describe('ProfileRebuilder', () => {
     expect(error).not.toHaveBeenCalled()
   })
 
-  it('touched_at yeni POC için sıfırdan: eski dokunulmuş + yeni dokunulmamış → null', async () => {
+  it('touched_at from scratch for the new POC: old touched + new untouched → null', async () => {
     const s = setup({ before: db => upsertCandles(db, BTC, [candle(D + DAY, 101, 101.1, 100.9, 101, 1)]) })
     expect(rowOf(s.db, BTC, 'D', D)!.touched_at).toBe(D + DAY)
     await s.r.trigger()
     expect(rowOf(s.db, BTC, 'D', D)).toMatchObject({ poc: NEW_POC, touched_at: null, source: '1s' })
   })
 
-  it('touched_at yeni POC için sıfırdan: eski dokunulmamış + yeni t dakikasında dokunulmuş → t', async () => {
+  it('touched_at from scratch for the new POC: old untouched + new touched at minute t → t', async () => {
     const t = D + DAY + 3 * HOUR
     const s = setup({ before: db => upsertCandles(db, BTC, [candle(t, 102, 102.2, 101.9, 102, 1)]) })
     expect(rowOf(s.db, BTC, 'D', D)!.touched_at).toBeNull()
@@ -131,7 +131,7 @@ describe('ProfileRebuilder', () => {
     expect(rowOf(s.db, BTC, 'D', D)).toMatchObject({ poc: NEW_POC, touched_at: t, source: '1s' })
   })
 
-  it('ikinci trigger 1 sn isteği yapmaz (idempotent)', async () => {
+  it('the second trigger makes no 1 s request (idempotent)', async () => {
     const s = setup()
     await s.r.trigger()
     expect(s.secReqs()).toHaveLength(1)
@@ -139,8 +139,8 @@ describe('ProfileRebuilder', () => {
     expect(s.secReqs()).toHaveLength(1)
   })
 
-  it('alma yarıda hata verirse satır değişmez, lastError dolar; sonraki trigger günü tamamlar ve lastError temizlenir', async () => {
-    // İlk saniye gün başında değil: 2 sayfa (veri, sonra boş); 2. sayfa yeniden denenmeyen kodla reddedilir.
+  it('if the fetch fails midway the row is unchanged and lastError is set; the next trigger completes the day and lastError is cleared', async () => {
+    // The first second is not at the start of the day: 2 pages (data, then empty); page 2 is rejected with a code that is not retried.
     const s = setup({
       seconds: new Map([[BTC, daySeconds(D, D + 5000)]]),
       fakeOpts: { failOnce: { path: '/api/v5/market/history-candles', page: 2, code: '50000' } },
@@ -156,10 +156,10 @@ describe('ProfileRebuilder', () => {
     expect(s.r.status()).toEqual({ done: 1, pending: 0, running: false, lastError: null })
   })
 
-  it('kapsama eksikse satır 1m kalır ve 1 saat yeniden denenmez; %5 fazla 1 sn hacmi kabul edilir', async () => {
-    const d1 = D - 2 * DAY // son dakikanın saniyeleri yok
-    const d2 = D - DAY // 1 sn hacmi 1m'nin %99'undan az
-    const d3 = D // 1 sn hacmi %5 fazla
+  it('if coverage is incomplete the row stays 1m and is not retried for 1 hour; 5% extra 1 s volume is accepted', async () => {
+    const d1 = D - 2 * DAY // the seconds of the last minute are missing
+    const d2 = D - DAY // 1 s volume is less than 99% of 1m's
+    const d3 = D // 1 s volume is 5% more
     const noLast = daySeconds(d1).map(k => (k.ts >= d1 + DAY - MIN ? sec(k.ts - MIN, 100, 0.5) : k))
     const less = daySeconds(d2).map(k => (k.ts === d2 + 12 * HOUR ? sec(k.ts, 102, 4.5) : k)) // 14.5 / 15
     const more = daySeconds(d3).map(k => (k.ts === d3 + 12 * HOUR ? sec(k.ts, 102, 5.75) : k)) // 15.75 / 15
@@ -184,7 +184,7 @@ describe('ProfileRebuilder', () => {
     expect(s.reqsFor(BTC, d3)).toHaveLength(1)
   })
 
-  it(`${RETENTION_1S_DAYS} günden eski gün istenmez, 1m kalır ve pending'e girmez`, async () => {
+  it(`a day older than ${RETENTION_1S_DAYS} days is not requested, stays 1m and does not enter pending`, async () => {
     const old = tfStart(NOW - (RETENTION_1S_DAYS + 5) * DAY, '1d')
     const s = setup({
       days: [old],
@@ -194,14 +194,14 @@ describe('ProfileRebuilder', () => {
         npoc: { ...DEFAULT_LEVEL_SETTINGS.npoc, maxAgeDays: { ...DEFAULT_LEVEL_SETTINGS.npoc.maxAgeDays, D: 120 } },
       }),
     })
-    expect(rowOf(s.db, BTC, 'D', old)!.source).toBe('1m') // ensureProfiles 120 günlük pencerede kurdu
+    expect(rowOf(s.db, BTC, 'D', old)!.source).toBe('1m') // ensureProfiles built it in the 120-day window
     await s.r.trigger()
     expect(s.secReqs()).toHaveLength(0)
     expect(rowOf(s.db, BTC, 'D', old)!.source).toBe('1m')
     expect(s.r.status()).toEqual({ done: 0, pending: 0, running: false, lastError: null })
   })
 
-  it('haftalık/aylık satırlar ve bugünün günü istenmez, değişmez', async () => {
+  it('weekly/monthly rows and today are not requested, unchanged', async () => {
     const today = tfStart(NOW, '1d')
     const w = tfStart(D - 7 * DAY, '1w')
     const m = Date.UTC(2026, 10, 1)
@@ -219,17 +219,17 @@ describe('ProfileRebuilder', () => {
     expect(s.r.status().pending).toBe(0)
   })
 
-  it('sıra: en yeni gün önce, aynı günde instruments sırası', async () => {
+  it('order: newest day first, instruments order within a day', async () => {
     const s = setup({ days: [D - DAY, D], instruments: [BTC_INST, ETH_INST] })
     await s.r.trigger()
     expect(s.secReqs().map(u => [u.searchParams.get('instId'), Number(u.searchParams.get('after'))])).toEqual([
       [BTC, D + DAY], [ETH, D + DAY], [BTC, D], [ETH, D],
     ])
-    expect(rowOf(s.db, ETH, 'D', D)!.source).toBe('1m') // ETH 1 sn verisi yok → kapsama tutmaz
+    expect(rowOf(s.db, ETH, 'D', D)!.source).toBe('1m') // ETH has no 1 s data → coverage fails
     expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1s')
   })
 
-  it('kapanışından 5 dk geçmemiş gün istenmez; +5 dk dolunca istenir', async () => {
+  it('a day less than 5 min past its close is not requested; it is requested once +5 min is reached', async () => {
     const s = setup()
     s.clock.now = D + DAY + 4 * MIN
     await s.r.trigger()
@@ -244,7 +244,7 @@ describe('ProfileRebuilder', () => {
     expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1s')
   })
 
-  it('uzun tur sürerken kapanan yeni gün (kapanış + 5 dk) sıradaki gün olur', async () => {
+  it('a new day closing during a long round (close + 5 min) becomes the next day', async () => {
     const today = D + DAY
     let first = true
     const s = setup({
@@ -252,7 +252,7 @@ describe('ProfileRebuilder', () => {
       seconds: new Map([[BTC, [D - DAY, D, today].flatMap(d => daySeconds(d))]]),
       wrap: f => (async (input: string | URL | Request) => {
         if (first) {
-          // D alınırken saat bugünün kapanışı + 5 dk'yı geçer; motorun 00:00 dinleyicisi gibi bugünün 1m satırı kurulur.
+          // While D is being fetched the clock passes today's close + 5 min; today's 1m row is built like the engine's 00:00 listener.
           first = false
           upsertCandles(s.db, BTC, dayMinutes(today))
           s.clock.now = today + DAY + 5 * MIN
@@ -267,7 +267,7 @@ describe('ProfileRebuilder', () => {
     for (const d of [D - DAY, D, today]) expect(rowOf(s.db, BTC, 'D', d)!.source).toBe('1s')
   })
 
-  it('tek uçuş: arka arkaya iki trigger her günü bir kez alır', async () => {
+  it('single flight: two back-to-back triggers fetch each day once', async () => {
     const s = setup({ days: [D - DAY, D] })
     const a = s.r.trigger()
     const b = s.r.trigger()
@@ -277,7 +277,7 @@ describe('ProfileRebuilder', () => {
     expect(rowOf(s.db, BTC, 'D', D - DAY)!.source).toBe('1s')
   })
 
-  it('stop() alma sürerken: DB\'ye yazmaz, hata günlüğü yok, söz çözülür', async () => {
+  it('stop() while a fetch is running: does not write to the DB, no error log, the promise resolves', async () => {
     let release!: () => void
     const gate = new Promise<void>(r => { release = r })
     let started!: () => void
@@ -301,11 +301,11 @@ describe('ProfileRebuilder', () => {
     expect(updates).toEqual([])
     expect(error).not.toHaveBeenCalled()
     expect(s.r.status().lastError).toBeNull()
-    await s.r.trigger() // durdurulmuşken tur yok
+    await s.r.trigger() // no round while stopped
     expect(s.secReqs()).toHaveLength(1)
   })
 
-  it('tetikler: catchup:done ve gün + 5 dk canlı kapanışı tur başlatır; diğerleri başlatmaz', async () => {
+  it('triggers: catchup:done and the live close of day + 5 min start a round; others do not', async () => {
     const s = setup()
     const spy = vi.spyOn(s.r, 'trigger')
     s.r.start()
@@ -313,7 +313,7 @@ describe('ProfileRebuilder', () => {
       s.bus.emit('candle1m:stored', { symbol: BTC, candle: candle(ts, 100, 100, 100, 100, 1), live })
     const day = tfStart(NOW, '1d')
 
-    s.bus.emit('catchup:done', { reason: 'açılış', candlesOnly: false, at: NOW })
+    s.bus.emit('catchup:done', { reason: 'startup', candlesOnly: false, at: NOW })
     expect(spy).toHaveBeenCalledTimes(1)
     await spy.mock.results[0]!.value
     expect(rowOf(s.db, BTC, 'D', D)!.source).toBe('1s')
@@ -326,7 +326,7 @@ describe('ProfileRebuilder', () => {
     expect(spy).toHaveBeenCalledTimes(2)
 
     s.r.stop()
-    s.bus.emit('catchup:done', { reason: 'uyanma', candlesOnly: false, at: NOW })
+    s.bus.emit('catchup:done', { reason: 'wake', candlesOnly: false, at: NOW })
     at(day + 5 * MIN, true)
     expect(spy).toHaveBeenCalledTimes(2)
   })

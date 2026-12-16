@@ -1,6 +1,6 @@
 import type { Candle } from '../../shared/types.ts'
 
-/** Wilder ATR; period+1'den az mum varsa null. */
+/** Wilder ATR; null if there are fewer than period+1 candles. */
 export function atrWilder(candles: Candle[], period = 14): number | null {
   if (candles.length < period + 1) return null
   const tr = (i: number): number => {
@@ -15,7 +15,7 @@ export function atrWilder(candles: Candle[], period = 14): number | null {
   return atr
 }
 
-/** Son n değerin ortalaması; n'den az değer varsa null. */
+/** Mean of the last n values; null if there are fewer than n values. */
 export function sma(values: number[], n: number): number | null {
   if (n <= 0 || values.length < n) return null
   let sum = 0

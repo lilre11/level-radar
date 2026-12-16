@@ -14,99 +14,106 @@ const sig = (p: Partial<Signal> = {}): Signal => ({
 })
 const filter = (p: Partial<SignalFilter> = {}): SignalFilter => ({ ...DEFAULT_FILTER, ...p })
 
-describe('etiketler', () => {
-  it('durum etiketleri', () => {
-    expect(stateLabel('open')).toBe('Açık')
+describe('labels', () => {
+  it('state labels', () => {
+    expect(stateLabel('open')).toBe('Open')
     expect(stateLabel('tp1')).toBe('TP1')
     expect(stateLabel('tp2')).toBe('TP2')
-    expect(stateLabel('be')).toBe('Başa baş')
+    expect(stateLabel('be')).toBe('Breakeven')
     expect(stateLabel('sl')).toBe('Stop')
-    expect(stateLabel('timeout')).toBe('Zaman aşımı')
-    expect(stateLabel('ambiguous')).toBe('Belirsiz')
+    expect(stateLabel('timeout')).toBe('Timeout')
+    expect(stateLabel('ambiguous')).toBe('Ambiguous')
   })
-  it('tetik etiketleri', () => {
-    expect(triggerLabel('reaction')).toBe('Seviye tepkisi')
-    expect(triggerLabel('crt')).toBe('CRT süpürmesi')
-    expect(triggerLabel('breakout')).toBe('Kırılım kabulü')
+  it('trigger labels', () => {
+    expect(triggerLabel('reaction')).toBe('Level reaction')
+    expect(triggerLabel('crt')).toBe('CRT sweep')
+    expect(triggerLabel('breakout')).toBe('Breakout')
   })
-  it('gerekçe etiketleri', () => {
-    expect(reasonLabel('filtered')).toBe('TP1 < 1,5R')
-    expect(reasonLabel('low_score')).toBe('düşük puan')
-    expect(reasonLabel('conflict')).toBe('zıt yön çakışması')
-    expect(reasonLabel('dedup')).toBe('tekrar (4 sa)')
-    expect(reasonLabel('sl_too_wide')).toBe('SL > %3')
-    expect(reasonLabel('no_target')).toBe('hedef yok')
-    expect(reasonLabel('data_gap')).toBe('veri boşluğu')
+  it('reason labels', () => {
+    expect(reasonLabel('filtered')).toBe('TP1 < 1.5R')
+    expect(reasonLabel('low_score')).toBe('low score')
+    expect(reasonLabel('conflict')).toBe('opposing direction conflict')
+    expect(reasonLabel('dedup')).toBe('duplicate (4 h)')
+    expect(reasonLabel('sl_too_wide')).toBe('SL > 3%')
+    expect(reasonLabel('no_target')).toBe('no target')
+    expect(reasonLabel('data_gap')).toBe('data gap')
   })
 })
 
-describe('sayı biçimi', () => {
-  it('R: işaretli, virgüllü, gerçek eksi', () => {
-    expect(formatR(1.8, 1)).toBe('+1,8R')
-    expect(formatR(-1, 1)).toBe('−1,0R')
-    expect(formatR(2.1)).toBe('+2,10R')
-    expect(formatR(-1)).toBe('−1,00R')
+describe('number format', () => {
+  it('R: signed, decimal point, real minus', () => {
+    expect(formatR(1.8, 1)).toBe('+1.8R')
+    expect(formatR(-1, 1)).toBe('−1.0R')
+    expect(formatR(2.1)).toBe('+2.10R')
+    expect(formatR(-1)).toBe('−1.00R')
   })
-  it('R: sıfır işaretsiz, null tire', () => {
-    expect(formatR(0)).toBe('0,00R')
-    expect(formatR(-0.001)).toBe('0,00R')
+  it('R: zero unsigned, null dash', () => {
+    expect(formatR(0)).toBe('0.00R')
+    expect(formatR(-0.001)).toBe('0.00R')
     expect(formatR(null)).toBe('—')
   })
-  it('yüzde değeri API\'den 0-100 gelir', () => {
-    expect(formatPercent(11.111)).toBe('%11,1')
-    expect(formatPercent(0)).toBe('%0,0')
+  it('percent value comes from the API as 0-100', () => {
+    expect(formatPercent(11.111)).toBe('11.1%')
+    expect(formatPercent(0)).toBe('0.0%')
     expect(formatPercent(null)).toBe('—')
   })
-  it('ondalık ayrıştırma: Türkçe virgül ve binlik nokta', () => {
-    expect(parseDecimal('0,05')).toBe(0.05)
-    expect(parseDecimal('5.000')).toBe(5000)
-    expect(parseDecimal('1.234,5')).toBe(1234.5)
+  it('decimal parsing: decimal point and thousands comma', () => {
+    expect(parseDecimal('0.05')).toBe(0.05)
+    expect(parseDecimal('5,000')).toBe(5000)
+    expect(parseDecimal('1,234.5')).toBe(1234.5)
+    expect(parseDecimal('5000')).toBe(5000)
     expect(parseDecimal(' 5 000 ')).toBe(5000)
     expect(parseDecimal('0.125')).toBe(0.125)
     expect(parseDecimal('1.5')).toBe(1.5)
     expect(parseDecimal('abc')).toBeNull()
     expect(parseDecimal('')).toBeNull()
     expect(parseDecimal('1,2,3')).toBeNull()
+    // a comma decimal or a malformed group is never silently read as another number
+    expect(parseDecimal('0,05')).toBeNull()
+    expect(parseDecimal('1,5')).toBeNull()
+    expect(parseDecimal('0,125')).toBeNull()
+    expect(parseDecimal('5.000,5')).toBeNull()
   })
-  it('ondalık biçim', () => {
-    expect(formatDecimal(5000)).toBe('5.000')
-    expect(formatDecimal(0.05)).toBe('0,05')
+  it('decimal format', () => {
+    expect(formatDecimal(5000)).toBe('5,000')
+    expect(formatDecimal(0.05)).toBe('0.05')
     expect(formatDecimal(1)).toBe('1')
-    expect(formatDecimalOne(3.1)).toBe('3,1')
+    expect(formatDecimalOne(3.1)).toBe('3.1')
+    expect(parseDecimal(formatDecimal(1234.5))).toBe(1234.5)
   })
 })
 
-describe('isabet aralığı', () => {
-  it('Wilson %95', () => {
+describe('hit-rate interval', () => {
+  it('Wilson 95%', () => {
     expect(wilson(0, 0)).toBeNull()
     const [lo, hi] = wilson(0, 1)!
     expect(lo).toBeCloseTo(0, 5)
     expect(hi).toBeCloseTo(79.35, 1)
-    expect(formatCi(0, 1)).toBe('%0–79')
-    expect(formatCi(5, 10)).toBe('%24–76')
+    expect(formatCi(0, 1)).toBe('0–79%')
+    expect(formatCi(5, 10)).toBe('24–76%')
     expect(formatCi(0, 0)).toBeNull()
   })
-  it('oran + karar sayısından isabet sayısı', () => {
+  it('hit count from rate + decided count', () => {
     expect(hitCount(33.3333, 3)).toBe(1)
     expect(hitCount(null, 0)).toBe(0)
   })
 })
 
-describe('bölge etiketleri', () => {
-  it('bölge üyeleri anlık görüntüden etiket ve aileye çevrilir; bulunmayan atlanır', () => {
+describe('zone tags', () => {
+  it('zone members are mapped from the snapshot to label and family; missing ones are skipped', () => {
     const s = sig({
       zoneMembers: ['a', 'x', 'b'],
       levelsSnapshot: [
         { id: 'b', symbol: 'BTC-USDT-SWAP', kind: 'PDH', family: 'daily', price: 1, label: 'PDH' },
-        { id: 'a', symbol: 'BTC-USDT-SWAP', kind: 'VWAP-W', family: 'vwap', price: 1, label: 'VWAP-H' },
+        { id: 'a', symbol: 'BTC-USDT-SWAP', kind: 'VWAP-W', family: 'vwap', price: 1, label: 'VWAP-W' },
       ] as Signal['levelsSnapshot'],
     })
-    expect(zoneTags(s)).toEqual([{ label: 'VWAP-H', family: 'vwap' }, { label: 'PDH', family: 'daily' }])
+    expect(zoneTags(s)).toEqual([{ label: 'VWAP-W', family: 'vwap' }, { label: 'PDH', family: 'daily' }])
   })
 })
 
-describe('dağılım sırası', () => {
-  it('zaman dilimi, tetik, aile sırası', () => {
+describe('breakdown order', () => {
+  it('timeframe, trigger, family order', () => {
     const row = (trigger: 'reaction' | 'breakout' | 'crt', tf: '15m' | '1h' | '4h', family: 'daily' | 'weekly' | 'va') =>
       ({ trigger, tf, family })
     const rows = [row('reaction', '4h', 'daily'), row('reaction', '15m', 'va'), row('breakout', '15m', 'weekly'), row('reaction', '15m', 'daily')]
@@ -116,8 +123,8 @@ describe('dağılım sırası', () => {
   })
 })
 
-describe('sonuç çubuğu', () => {
-  it('toplamlardan segment sayıları; TP1/BE birleşik', () => {
+describe('outcome bar', () => {
+  it('segment counts from the totals; TP1/BE combined', () => {
     const segs = distSegments({
       n: 10, decided: 6, tp1Pct: null, tp2Pct: 100 / 6, slPct: 50, avgRGross: null, avgRNet: null, ambiguous: 1, timeout: 2, open: 1,
     })
@@ -126,22 +133,22 @@ describe('sonuç çubuğu', () => {
       { key: 'timeout', count: 2 }, { key: 'ambiguous', count: 1 }, { key: 'open', count: 1 },
     ])
   })
-  it('boş toplamda segment yok', () => {
+  it('no segments for empty totals', () => {
     expect(distSegments({ n: 0, decided: 0, tp1Pct: null, tp2Pct: null, slPct: null, avgRGross: null, avgRNet: null, ambiguous: 0, timeout: 0, open: 0 })).toEqual([])
   })
 })
 
-describe('süzgeç', () => {
-  it('API sorgusu', () => {
+describe('filter', () => {
+  it('API query', () => {
     expect(signalQuery(filter()).toString()).toBe('sent=sent')
     const q = signalQuery(filter({ scope: 'mine', showUnsent: true, symbol: 'ETH-USDT-SWAP', trigger: 'crt', tf: '1h', version: 3, from: 10, to: 20 }))
     expect(Object.fromEntries(q)).toEqual({ sent: 'all', taken: 'taken', symbol: 'ETH-USDT-SWAP', trigger: 'crt', tf: '1h', version: '3', from: '10', to: '20' })
   })
-  it('istatistik sorgusu yalnızca sunucunun desteklediği alanları taşır ve her zaman gönderilenleri sayar', () => {
+  it('statistics query carries only the fields the server supports and always counts sent signals', () => {
     const q = signalQuery(filter({ scope: 'mine', showUnsent: true, tf: '1h', symbol: 'BTC-USDT-SWAP', version: 2 }), true)
     expect(Object.fromEntries(q)).toEqual({ sent: 'sent', taken: 'taken', version: '2' })
   })
-  it('sunucu süzgeci', () => {
+  it('server filter', () => {
     expect(matchesServerFilter(sig({ sent: false }), filter())).toBe(false)
     expect(matchesServerFilter(sig({ sent: false }), filter({ showUnsent: true }))).toBe(true)
     expect(matchesServerFilter(sig({ userAction: null }), filter({ scope: 'mine' }))).toBe(false)
@@ -154,41 +161,41 @@ describe('süzgeç', () => {
     expect(matchesServerFilter(sig({ ts: 50 }), filter({ to: 50 }))).toBe(false)
     expect(matchesServerFilter(sig({ ts: 50 }), filter({ from: 50, to: 51 }))).toBe(true)
   })
-  it('istemci süzgeci: aile ve durum', () => {
+  it('client filter: family and state', () => {
     expect(matchesClientFilter(sig({ families: ['daily', 'vwap'] }), filter({ family: 'vwap' }))).toBe(true)
     expect(matchesClientFilter(sig({ families: ['daily'] }), filter({ family: 'vwap' }))).toBe(false)
     expect(matchesClientFilter(sig({ state: 'sl' }), filter({ state: 'tp2' }))).toBe(false)
     expect(matchesClientFilter(sig({ state: 'sl' }), filter({ state: 'sl' }))).toBe(true)
   })
-  it('tarih alanı TSİ gün sınırına çevrilir', () => {
+  it('date field is converted to the TRT day boundary', () => {
     expect(dateToTs('2026-12-04', false)).toBe(Date.UTC(2026, 11, 3, 21))
     expect(dateToTs('2026-12-04', true)).toBe(Date.UTC(2026, 11, 4, 21))
     expect(dateToTs('', false)).toBeNull()
     expect(dateToTs('2026-13-45', false)).toBeNull()
-    expect(dateToTs('0202-12-04', false)).toBeNull() // yıl yazılırken gelen ara değer
+    expect(dateToTs('0202-12-04', false)).toBeNull() // intermediate value while the year is being typed
   })
 })
 
-describe('SSE olayı uygulama', () => {
+describe('applying SSE events', () => {
   const upd = { signalId: 1, ts: 2, state: 'sl' as const, price: 1, rGross: -1, rNet: -1.2 }
-  it('yeni sinyal başa eklenir; süzgece uymayan eklenmez', () => {
+  it('a new signal is added at the front; one that does not match the filter is not', () => {
     const rows = [sig({ id: 5 })]
     expect(applySignalEvent(rows, { kind: 'new', signal: sig({ id: 6 }) }, filter(), false).map(s => s.id)).toEqual([6, 5])
     expect(applySignalEvent(rows, { kind: 'new', signal: sig({ id: 6, sent: false }) }, filter(), false).map(s => s.id)).toEqual([5])
     expect(applySignalEvent(rows, { kind: 'new', signal: sig({ id: 6, sent: false }) }, filter({ showUnsent: true }), false).map(s => s.id)).toEqual([6, 5])
   })
-  it('güncelleme yerinde değişir', () => {
+  it('an update changes in place', () => {
     const rows = [sig({ id: 7 }), sig({ id: 1, state: 'open' })]
     const out = applySignalEvent(rows, { kind: 'update', signal: sig({ id: 1, state: 'sl' }), update: upd }, filter(), false)
     expect(out.map(s => [s.id, s.state])).toEqual([[7, 'open'], [1, 'sl']])
   })
-  it('güncelleme sonrası süzgece uymayan satır çıkar; yeni uyan satır sıralı girer', () => {
+  it('after an update a row that no longer matches the filter is removed; a newly matching row is inserted in order', () => {
     const rows = [sig({ id: 9, userAction: 'taken' }), sig({ id: 3, userAction: 'taken' })]
     const f = filter({ scope: 'mine' })
     expect(applySignalEvent(rows, { kind: 'update', signal: sig({ id: 3, userAction: null }), update: upd }, f, false).map(s => s.id)).toEqual([9])
     expect(applySignalEvent(rows, { kind: 'update', signal: sig({ id: 5, userAction: 'taken' }), update: upd }, f, false).map(s => s.id)).toEqual([9, 5, 3])
   })
-  it('sayfalama bitmemişken yüklü pencerenin altına düşen kayıt eklenmez', () => {
+  it('while paging is unfinished, a record that falls below the loaded window is not added', () => {
     const rows = [sig({ id: 9 }), sig({ id: 7 })]
     const ev = { kind: 'update' as const, signal: sig({ id: 2 }), update: upd }
     expect(applySignalEvent(rows, ev, filter(), true).map(s => s.id)).toEqual([9, 7])

@@ -17,12 +17,12 @@ describe('queryTfCandles', () => {
   const to = start + days * DAY
 
   for (const tf of ['5m', '15m', '1h', '4h', '6h', '1d', '1w', '1M'] as const) {
-    it(`${tf}: aggregate(getCandles) ile birebir aynı`, () => {
+    it(`${tf}: identical to aggregate(getCandles)`, () => {
       expect(queryTfCandles(db, S, tf, from, to)).toEqual(aggregate(getCandles(db, S, from, to), tf))
     })
   }
 
-  it('taker alanlı mumlarda da aynı', () => {
+  it('the same with candles that have taker fields', () => {
     const d = openDb(':memory:')
     upsertCandles(d, S, makeCandles(start, 120, i => ({ takerBuyCoin: i % 50 === 0 ? null : 0.5, takerCoverage: i % 70 === 0 ? 0 : 1 })))
     for (const tf of ['15m', '1h', '1d'] as const) {
@@ -33,7 +33,7 @@ describe('queryTfCandles', () => {
 
 describe('ohlcRange', () => {
   const t0 = Date.UTC(2026, 11, 1)
-  it('[from,to) için tek OHLC döner', () => {
+  it('returns a single OHLC for [from,to)', () => {
     const db = openDb(':memory:')
     upsertCandles(db, S, makeCandles(t0, 4, i => [
       { o: 10, h: 12, l: 9, c: 11, volCoin: 1 },
@@ -43,7 +43,7 @@ describe('ohlcRange', () => {
     ][i]!))
     expect(ohlcRange(db, S, t0, t0 + 3 * MIN)).toEqual({ o: 10, h: 15, l: 8, c: 9, volCoin: 6 })
   })
-  it('veri yoksa null', () => {
+  it('null if there is no data', () => {
     expect(ohlcRange(openDb(':memory:'), S, t0, t0 + MIN)).toBeNull()
   })
 })
@@ -52,14 +52,14 @@ describe('openAt', () => {
   const t0 = Date.UTC(2026, 11, 1)
   const db = openDb(':memory:')
   upsertCandles(db, S, makeCandles(t0, 4, i => ({ o: 10 + i, h: 20, l: 1, c: 5 })))
-  it('[from,to) içindeki ilk 1m mumun açılışı; ohlcRange(...).o ile aynı', () => {
+  it('open of the first 1m candle in [from,to); same as ohlcRange(...).o', () => {
     expect(openAt(db, S, t0, t0 + 3 * MIN)).toBe(10)
     expect(openAt(db, S, t0 + MIN, t0 + 4 * MIN)).toBe(11)
     expect(openAt(db, S, t0 - DAY, t0 + 4 * MIN)).toBe(ohlcRange(db, S, t0 - DAY, t0 + 4 * MIN)!.o)
   })
-  it('aralıkta mum yoksa null (üst sınır hariç)', () => {
+  it('null if there is no candle in the range (upper bound excluded)', () => {
     expect(openAt(db, S, t0 + 4 * MIN, t0 + 9 * MIN)).toBeNull()
     expect(openAt(db, S, t0 - 5 * MIN, t0)).toBeNull()
-    expect(openAt(db, 'YOK', t0, t0 + 4 * MIN)).toBeNull()
+    expect(openAt(db, 'NONE', t0, t0 + 4 * MIN)).toBeNull()
   })
 })

@@ -8,8 +8,8 @@ import {
   savePositionSettings,
 } from '../../../src/server/signals/settings.ts'
 
-describe('sinyal ayarları', () => {
-  it('varsayılanlar', () => {
+describe('signal settings', () => {
+  it('defaults', () => {
     expect(DEFAULT_SIGNAL_SETTINGS).toEqual({
       triggers: [], timeframes: ['15m', '1h', '4h'], crtTimeframes: ['1h', '4h'], bufferAtr: 0.25, minSlAtr: 0.3, maxSlPct: 0.03,
       minR: 1.5, minScore: 50, dedupHours: 4, timeoutBars: 48, breakoutAcceptBars: 2, breakoutRetestTo: 14,
@@ -21,13 +21,13 @@ describe('sinyal ayarları', () => {
     expect(loadPositionSettings(db)).toEqual(DEFAULT_POSITION_SETTINGS)
   })
 
-  it('kv signalSettings varsayılanların üzerine yazar', () => {
+  it('kv signalSettings overrides the defaults', () => {
     const db = openDb(':memory:')
     kvSet(db, 'signalSettings', { minR: 2 })
     expect(loadSignalSettings(db)).toEqual({ ...DEFAULT_SIGNAL_SETTINGS, minR: 2 })
   })
 
-  it('savePositionSettings geçerli değeri saklar', () => {
+  it('savePositionSettings stores a valid value', () => {
     const db = openDb(':memory:')
     savePositionSettings(db, { balance: 1000, riskPct: 0.05, feePct: 0 })
     expect(loadPositionSettings(db)).toEqual({ balance: 1000, riskPct: 0.05, feePct: 0 })
@@ -44,13 +44,13 @@ describe('sinyal ayarları', () => {
     { balance: 1000, riskPct: Number.POSITIVE_INFINITY, feePct: 0.05 },
     { balance: 1000, riskPct: 1, feePct: -0.01 },
     { balance: 1000, riskPct: 1, feePct: 0.51 },
-  ])('savePositionSettings geçersiz değeri reddeder: %o', p => {
+  ])('savePositionSettings rejects an invalid value: %o', p => {
     const db = openDb(':memory:')
     expect(() => savePositionSettings(db, p)).toThrow()
     expect(loadPositionSettings(db)).toEqual(DEFAULT_POSITION_SETTINGS)
   })
 
-  it('currentParamVersion: aynı ayar aynı sürüm, farklı minR yeni sürüm', () => {
+  it('currentParamVersion: same settings give the same version, a different minR gives a new version', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     const v1b = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, { ...DEFAULT_SIGNAL_SETTINGS }, 2000)
@@ -60,7 +60,7 @@ describe('sinyal ayarları', () => {
     expect(JSON.parse(getParamVersion(db, v2)!).signal.minR).toBe(2)
   })
 
-  it('currentParamVersion: etkin tetikler (triggers) sürüme girer', () => {
+  it('currentParamVersion: the enabled triggers (triggers) enter the version', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     const v2 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, { ...DEFAULT_SIGNAL_SETTINGS, triggers: ['reaction', 'crt', 'breakout'] }, 2000)
@@ -68,7 +68,7 @@ describe('sinyal ayarları', () => {
     expect(JSON.parse(getParamVersion(db, v1)!).signal.triggers).toEqual([])
   })
 
-  it('currentParamVersion: ücret (feePct) ve net-R işareti sürüme girer; eşit ücret aynı sürüm', () => {
+  it('currentParamVersion: the fee (feePct) and the net-R marker enter the version; an equal fee gives the same version', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     const parsed = JSON.parse(getParamVersion(db, v1)!)
@@ -76,7 +76,7 @@ describe('sinyal ayarları', () => {
     expect(parsed.feePct).toBe(0.05)
     savePositionSettings(db, { balance: null, riskPct: 1, feePct: 0.05 })
     expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)
-    savePositionSettings(db, { balance: 5000, riskPct: 2, feePct: 0.05 }) // bakiye/risk sürüme girmez
+    savePositionSettings(db, { balance: 5000, riskPct: 2, feePct: 0.05 }) // balance/risk do not enter the version
     expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1)
     savePositionSettings(db, { balance: 5000, riskPct: 2, feePct: 0.1 })
     const v2 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 4000)
@@ -84,7 +84,7 @@ describe('sinyal ayarları', () => {
     expect(JSON.parse(getParamVersion(db, v2)!).feePct).toBe(0.1)
   })
 
-  it('currentParamVersion: anahtar sırası sürüm üretmez; seviye kaynakları sürüm üretir', () => {
+  it('currentParamVersion: key order does not produce a version; level sources do', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     const reordered = Object.fromEntries(Object.entries(DEFAULT_SIGNAL_SETTINGS).reverse()) as typeof DEFAULT_SIGNAL_SETTINGS
@@ -94,7 +94,7 @@ describe('sinyal ayarları', () => {
     expect(currentParamVersion(db, off, DEFAULT_SIGNAL_SETTINGS, 3000)).toBe(v1 + 1)
   })
 
-  it('currentParamVersion: profil yöntemi (D-1s) sürüme girer; alansız eski JSON farklı sürümdür', () => {
+  it('currentParamVersion: the profile method (D-1s) enters the version; an old JSON without the field is a different version', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)
@@ -107,7 +107,7 @@ describe('sinyal ayarları', () => {
     expect(currentParamVersion(old, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(oldVersion + 1)
   })
 
-  it('currentParamVersion: derin kaynak işareti ve levels.deep sürüme girer', () => {
+  it('currentParamVersion: the deep source marker and levels.deep enter the version', () => {
     const db = openDb(':memory:')
     const v1 = currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 1000)
     expect(currentParamVersion(db, DEFAULT_LEVEL_SETTINGS, DEFAULT_SIGNAL_SETTINGS, 2000)).toBe(v1)

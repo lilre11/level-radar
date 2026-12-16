@@ -5,9 +5,9 @@ import type { FundingSample, InstrumentInfo } from '../../../shared/types.ts'
 import type { OkxRest } from './rest.ts'
 
 /**
- * Doğrulandı (canlı çağrı + OKX Trading Statistics dokümanı):
+ * Verified (live call + OKX Trading Statistics docs):
  * GET /api/v5/rubik/stat/contracts/open-interest-history?instId&period(5m|1H|1D)&end&limit(≤100)
- * satır = [ts, oi(kontrat), oiCcy(coin), oiUsd]; `end` = ts'den KESİN eski; yeniden eskiye.
+ * row = [ts, oi(contracts), oiCcy(coin), oiUsd]; `end` = STRICTLY older than ts; newest to oldest.
  */
 const OI_PATH = '/api/v5/rubik/stat/contracts/open-interest-history'
 const OI_PLANS = [
@@ -15,7 +15,7 @@ const OI_PLANS = [
   { bar: '5m', period: '5m', spanMs: 5 * DAY },
 ] as const
 
-/** OKX saklama süresi dışındaki isteklerde boş sayfa döner; boş sayfada durulur. */
+/** Requests outside OKX retention return an empty page; stops at an empty page. */
 export async function backfillOiHistory(rest: OkxRest, db: DatabaseSync, inst: InstrumentInfo, now: number): Promise<void> {
   for (const plan of OI_PLANS) {
     const from = now - plan.spanMs
@@ -38,8 +38,8 @@ export async function backfillOiHistory(rest: OkxRest, db: DatabaseSync, inst: I
 }
 
 /**
- * Doğrulandı: GET /api/v5/public/funding-rate-history?instId&after&limit(≤100)
- * satır = { fundingRate, realizedRate, fundingTime, ... }; `after` = fundingTime'dan KESİN eski; yeniden eskiye.
+ * Verified: GET /api/v5/public/funding-rate-history?instId&after&limit(≤100)
+ * row = { fundingRate, realizedRate, fundingTime, ... }; `after` = STRICTLY older than fundingTime; newest to oldest.
  */
 const FUNDING_PATH = '/api/v5/public/funding-rate-history'
 const FUNDING_SPAN_MS = 90 * DAY

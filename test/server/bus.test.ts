@@ -5,14 +5,14 @@ import type { Ticker } from '../../src/shared/types.ts'
 const tick: Ticker = { symbol: 'BTC-USDT-SWAP', last: 100, open24h: 90, ts: 1 }
 
 describe('Bus', () => {
-  it('emit abonelere yükü iletir', () => {
+  it('emit delivers the payload to subscribers', () => {
     const bus = new Bus()
     const got: Ticker[] = []
     bus.on('ticker', (p) => got.push(p))
     bus.emit('ticker', tick)
     expect(got).toEqual([tick])
   })
-  it('dönen fonksiyon aboneliği kaldırır', () => {
+  it('the returned function unsubscribes', () => {
     const bus = new Bus()
     let n = 0
     const off = bus.on('ticker', () => n++)
@@ -21,14 +21,14 @@ describe('Bus', () => {
     bus.emit('ticker', tick)
     expect(n).toBe(1)
   })
-  it('başka anahtardaki dinleyiciyi tetiklemez', () => {
+  it('does not trigger a listener on another key', () => {
     const bus = new Bus()
     let n = 0
     bus.on('oi', () => n++)
     bus.emit('ticker', tick)
     expect(n).toBe(0)
   })
-  it('hata fırlatan dinleyici emit dışına sızmaz, diğerleri çalışır', () => {
+  it('a throwing listener does not leak out of emit, the others still run', () => {
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     const bus = new Bus()
     const boom = new Error('boom')

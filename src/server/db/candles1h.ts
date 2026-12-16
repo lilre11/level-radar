@@ -4,7 +4,7 @@ import { HOUR } from '../../shared/time.ts'
 
 interface Candle1hRow { ts: number; o: number; h: number; l: number; c: number; vol_coin: number }
 
-/** Gerçek mum, aynı saatteki sentetik satırı ezer (synthetic = 0 olur). */
+/** A real candle overwrites the synthetic row of the same hour (synthetic becomes 0). */
 export function upsertCandles1h(db: DatabaseSync, symbol: string, candles: Candle[]): void {
   const stmt = db.prepare(`
     INSERT INTO candles_1h (symbol, ts, o, h, l, c, vol_coin, synthetic)
@@ -22,7 +22,7 @@ export function upsertCandles1h(db: DatabaseSync, symbol: string, candles: Candl
   }
 }
 
-/** [fromTs, toTs) aralığı, ts sıralı. Sentetik satırların volCoin'i 0'dır. */
+/** The [fromTs, toTs) range, ordered by ts. Synthetic rows have volCoin 0. */
 export function getCandles1h(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): Candle[] {
   const rows = db.prepare(
     `SELECT ts, o, h, l, c, vol_coin FROM candles_1h WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts`,
@@ -44,10 +44,10 @@ export function newestCandle1hTs(db: DatabaseSync, symbol: string): number | nul
 }
 
 /**
- * Deponun tamamında, komşu iki mum arasındaki her eksik saate sentetik satır yazar:
- * o = c = önceki.c, h/l = önceki.c ile sonraki.o'nun üst/alt değeri; o saatte 1m mumları varsa h/l onların
- * en yüksek/en düşüğünü de kapsayacak kadar genişler (firstTouch 1m'yi yalnızca 1H isabetinin saatinde arar).
- * Yazılan satır sayısını döner.
+ * Across the whole store, writes a synthetic row for every missing hour between two neighbouring candles:
+ * o = c = prev.c, h/l = the higher/lower of prev.c and next.o; if that hour has 1m candles, h/l widens to also cover their
+ * highest/lowest (firstTouch searches 1m only within the hour of the 1H hit).
+ * Returns the number of rows written.
  */
 export function fillHourlyGaps(db: DatabaseSync, symbol: string): number {
   const rows = db.prepare('SELECT ts, o, c FROM candles_1h WHERE symbol = ? ORDER BY ts')
@@ -90,8 +90,8 @@ function touchCondition(kind: 'H' | 'L' | 'POC'): string {
 }
 
 /**
- * fromTs'ten (dahil) sonra fiyatın ilk dokunulduğu an: 1H mumu için kapanış (ts + HOUR), 1m mumu için ts;
- * ikisinin en küçüğü. Sentetik 1H mumları dahildir. 1m tablosu yalnızca gereken dar aralıkta taranır.
+ * The first moment after fromTs (inclusive) that price is touched: the close (ts + HOUR) for a 1H candle, ts for a 1m candle;
+ * the smaller of the two. Synthetic 1H candles are included. The 1m table is scanned only over the narrow range needed.
  */
 export function firstTouch(
   db: DatabaseSync, symbol: string, fromTs: number, test: { kind: 'H' | 'L' | 'POC'; price: number },
@@ -108,7 +108,7 @@ export function firstTouch(
   const hit = db.prepare(`SELECT MIN(ts) AS ts FROM candles_1h WHERE symbol = ? AND ts >= ? AND ${cond}`)
     .get(symbol, fromTs, ...args) as { ts: number | null }
   if (hit.ts !== null) {
-    // 1m dokunuşu, onu içeren 1H mumunun da dokunduğu anlamına gelir: yalnızca o saatte ara.
+    // A 1m touch means the 1H candle containing it touched too: search only within that hour.
     return min1m(Math.max(fromTs, hit.ts), hit.ts + HOUR) ?? hit.ts + HOUR
   }
   const newest = newestCandle1hTs(db, symbol)

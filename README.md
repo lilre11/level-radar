@@ -1,20 +1,20 @@
-# Seviye Radar
+# Level Radar
 
-> **Durum: kapatıldı (2026-12-15).** Proje canlı kullanımdan ve aktif araştırmadan kaldırıldı; gelir hedefiyle
-> çalıştırılmamalıdır. Sunucu durduruldu, yerel `.env` silindi; veri ve belgeler korunuyor. Kapanış gerekçesi ve
-> yapılacaklar: [docs/kapanis.md](docs/kapanis.md).
+> **Status: closed (2026-12-15).** The project has been removed from live use and active research; it must not be
+> run with the aim of earning income. The server is stopped and the local `.env` is deleted; data and documents are
+> kept. Reason for closure and follow-ups: [docs/closure.md](docs/closure.md).
 >
 > **Portfolio / case study (English):** [PORTFOLIO.md](PORTFOLIO.md) — problem, architecture, S15 research results
 > and why the project was closed.
 
-OKX BTC-USDT-SWAP ve ETH-USDT-SWAP verisiyle çalışan kişisel bir araç. 1 dakikalık mumları, OI, funding ve likidasyonları kaydeder; günlük/haftalık/aylık seviyeleri, nPOC, VWAP ve değer alanlarını hesaplar, confluence bölgelerini grafikte gösterir. Varsayılanda işlem sinyali üretmez; bunun yerine kapanan 1 dakikalık mumun aralığı herhangi bir seviye bölgesine (tek seviyeler dahil) dokunduğunda "seviye dokunma alarmı" verir (her alarma sabit kurallı bir işlem planı yazılır; kenarı kanıtlanmamış bir ileri testtir) ve isteğe bağlı olarak Telegram'a gönderir. Eski işlem sinyalleri (tepki/CRT/kırılım) geriye dönük testlerde doğrulamayı geçmediği için kapalıdır. Dizüstü bilgisayarda çalışır; kapanıp açıldığında ya da uykudan döndüğünde eksik veriyi kendisi tamamlar.
+A personal tool that works with OKX BTC-USDT-SWAP and ETH-USDT-SWAP data. It records 1-minute candles, OI, funding and liquidations; computes daily/weekly/monthly levels, nPOC, VWAP and value areas; and shows confluence zones on the chart. By default it produces no trade signals; instead it raises a "level touch alert" whenever the range of a closed 1-minute candle touches any level zone (single levels included) (every alert gets a fixed-rule trade plan written to it; this is a forward test with no proven edge) and optionally sends it to Telegram. The old trade signals (reaction/CRT/breakout) are disabled because they did not pass validation in backtests. It runs on a laptop; after the lid is closed and reopened, or on waking from sleep, it fills in the missing data by itself.
 
-## Gereksinimler
+## Requirements
 
 - Node.js 24
-- İnternet bağlantısı (OKX'in herkese açık uçları; API anahtarı gerekmez)
+- An internet connection (OKX's public endpoints; no API key needed)
 
-## Kurulum ve çalıştırma
+## Setup and run
 
 ```sh
 npm ci
@@ -22,187 +22,187 @@ npm run build
 npm start
 ```
 
-Ardından tarayıcıda http://127.0.0.1:8787 adresini açın.
+Then open http://127.0.0.1:8787 in a browser.
 
-İlk açılışta veritabanı boş olduğu için 400 günlük 1 dakikalık mum geçmişi indirilir. Bu **yaklaşık 20 dakika** sürer; arayüz hemen açılır ve ilerleme Sistem sayfasındaki "Geri doldurma" bölümünde görünür. Sonraki açılışlarda yalnızca kapalı kalınan süre tamamlanır.
+On the first run the database is empty, so 400 days of 1-minute candle history are downloaded. This takes **about 20 minutes**; the UI opens immediately and progress is shown in the "Backfill" section of the System page. On later runs only the time the app was off is filled in.
 
-Ayrıca arka planda 2020'den bu yana 1 saatlik mumlar indirilir (OKX ücretsiz geçmişi; her sembol için yaklaşık 61 bin mum). Bu indirme 1 dakikalık geçmiş bittikten sonra başlar (yeni kurulumda yaklaşık 20 dakika sonra) ve birkaç dakika daha sürer; derin seviyeler (eski ay/yıl uçları, yıllık nPOC vb.) ancak ondan sonra görünür. Hazır olup olmadığını `npm run check:deep` gösterir (bkz. Derin seviye kontrolü). Sonraki açılışlarda ve her saat başından 2 dakika sonra yalnızca yeni kapanan saatler eklenir.
+In the background, 1-hour candles since 2020 are also downloaded (OKX's free history; about 61 thousand candles per symbol). This download starts after the 1-minute history is finished (about 20 minutes after a fresh install) and takes a few more minutes; deep levels (old month/year extremes, the yearly nPOC, etc.) appear only after that. `npm run check:deep` shows whether it is ready (see Deep level check). On later runs, and 2 minutes past every hour, only the newly closed hours are added.
 
-Derin seviyelerle birlikte parametre sürümü değişir ve yeni sürüm açılışta hemen geçerli olur: 1 saatlik geçmiş tamamlanmadan gönderilen sinyaller yeni sürümde ama derin seviyeler olmadan kaydedilir.
+With deep levels the parameter version changes, and the new version takes effect immediately at startup: signals sent before the 1-hour history is complete are recorded under the new version but without deep levels.
 
-İnternet yokken açılırsa uygulama son kayıtlı enstrüman bilgileriyle başlar ve kayıtlı veriyi gösterir; OKX'e ulaşılınca eksikleri kendisi tamamlar. İlk açılışta (kayıt yokken) OKX'e ulaşılana kadar 5 sn → 60 sn aralıklarla yeniden dener; bu sırada adres "başlatılıyor" yanıtı verir.
+If started without internet, the app starts with the last saved instrument info and shows the saved data; once OKX is reachable it fills in the gaps by itself. On the first run (with no saved data) it retries at 5 s → 60 s intervals until OKX is reachable; meanwhile the address answers "starting".
 
-Uygulama zaten çalışıyorsa (port kullanımdaysa) ikinci `npm start` hiçbir şey açmadan `Port 8787 kullanımda: Seviye Radar zaten çalışıyor olabilir` yazıp çıkar.
+If the app is already running (the port is in use), a second `npm start` opens nothing, prints `Port 8787 is in use: Level Radar may already be running` and exits.
 
-`npm run build` yapılmadan `npm start` çalıştırılırsa API çalışır ama arayüz sunulmaz; konsolda uyarı çıkar.
+If `npm start` is run without `npm run build`, the API works but the UI is not served; a warning appears in the console.
 
-Durdurmak için konsolda `Ctrl+C`.
+To stop it, press `Ctrl+C` in the console.
 
-## Geliştirme
+## Development
 
-İki ayrı konsolda:
+In two separate consoles:
 
 ```sh
-npm run dev       # sunucu, değişiklikte yeniden başlar
-npm run dev:web   # arayüz (Vite)
+npm run dev       # server, restarts on change
+npm run dev:web   # UI (Vite)
 ```
 
-Arayüz: http://localhost:5173 (API istekleri 8787'deki sunucuya yönlendirilir).
+UI: http://localhost:5173 (API requests are proxied to the server on 8787).
 
-Denetimler: `npm run typecheck`, `npm test`, `npm run build`.
+Checks: `npm run typecheck`, `npm test`, `npm run build`.
 
-## Ayarlar (`.env`)
+## Settings (`.env`)
 
-`.env.example` dosyasını `.env` olarak kopyalayıp düzenleyin. `.env` depoya girmez. Tüm alanlar isteğe bağlıdır.
+Copy `.env.example` to `.env` and edit it. `.env` is not committed to the repository. All fields are optional.
 
-| Alan | Varsayılan | Açıklama |
+| Field | Default | Description |
 |---|---|---|
-| `PORT` | `8787` | Sunucu portu |
-| `HOST` | `127.0.0.1` | Ek dinleme adresi (ör. Tailscale); sunucu her durumda `127.0.0.1`'de de dinler |
-| `DB_PATH` | `data/radar.db` | Veritabanı dosyası |
-| `ALLOWED_HOSTS` | — | Ek izinli `Host` başlıkları, virgülle ayrılmış `ad:port` (ör. Tailscale adı `laptop:8787`) |
-| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token'ı; yoksa Telegram kapalıdır (bkz. aşağıda) |
-| `TELEGRAM_CHAT_ID` | — | Bildirimlerin gideceği sohbetin kimliği |
+| `PORT` | `8787` | Server port |
+| `HOST` | `127.0.0.1` | Additional listen address (e.g. Tailscale); the server always listens on `127.0.0.1` as well |
+| `DB_PATH` | `data/radar.db` | Database file |
+| `ALLOWED_HOSTS` | — | Additional allowed `Host` headers, comma-separated `name:port` (e.g. the Tailscale name `laptop:8787`) |
+| `TELEGRAM_BOT_TOKEN` | — | Telegram bot token; Telegram is off without it (see below) |
+| `TELEGRAM_CHAT_ID` | — | ID of the chat notifications are sent to |
 
-Arayüzün giriş ekranı yoktur. Bu yüzden sunucu **asla `0.0.0.0`'a bağlanmaz**; `HOST=0.0.0.0` (ya da `::`) verilirse başlamaz.
+The UI has no login screen. For this reason the server **never binds to `0.0.0.0`**; it will not start if `HOST=0.0.0.0` (or `::`) is given.
 
-## Telefondan erişim (isteğe bağlı)
+## Access from a phone (optional)
 
-Tailscale'in ücretsiz kişisel planıyla telefon ve dizüstü aynı özel ağa alınır. `.env` içinde `HOST` dizüstünün Tailscale adresine (ör. `100.x.y.z`) ayarlanır ve telefonda kullanılacak ad `ALLOWED_HOSTS`'a eklenir (ör. `ALLOWED_HOSTS=laptop:8787`; büyük/küçük harf fark etmez). Telefondan `http://laptop:8787` açılır.
+With Tailscale's free personal plan, the phone and laptop join the same private network. In `.env`, `HOST` is set to the laptop's Tailscale address (e.g. `100.x.y.z`) and the name to be used on the phone is added to `ALLOWED_HOSTS` (e.g. `ALLOWED_HOSTS=laptop:8787`; case does not matter). On the phone, open `http://laptop:8787`.
 
-Sunucu iki adreste dinler: her zaman `127.0.0.1:8787` (dizüstünde bu adres kullanılmaya devam eder) ve `HOST:8787` (`HOST` `localhost` ya da `::1` ise ikinci dinleyici açılmaz). Tailscale kapalıysa (adres bilgisayarda yoksa) uygulama yine açılır ve `127.0.0.1`'de çalışır; konsola Türkçe bir uyarı yazılır ve Tailscale adresi 5 sn → 60 sn aralıklarla yeniden denenir. Adres dinlenmeye başlayınca konsola yazılır.
+The server listens on two addresses: always `127.0.0.1:8787` (the laptop keeps using this address) and `HOST:8787` (if `HOST` is `localhost` or `::1`, no second listener is opened). If Tailscale is off (the address does not exist on the machine), the app still starts and runs on `127.0.0.1`; a warning is written to the console and the Tailscale address is retried at 5 s → 60 s intervals. When the address starts being listened on, it is written to the console.
 
-## Telegram bildirimleri (isteğe bağlı)
+## Telegram notifications (optional)
 
-Token yoksa bildirimler kapalıdır ve uygulama normal çalışır. Token ve sohbet kimliği yalnızca `.env`'de durur; veritabanına ve günlüğe yazılmaz. Kurulum adımlarını **kendiniz** yapın:
+Without a token, notifications are off and the app runs normally. The token and chat ID live only in `.env`; they are not written to the database or the log. Do the setup steps **yourself**:
 
-1. Telegram'da [@BotFather](https://t.me/BotFather)'a `/newbot` yazıp bir bot oluşturun; size bir token verir.
-2. Token'ı `.env` dosyasına `TELEGRAM_BOT_TOKEN=...` olarak yazın.
-3. Uygulamayı yeniden başlatın (Sistem sayfası "Sohbet bağlı değil" gösterir).
-4. Telegram'da botunuza `/start` yazın; bot bu sohbetin kimliğini yanıtlar.
-5. Gelen kimliği `.env` dosyasına `TELEGRAM_CHAT_ID=...` olarak yazın.
-6. Uygulamayı yeniden başlatın. Sistem sayfasındaki Telegram durumu "Çalışıyor" olur.
+1. In Telegram, write `/newbot` to [@BotFather](https://t.me/BotFather) and create a bot; it gives you a token.
+2. Write the token into the `.env` file as `TELEGRAM_BOT_TOKEN=...`.
+3. Restart the app (the System page shows "No chat linked").
+4. In Telegram, write `/start` to your bot; the bot replies with this chat's ID.
+5. Write the ID you received into the `.env` file as `TELEGRAM_CHAT_ID=...`.
+6. Restart the app. The Telegram status on the System page becomes "Running".
 
-Kurulumu denemek için bota `/test` yazın: son kaydedilen sinyalin (yoksa sabit bir örneğin) mesajı "TEST" etiketiyle gelir. Uygulama yalnızca `TELEGRAM_CHAT_ID`'deki sohbete yazar ve yalnızca oradan gelen komut ve düğmeleri işler. `/start`'a, sohbet bağlı değilken her sohbetten, bağlıyken yalnızca kendi sohbetinizden yanıt verilir; başka sohbetler yanıt almaz.
+To try the setup, write `/test` to the bot: the message of the last saved signal (or a fixed example if there is none) arrives with a "TEST" label. The app writes only to the chat in `TELEGRAM_CHAT_ID` and handles commands and buttons only from there. `/start` is answered from any chat while no chat is connected, and only from your own chat once connected; other chats get no reply.
 
-Gönderilen her sinyal mesajında "✅ Girdim" ve "❌ Geçtim" düğmeleri vardır; seçim Sinyaller sayfasına yansır. Sinyalin durumu değiştiğinde (TP1, TP2, BE, SL, zaman aşımı) mesaja sessiz bir takip yanıtı gelir.
+Every signal message sent has "✅ Took it" and "❌ Skipped" buttons; the choice is reflected on the Signals page. When the signal's status changes (TP1, TP2, BE, SL, timeout), a silent follow-up reply is added to the message.
 
-Sinyalleri ve seviye alarmlarını sessize almak için `/sessiz [dk]` yazın (1-1440 dk, verilmezse 60): bu sürede bildirimler yine gelir ama bildirim sesi çalmaz; yanıt "Sinyaller HH:MM TSİ'ye kadar sessiz gelecek" der. `/ac` sesi hemen geri açar. Sessiz süre veritabanında tutulur, yeniden başlatmada korunur. Son 30 dk'da 6'dan fazla sinyal gelirse taşma sigortası devreye girer: 7. sinyal ve sonraki 30 dk'dakiler sessiz gelir, bunu bildiren tek bir uyarı gönderilir (`/ac` ile açılır). Seviye alarmlarının ayrı sayacı vardır: 30 dk'da 12 (bkz. Seviye dokunma alarmları).
+To mute signals and level alerts, write `/mute [min]` (1-1440 min, 60 if omitted): during that time notifications still arrive but make no sound; the reply says "Signals will be silent until HH:MM TRT". `/unmute` turns the sound back on immediately. The mute period is kept in the database and survives a restart. If more than 6 signals arrive in the last 30 min, the flood guard kicks in: the 7th signal and those in the next 30 min arrive silent, and a single warning announcing this is sent (lifted with `/unmute`). Level alerts have a separate counter: 12 per 30 min (see Level touch alerts).
 
-Sinyal mesajı gönderim anında denetlenir: Telegram'a ulaşılamadığı için kuyrukta beklerken sonuçlanan (ya da TP1'i gelen) sinyal gönderilmez, günlüğe yazılır; takip mesajları da gitmez. Mum kapanışından 5 dk'dan geç giden sinyalin ilk satırı "⚠️ N dk gecikmeli" olur.
+The signal message is checked at send time: a signal that reached an outcome (or hit TP1) while waiting in the queue because Telegram was unreachable is not sent and is written to the log; follow-up messages are not sent either. A signal sent more than 5 min after the candle close gets "⚠️ N min late" as its first line.
 
-Sistem sayfasındaki Telegram durumları: "Kapalı — token yok", "Sohbet bağlı değil", "Çalışıyor", "Hata" (ör. geçersiz token ya da Telegram'a ulaşılamıyor; uygulama çalışmaya devam eder ve bağlantıyı yeniden dener).
+Telegram statuses on the System page: "Off — no token", "No chat linked", "Running", "Error" (e.g. invalid token or Telegram unreachable; the app keeps running and retries the connection).
 
-## Seviye dokunma alarmları
+## Level touch alerts
 
-Kapanan 1m mumun [düşük, yüksek] aralığı, bir önceki mum anındaki bir bölgeye dokunursa alarm üretilir. Yön bir önceki 1m kapanışa göre belirlenir: bölgenin altındaysa "aşağıdan dokundu", üstündeyse "yukarıdan dokundu"; kapanış zaten bölgenin içindeyse alarm yoktur. Mesaj bölgenin seviye etiketlerini ve üstteki/alttaki sonraki bölgeyi listeler. Tekrar koruması: aynı sembol + aynı yön + fiyat aralığı ya da seviyelerinden biri son 4 saatteki bir alarmla ortak olan bölge için yeni alarm gelmez (hareketli VWAP gibi tek seviyelik bölgeler her dakika yeniden alarm vermesin diye seviye ortaklığı da sayılır).
+An alert is produced when the [low, high] range of a closed 1m candle touches a zone as it stood at the previous candle's time. The direction is determined relative to the previous 1m close: if it is below the zone it is "touched from below", if above it is "touched from above"; if the close is already inside the zone, there is no alert. The message lists the zone's level labels and the next zone above/below. Duplicate protection: no new alert is raised for a zone whose symbol + direction are the same and whose price range or one of whose levels is shared with an alert in the last 4 hours (level sharing also counts so that single-level zones such as the moving VWAP do not re-alert every minute).
 
-Her alarm, aynı bölgeye son 24 saatte (iki yönden) kaçıncı dokunma olduğunu ve önceki dokunma ters yöndense **retest** olduğunu da kaydeder (`touch_no`, `retest`; migration 006). Telegram mesajı güven puanı vermez, ama artık sabit kurallı bir işlem planı önerir (aşağıdaki "İşlem planı (ileri test)" başlığı): hangi bölge, hangi yönden, kaçıncı dokunma, retest mi, ardından plan satırı (yön, giriş, TP, SL, ücret R'si ya da "İşlem yok" ve nedeni). Plan satırı geriye dönük testlerle doğrulanmış bir kenara dayanmaz. Son satır gönderim anındaki son fiyatı ve bölgeye uzaklığını gösterir; son ticker 1 dk'dan eskiyse satır eklenmez.
+Each alert also records which touch it is of the same zone in the last 24 hours (both directions), and whether it is a **retest** if the previous touch was in the opposite direction (`touch_no`, `retest`; migration 006). The Telegram message gives no confidence score, but it now proposes a fixed-rule trade plan (see the "Trade plan (forward test)" heading below): which zone, from which direction, which touch, whether it is a retest, then the plan line (direction, entry, TP, SL, fee R, or "No trade" and the reason). The plan line does not rest on an edge validated by backtests. The last line shows the last price at send time and its distance to the zone; if the last ticker is older than 1 min, the line is not added.
 
-Telegram'da alarmların kendi taşma sınırı vardır (30 dk'da 12; fazlası sessiz gönderilir, düşürülmez); işlem sinyallerinde 30 dk'da 6 kalır. `/sessiz` ve `/ac` ikisine de uygulanır. Mumu 5 dk'dan eski alarmlar (uyku/tamamlama sonrası) kaydedilir ama gönderilmez; uykuda REST ile tamamlanan dakikalar alarm üretmez.
+Telegram has its own flood limit for alerts (12 per 30 min; the excess is sent silent, not dropped); for trade signals 6 per 30 min remains. `/mute` and `/unmute` apply to both. Alerts whose candle is older than 5 min (after sleep/catch-up) are recorded but not sent; minutes filled in via REST during sleep produce no alerts.
 
-### İşlem planı (ileri test)
+### Trade plan (forward test)
 
-Her yeni alarma, mesaj gönderilmeden önce sabit kurallı bir plan yazılır (`plan`, `outcome`, `telegram_msg_id`; migration 007). **Bu bir ileri testtir ve kanıtlanmış bir kenar yoktur**: kurallar 100 kayıtlı alarm üzerinde sonuçlar görülerek seçildi, S12 (2020–2025) aynı yön kuralında kenar bulmadı. Tek geçerli kanıt bundan sonraki alarmlardır. Kurallar, değerlendirme ölçütü ve geçme koşulu [docs/alarm-ileri-test.md](docs/alarm-ileri-test.md) dosyasında sabittir; değişirse test baştan başlar.
+A fixed-rule plan is written to every new alert before the message is sent (`plan`, `outcome`, `telegram_msg_id`; migration 007). **This is a forward test and there is no proven edge**: the rules were chosen after seeing results on 100 recorded alerts, and S12 (2020–2025) found no edge under the same direction rule. The only valid evidence is the alerts from now on. The rules, the evaluation criterion and the pass condition are fixed in [docs/alert-forward-test.md](docs/alert-forward-test.md); if they change, the test starts over.
 
-- **Yön:** normal dokunuşta aşağıdan → Long, yukarıdan → Short; retest yönü çevirir (aşağıdan retest → Short, yukarıdan retest → Long).
-- **Giriş:** dokunan 1m mumun kapanışı.
-- **TP:** yön tarafındaki, dokunulan bölgenin kesin üstündeki (Long) ya da altındaki (Short) en yakın VWAP-dışı bölgenin orta fiyatı.
-- **SL:** giriş ∓ 2 × |TP − giriş| (kazanç:risk = 0,5:1). TP'de brüt +0,5R, SL'de −1R.
-- **Ücret sınırı:** ücret R'si = 2 × ücret% × giriş / |giriş − SL|; ücret%, kayıtlı pozisyon ayarındaki `positionSettings.feePct` (varsayılan %0,05). Ücret R'si 0,1'i aşarsa işlem yok.
-- **İşlem yok nedenleri:** yön tarafında VWAP-dışı bölge yok; TP girişin yanlış tarafında; ücret R'si > 0,1. İşlem yok alarmları da gönderilir, ama her zaman sessiz (bildirim sesi çalmadan), "İşlem yok" satırıyla ve taşma sayacına girmeden.
-- **Sonuç takibi:** dokunan mumdan sonraki her 1m mum, açık planın TP/SL'sine bakılır; aynı mumda ikisi de görülürse stop sayılır; zaman sınırı yoktur. Uyku ya da yakalama sonrası REST ile tamamlanan mumlar da planları sonuçlandırır (açılışta ve her yakalama bitişinde açık planlar kayıtlı mumlardan baştan taranır). Net R = brüt R − ücret R. Plan kapanınca alarm mesajına sessiz bir takip yanıtı gider ("TP geldi" / "Stop oldu" ve net R).
+- **Direction:** on a normal touch, from below → Long, from above → Short; a retest flips the direction (retest from below → Short, from above → Long).
+- **Entry:** the close of the touching 1m candle.
+- **TP:** the mid price of the nearest non-VWAP zone on the direction side, strictly above (Long) or below (Short) the touched zone.
+- **SL:** entry ∓ 2 × |TP − entry| (reward:risk = 0.5:1). Gross +0.5R at TP, −1R at SL.
+- **Fee cap:** fee R = 2 × fee% × entry / |entry − SL|; fee% is `positionSettings.feePct` in the saved position settings (default 0.05%). If fee R exceeds 0.1, no trade.
+- **No-trade reasons:** no non-VWAP zone on the direction side; TP on the wrong side of the entry; fee R > 0.1. No-trade alerts are also sent, but always silent (no notification sound), with a "No trade" line and without entering the flood counter.
+- **Outcome tracking:** every 1m candle after the touching candle is checked against the open plan's TP/SL; if both are seen in the same candle it counts as a stop; there is no time limit. Candles filled in via REST after sleep or catch-up also resolve plans (at startup and at the end of every catch-up, open plans are rescanned from the saved candles from the start). Net R = gross R − fee R. When the plan closes, a silent follow-up reply goes to the alert message ("TP hit" / "Stopped out" and the net R).
 
-Web'de "Alarmlar" sekmesi son 200 alarmı gösterir (30 sn'de bir yenilenir; Panel grafiğinde kehribar işaretçiler görünür). Listede Yön, Giriş, TP, SL, Ücret R, Sonuç (TP / Stop / Açık) ve Net R sütunları vardır; planı olmayan eski alarmlar "—" gösterir, işlem yok satırlarında neden yazar. Listenin üstündeki özet şeridi yüklü alarmlardan (seçili sembol süzgeciyle) planlı işlem, kapanan/açık, kazanç %, toplam ve ortalama net R ile işlem yok sayısını hesaplar; "İleri test — kanıtlanmış kenar yok" notunu taşır. Gerçek dolum, kayma ve funding hesaba katılmaz. API: `GET /api/alerts?symbol=<instId>&limit=N` (en çok 200, en yeni önce).
+On the web, the "Alerts" tab shows the last 200 alerts (refreshed every 30 s; amber markers appear on the Panel chart). The list has Direction, Entry, TP, SL, Fee R, Outcome (TP / Stop / Open) and Net R columns; old alerts without a plan show "—", and no-trade rows show the reason. The summary strip above the list computes, from the loaded alerts (with the selected symbol filter), planned trades, closed/open, win %, total and average net R, and the number of no-trade rows; it carries the note "Forward test — no proven edge". Actual fills, slippage and funding are not accounted for. API: `GET /api/alerts?symbol=<instId>&limit=N` (at most 200, newest first).
 
-## Sinyaller sayfası
+## Signals page
 
-Sinyaller sayfası artık eski, doğrulanmamış sinyal geçmişini salt okunur gösterir (üstte uyarı bandı ile). Sinyaller yalnızca uygulama uyanıkken, canlı mum kapanışında üretilir. Uyku ya da kapalı kalınan sürede REST ile tamamlanan mumlar yeni sinyal üretmez, ama açık sinyalleri sonuçlandırır.
+The Signals page now shows the old, unvalidated signal history read-only (with a warning band at the top). Signals are produced only while the app is awake, at a live candle close. Candles filled in via REST during sleep or time off produce no new signals, but they do resolve open signals.
 
-Hangi tetiklerin çalışacağını sinyal ayarlarındaki `triggers` listesi belirler (`reaction` = seviye tepkisi, `crt`, `breakout` = kırılım); varsayılan boştur (`[]`), yani sinyal üretilmez. CRT ve kırılım seçilebilir kalır, ama `signalSettings` içinde `triggers: ["reaction", "crt", "breakout"]` verilerek açılır; tepki ve kırılım `timeframes`'te, CRT `crtTimeframes`'te çalışır, kapalı bir tetiğin zaman dilimi hiç değerlendirilmez. Zaman dilimi olarak 1m ve 5m de seçilebilir (`timeframes: ["1m", "5m"]`) ama varsayılan 15m/1h/4h'tir; zaman aşımı mum sayısıyla ölçülür (1m sinyal 48 dakikada, 4h sinyal 8 günde zaman aşımına uğrar). `triggers` parametre sürümüne girer: değişince yeni sürüm oluşur.
+Which triggers run is determined by the `triggers` list in the signal settings (`reaction` = level reaction, `crt`, `breakout`); the default is empty (`[]`), i.e. no signals are produced. CRT and breakout remain selectable, but are enabled by giving `triggers: ["reaction", "crt", "breakout"]` in `signalSettings`; reaction and breakout run on `timeframes`, CRT on `crtTimeframes`, and the timeframes of a disabled trigger are never evaluated. 1m and 5m can also be selected as timeframes (`timeframes: ["1m", "5m"]`) but the default is 15m/1h/4h; the timeout is measured in candle count (a 1m signal times out in 48 minutes, a 4h signal in 8 days). `triggers` is part of the parameter version: changing it creates a new version.
 
-- Liste: sembol, tetik, zaman dilimi, aile, durum ve tarih süzgeçleri; "Gönderilmeyen adayları göster" ile eşik altında kalan ya da filtrelenen adaylar da (soluk, nedenleriyle) görünür. "Girdiklerim" kapsamı yalnızca "Girdim" ile işaretlenenleri gösterir.
-- Özet şeridi: yalnızca gönderilen sinyallerin sonuç dağılımı ve R değerleri; parametre sürümüne göre süzülebilir.
-- Bir satır seçilince sinyal anının grafiği, seviyeleri, puan bileşenleri ve sonuç geçmişi açılır; "Girdim / Geçtim" buradan da değiştirilebilir. Panel grafiğinde sinyaller işaretçi olarak görünür.
-- "Pozisyon ve ücret" formu: bakiye, risk yüzdesi ve taraf başına ücret; pozisyon büyüklüğü ve net R bunlarla hesaplanır.
+- List: symbol, trigger, timeframe, family, status and date filters; with "Show unsent candidates", candidates that stayed below the threshold or were filtered are also shown (faded, with their reasons). The "My trades" scope shows only those marked with "Took it".
+- Summary strip: the outcome distribution and R values of sent signals only; can be filtered by parameter version.
+- Selecting a row opens the chart at the signal's moment, its levels, score components and outcome history; "Took it / Skipped" can also be changed from there. On the Panel chart, signals appear as markers.
+- "Position and fee" form: balance, risk percentage and fee per side; position size and net R are computed with them.
 
-## Güç ve uyku
+## Power and sleep
 
-- Veri yalnızca dizüstü uyanıkken toplanır. Uykudan dönünce akışlar yeniden bağlanır ve 1 dakikalık mumlar tamamlanır; sonradan alınamayan akışların (likidasyonlar, tahmini funding, 1 dk OI, alıcı hacmi) kapalı kalınan süresi Sistem sayfasında boşluk olarak listelenir.
-- Pildeyken ekran kapandıktan yaklaşık 5 dakika sonra Windows uygulamaları askıya alır; prizde ve ekran açıkken sorun yoktur.
-- Kapak kapalıyken de çalışsın isterseniz, **yalnızca prizdeyken** kapak kapama eylemi "hiçbir şey yapma" yapılabilir. Bu komutları isterseniz **kendiniz, yönetici olarak açtığınız PowerShell'de** çalıştırın (pil ayarlarına dokunmaz):
+- Data is collected only while the laptop is awake. After waking from sleep, the streams reconnect and the 1-minute candles are completed; the time off for streams that cannot be retrieved afterwards (liquidations, estimated funding, 1 min OI, taker volume) is listed as gaps on the System page.
+- On battery, Windows suspends apps about 5 minutes after the screen turns off; on AC power with the screen on there is no problem.
+- If you want it to keep running with the lid closed, the lid-close action can be set to "do nothing" **on AC power only**. If you want, run these commands **yourself, in a PowerShell opened as administrator** (they do not touch battery settings):
 
   ```powershell
   powercfg /setacvalueindex SCHEME_CURRENT SUB_BUTTONS LIDACTION 0
   powercfg /setactive SCHEME_CURRENT
   ```
 
-- Windows Update etkin saatlerini, aracın çalışmasını istediğiniz saatleri kapsayacak şekilde (en çok 18 saat) ayarlayın.
+- Set Windows Update active hours to cover the hours you want the tool to run (at most 18 hours).
 
-## Seviye doğrulaması
+## Level verification
 
 ```sh
 npm run verify:levels
 ```
 
-Yerel 1 dakikalık mumlardan oluşturulan günlük, haftalık, aylık ve 4 saatlik barları OKX'in UTC barlarıyla karşılaştırır. Uyuşmazlık yoksa çıkış kodu 0'dır.
+Compares the daily, weekly, monthly and 4-hour bars built from local 1-minute candles with OKX's UTC bars. If there is no mismatch, the exit code is 0.
 
-## Sinyal tekrar oynatma
+## Signal replay
 
 ```sh
 npm run replay:signals -- --days 30
 ```
 
-Triggers varsayılanda boş olduğundan eski sinyalleri yeniden üretmek için `--set triggers=reaction` gerekir.
+Since triggers are empty by default, regenerating the old signals requires `--set triggers=reaction`.
 
-Kayıtlı geçmiş 1 dakikalık mumları sırayla seviye, sinyal ve sonuç motorlarından geçirir ve son `--days` günde üretilecek sinyalleri, sonuçlarını ve sinyal sıklığını listeler. Veritabanını salt okunur açar (ayrı bir bellek veritabanında çalışır) ve Telegram'a bir şey göndermez. `--warm-days` (varsayılan 400) ısınma için kopyalanan geçmişi belirler; `--all` gönderilmeyen adayları da listeler.
+It runs the saved history of 1-minute candles through the level, signal and outcome engines in order, and lists the signals that would be produced in the last `--days` days, their outcomes and the signal frequency. It opens the database read-only (works in a separate in-memory database) and sends nothing to Telegram. `--warm-days` (default 400) sets the history copied for warm-up; `--all` also lists unsent candidates.
 
 ```sh
 npm run replay:signals -- --days 30 --end-days-ago 30
 ```
 
-`--end-days-ago N` (N >= 0, ondalık olabilir, varsayılan 0): kaynağın son N gününü dışarıda bırakır. Pencere `bitiş = en erken son mumun kapanışı − N gün`, `başlangıç = bitiş − --days` (en geç ortak ilk mumdan önce olamaz) olur. Bitiş ilk mumdan önceye düşerse araç hata verir.
+`--end-days-ago N` (N >= 0, may be fractional, default 0): leaves out the last N days of the source. The window becomes `end = earliest last candle close − N days`, `start = end − --days` (cannot be before the latest common first candle). If the end falls before the first candle, the tool reports an error.
 
 ```sh
 npm run replay:signals -- --days 30 --set bufferAtr=0.5,minSlAtr=0.4
 npm run replay:signals -- --days 30 --set timeframes=1m/5m/15m/1h/4h,triggers=reaction/crt
 ```
 
-`--set anahtar=değer,...` kaynak veritabanındaki sinyal ayarlarının üzerine yalnızca tekrar oynatmada geçerli olacak değerler yazar (SL varyantlarını karşılaştırmak için); kaynak değişmez. Sayısal ayarlar (`bufferAtr`, `minSlAtr`, `maxSlPct`, `minR`, `minScore`, `dedupHours`, `timeoutBars`, `breakoutAcceptBars`, `breakoutRetestTo`, `breakoutBufferPct`) sayı alır; liste ayarları (`timeframes`, `crtTimeframes`: `1m`, `5m`, `15m`, `1h`, `4h`; `triggers`: `reaction`, `crt`, `breakout`) öğeleri `/` ile ayrılmış olarak alır (örn. `timeframes=1m/5m/15m/1h/4h`; boş değer, örn. `crtTimeframes=`, boş liste demektir). Bilinmeyen anahtar, sayı olmayan değer, bilinmeyen/boş/tekrarlanan liste öğesi ve tekrarlanan anahtar hata verir, bayrak bir kez verilir. Geçersiz kılmalar başlık satırında ve deneme günlüğünde (`overrides`) görünür, paramHash'e de yansır.
+`--set key=value,...` overwrites the signal settings in the source database with values that apply only in the replay (to compare SL variants); the source does not change. Numeric settings (`bufferAtr`, `minSlAtr`, `maxSlPct`, `minR`, `minScore`, `dedupHours`, `timeoutBars`, `breakoutAcceptBars`, `breakoutRetestTo`, `breakoutBufferPct`) take a number; list settings (`timeframes`, `crtTimeframes`: `1m`, `5m`, `15m`, `1h`, `4h`; `triggers`: `reaction`, `crt`, `breakout`) take their items separated by `/` (e.g. `timeframes=1m/5m/15m/1h/4h`; an empty value, e.g. `crtTimeframes=`, means an empty list). An unknown key, a non-numeric value, an unknown/empty/repeated list item and a repeated key give an error; the flag is given once. Overrides appear in the header line and in the trial log (`overrides`), and are reflected in paramHash.
 
 ```sh
 npm run replay:signals -- --days 30 --control-shift 0.01
 ```
 
-`--control-shift f` (sonlu, |f| <= 0,2, varsayılan 0) kontrol denemesidir: sinyal motoru her seviyenin fiyatını (tüm aileler: günlük/haftalık/aylık, VWAP, değer alanı, nPOC, derin, manuel) bölgeler kurulmadan önce `(1 + f)` ile çarpar; mum verisi, ATR ve toleranslar aynı kalır. Seviyelerin gerçek bir anlamı varsa kaymış seviyelerde sonuçlar belirgin biçimde kötüleşmelidir; kayma ile sonuç değişmiyorsa avantaj seviyelerden gelmiyordur. 0 iken canlı yol aynen eskisi gibidir. Başlık satırında (`KONTROL`) ve deneme günlüğünde (`controlShift`) görünür; paramHash'e girmez. Kayma yalnızca replay'de vardır (`SignalEngine` bağımlılığı `levelShift`, canlıda verilmez).
+`--control-shift f` (finite, |f| <= 0.2, default 0) is the control trial: the signal engine multiplies the price of every level (all families: daily/weekly/monthly, VWAP, value area, nPOC, deep, manual) by `(1 + f)` before zones are built; candle data, ATR and tolerances stay the same. If the levels mean anything, results on shifted levels should get clearly worse; if the results do not change with the shift, the advantage does not come from the levels. At 0 the live path is exactly as before. It appears in the header line (`CONTROL`) and in the trial log (`controlShift`); it does not enter paramHash. The shift exists only in the replay (the `SignalEngine` dependency `levelShift` is not provided live).
 
-Rapor, mevcut "ortalama R" satırının ardından aynı küme (gönderilmiş ve netR'si çözülmüş sinyaller) üzerinden şunları basar: isabet oranı, ortalama kazanç/kayıp, beklenti (= ortalama net R), toplam net R ve en iyi işlem hariç toplam, ortalama net R için %95 bootstrap güven aralığı (2000 yeniden örnekleme, sabit tohum; n < 2 ise "yok"), ve başa baş ücret (ortalama brüt R'nin sıfırlandığı işlem başına tek yön ücret %; brüt ortalama ≤ 0 ya da riski 0 olan sinyal varsa "yok"). Ardından "elenme nedenine göre sonuçlar" tablosu tüm adayları (gönderilen ve gönderilmeyen) ilk elenme nedenine göre gruplayıp aday, çözülen, TP1 oranı, ortalama brüt/net R ve net R %95 aralığını verir; bir filtrenin kaybedenleri mi kazananları mı elediğini kontrol etmenin yolu budur (no_target ve data_gap adayları hiç çözülmez).
+After the existing "average R" line, the report prints the following over the same set (sent signals with a resolved netR): hit rate, average win/loss, expectancy (= average net R), total net R and the total excluding the best trade, the 95% bootstrap confidence interval for average net R (2000 resamples, fixed seed; "none" if n < 2), and the break-even fee (the one-way fee % per trade at which the average gross R is zeroed; "none" if the gross average is ≤ 0 or any signal has risk 0). Then the "outcomes by rejection reason" table groups all candidates (sent and unsent) by their first rejection reason and gives candidates, resolved, TP1 rate, average gross/net R and the net R 95% interval; this is how you check whether a filter rejects losers or winners (no_target and data_gap candidates are never resolved).
 
-Elenme tablosunun ardından üç tablo daha basılır:
-- **Sinyal zaman dilimine göre sonuçlar:** her sinyal TF'si (1m → 4h) için çözülmüş tüm adaylar (`tümü`) ve yalnızca gönderilenler (`gönderilen`): n, TP1 %, ortalama brüt/net R, net R %95 aralığı (aynı sabit tohumlu bootstrap).
-- **TP1'e planlanan net R aralığına göre sonuçlar:** çözülmüş tüm adaylar, planlanan net R = `netR(rMultiple(giriş, SL, TP1), ücret)` (motorun minR süzgecindeki değerle aynı; ücret kaynaktaki `positionSettings.feePct`) aralıklarına göre: `<0.5`, `0.5-1`, `1-1.5`, `1.5-2`, `2-3`, `>=3` (alt sınır dahil, üst hariç; boş aralıklar da görünür). Aynı sütunlar.
-- **minR benzetimi (yaklaşık):** eşikler 0,5 / 1,0 / 1,5. Uygun adaylar = çözülmüş ve nedenleri arasında `no_target`, `sl_too_wide`, `data_gap`, `low_score` olmayanlar; benzetimde gönderilen = uygun ve planlanan net R >= eşik. n, gün başına n, TP1 %, ortalama brüt/net R ve %95 aralık verilir. **Yaklaşık:** çakışma (`conflict`) ve tekrar (`dedup`) kuralları yok sayılır; bu kurallar gönderilmiş sinyallere bağlı olduğundan farklı eşikte farklı sonuç verirdi. Gerçek bir yeniden oynatma değildir; kesin sayı için `--set minR=...` ile çalıştırın.
+After the rejection table, three more tables are printed:
+- **Outcomes by signal timeframe:** for each signal TF (1m → 4h), all resolved candidates (`all`) and only the sent ones (`sent`): n, TP1 %, average gross/net R, net R 95% interval (the same fixed-seed bootstrap).
+- **Outcomes by net R planned to TP1:** all resolved candidates, by ranges of planned net R = `netR(rMultiple(entry, SL, TP1), fee)` (the same value as in the engine's minR filter; the fee is `positionSettings.feePct` in the source): `<0.5`, `0.5-1`, `1-1.5`, `1.5-2`, `2-3`, `>=3` (lower bound inclusive, upper exclusive; empty ranges are also shown). The same columns.
+- **minR simulation (approximate):** thresholds 0.5 / 1.0 / 1.5. Eligible candidates = resolved and with none of `no_target`, `sl_too_wide`, `data_gap`, `low_score` among their reasons; sent in the simulation = eligible and planned net R >= threshold. n, n per day, TP1 %, average gross/net R and the 95% interval are given. **Approximate:** the conflict (`conflict`) and duplicate (`dedup`) rules are ignored; since these rules depend on sent signals, they would give different results at a different threshold. It is not a real replay; for an exact number run with `--set minR=...`.
 
-Deneme günlüğü: her çalıştırma `data/logs/replay-trials.jsonl` dosyasına (yol `REPLAY_TRIALS_PATH` ile değişir; klasör yoksa açılır, `data/logs/` git'te yoktur) tek JSON satırı ekler: runAt, fromTs, toTs, days, endDaysAgo, commit, dirty, paramHash (kullanılan ayar sürümü JSON'larının sha256'sının ilk 12 hex'i), sent, resolved, avgNet, ci95, breakEvenFeePct, overrides, controlShift. Çıktının son satırı `deneme: bu ayarlarla N. çalıştırma, kayıtta toplam M` olur; yani aynı ayarlarla kaç kez, toplamda kaç kez denendiği görünür. Çok sayıda ayar denenirse en iyi sonuç şansla da çıkabilir; bu sayı onu hesaba katmak içindir.
+Trial log: every run appends a single JSON line to `data/logs/replay-trials.jsonl` (the path can be changed with `REPLAY_TRIALS_PATH`; the folder is created if missing, `data/logs/` is not in git): runAt, fromTs, toTs, days, endDaysAgo, commit, dirty, paramHash (the first 12 hex of the sha256 of the settings-version JSONs used), sent, resolved, avgNet, ci95, breakEvenFeePct, overrides, controlShift. The last line of the output is `trial: run N with these settings, M in the log in total`; that is, how many times it was tried with the same settings and how many times in total. If many settings are tried, the best result can also come out by chance; this number is there to account for that.
 
-Protokol: ayar denemeleri `--end-days-ago 30` ile yapılır; son 30 gün yalnızca son kontrolde açılır (`--end-days-ago` olmadan veya 0 ile). Araç bunu kilitlemez, kural yazılıdır. Manuel seviyelerden yalnızca pencere bitişinden önce eklenenler kopyalanır; böylece saklı dönemde eklenen seviyeler denemelere sızmaz. Hiç aday çıkmayan çalıştırmalarda da paramHash etkin ayarları yansıtır.
+Protocol: settings trials are run with `--end-days-ago 30`; the last 30 days are opened only for the final check (without `--end-days-ago` or with 0). The tool does not lock this; the rule is written down. Of the manual levels, only those added before the window end are copied; this way levels added in the held-out period do not leak into the trials. Even in runs that produce no candidates, paramHash reflects the effective settings.
 
-## Hacim profili kontrolü
+## Volume profile check
 
 ```sh
 npm run check:profile -- --days 3
 ```
 
-Son `--days` günün hacim profilini (POC/VAH/VAL) yerel 1 dakikalık mumlardan ve OKX'in 1 saniyelik mumlarından kurup farkı satır cinsinden gösterir. Herhangi bir günde POC farkı 2 satırı aşarsa çıkış kodu 1'dir. Veritabanını salt okunur açar. Kapanan günlerin hacim profili gün kapanışından ~6 dk sonra (ve açılışta kaçan günler için) OKX 1 sn mumlarından yeniden kurulur; ilerleme Sistem sayfasında.
+Builds the volume profile (POC/VAH/VAL) of the last `--days` days from local 1-minute candles and from OKX's 1-second candles and shows the difference in rows. If the POC difference exceeds 2 rows on any day, the exit code is 1. It opens the database read-only. The volume profile of closed days is rebuilt from OKX 1 s candles ~6 min after the day closes (and for days missed at startup); progress is on the System page.
 
-## Derin seviye kontrolü
+## Deep level check
 
 ```sh
 npm run check:deep
 ```
 
-BTC ve ETH için şu anki fiyatta derin seviyeleri (eski ay/yıl uçları, eski H/A nPOC'ları, yıllık nPOC, geçen yılın VAH/VAL'i) listeler; her seviye için dokunulmamışlık kanıtı olarak dönem sonundan bugüne seviyeye en çok yaklaşan mumun zamanını ve fiyat farkını yazar. Aynı listeyi ham 1H/1m mumlardan `DeepTracker` kullanmadan yeniden hesaplayıp karşılaştırır; uyumsuzlukta çıkış kodu 1'dir. POC yalnızca `source = '1h'` satırları için yeniden kurulur. 1H geri doldurması bitmemiş sembol "hazır değil" diye yazılır. Veritabanını salt okunur açar.
+For BTC and ETH, lists the deep levels at the current price (old month/year extremes, old W/M nPOCs, the yearly nPOC, last year's VAH/VAL); for each level, as evidence of being untouched, it writes the time and the price difference of the candle that came closest to the level from the end of the period until today. It recomputes the same list from raw 1H/1m candles without using `DeepTracker` and compares; on a mismatch the exit code is 1. POC is rebuilt only for `source = '1h'` rows. A symbol whose 1H backfill is not finished is written as "not ready". It opens the database read-only.
 
-## Veri
+## Data
 
-Tüm veri `data/radar.db` dosyasındadır (depoya girmez). Bu dosyayı saklayın: silinirse sonraki açılışta 400 günlük geçmiş baştan, yaklaşık 20 dakikada yeniden indirilir.
+All data is in the `data/radar.db` file (not committed to the repository). Keep this file: if it is deleted, the 400-day history is downloaded again from scratch at the next startup, in about 20 minutes.

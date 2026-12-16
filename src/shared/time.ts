@@ -14,14 +14,14 @@ const FIXED_SIZE: Record<Exclude<Tf, '1w' | '1M'>, number> = {
   '1d': DAY,
 }
 
-/** ts'yi içeren kovanın açılışı (UTC ms). Hafta pazartesi, ay ayın 1'i başlar. */
+/** Open of the bucket containing ts (UTC ms). A week starts on Monday, a month on the 1st. */
 export function tfStart(ts: number, tf: Tf): number {
   if (tf === '1M') {
     const d = new Date(ts)
     return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1)
   }
   if (tf === '1w') {
-    // Epoch (1970-01-01) perşembe; pazartesiden bu yana geçen gün = (gün + 3) % 7
+    // The epoch (1970-01-01) is a Thursday; days since Monday = (day + 3) % 7
     const day = Math.floor(ts / DAY)
     return (day - ((day + 3) % 7)) * DAY
   }
@@ -29,7 +29,7 @@ export function tfStart(ts: number, tf: Tf): number {
   return ts - (ts % size)
 }
 
-/** Bir sonraki kovanın başı (dışlayıcı uç). `start` kova açılışı olmalı. */
+/** Start of the next bucket (exclusive end). `start` must be a bucket open. */
 export function tfEnd(start: number, tf: Tf): number {
   if (tf === '1M') {
     const d = new Date(start)

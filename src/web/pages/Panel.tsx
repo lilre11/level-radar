@@ -18,12 +18,12 @@ interface Props {
   sym: Sym
   tickSz: number | null
   stream: StreamState
-  /** Seçili sinyal kimliği (`?sig=`); null = seçim yok. */
+  /** Selected signal id (`?sig=`); null = no selection. */
   sig: number | null
   onSig: (sig: number | null) => void
 }
 
-/** Grafikte işaretlenecek en fazla sinyal (sunucu sayfa sınırı). */
+/** Maximum number of signals to mark on the chart (the server's page limit). */
 const MARKER_LIMIT = 200
 const ALERT_REFRESH_MS = 60_000
 
@@ -33,7 +33,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
   const id = instId(sym)
   const streamed = stream.levels[id]
   const [levels, setLevels] = useState<LevelsPayload | null>(null)
-  // Aile anahtarları yalnızca görünümü süzer; sunucu ayarı değişmez.
+  // Family toggles only filter the view; the server setting does not change.
   const [enabled, setEnabled] = useState<EnabledFamilies>(ALL_ON)
   const colors = useMemo<LineColors>(() => { const c = readChartColors(); return { ...c.family, zone: c.zone } }, [])
 
@@ -41,10 +41,10 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
   const idRef = useRef(id)
   idRef.current = id
 
-  // Akıştan gelen seviyeler en güncel olandır.
+  // Levels from the stream are the most current.
   useEffect(() => { if (streamed) { setLevels(streamed); setLevelsErr(false) } }, [streamed])
-  useEffect(() => { setLevels(stream.levels[id] ?? null); setLevelsErr(false) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps -- yalnızca sembol değişiminde
-  // Akışta yoksa getir; başarısızsa akış yeniden bağlanınca (ya da akıştan seviye gelince) tekrar denenir.
+  useEffect(() => { setLevels(stream.levels[id] ?? null); setLevelsErr(false) }, [id]) // eslint-disable-line react-hooks/exhaustive-deps -- only when the symbol changes
+  // Fetch if it is not in the stream; if that fails, retried when the stream reconnects (or when levels arrive from the stream).
   useEffect(() => {
     if (stream.levels[id] || !stream.connected) return
     let off = false
@@ -52,9 +52,9 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
       .then(p => { if (!off) { setLevels(p); setLevelsErr(false) } })
       .catch(() => { if (!off) setLevelsErr(true) })
     return () => { off = true }
-  }, [id, stream.connected]) // eslint-disable-line react-hooks/exhaustive-deps -- akış seviyeleri ayrı etkiyle işlenir
+  }, [id, stream.connected]) // eslint-disable-line react-hooks/exhaustive-deps -- stream levels are handled by a separate effect
 
-  // Gönderilmiş sinyaller (ok işaretçileri): sembol / yeniden bağlanma değişince yüklenir, canlı olaylarla güncellenir.
+  // Sent signals (arrow markers): loaded when the symbol / reconnect changes, updated by live events.
   const [signals, setSignals] = useState<Signal[]>([])
   const signalFilter = useMemo(() => ({ ...DEFAULT_FILTER, symbol: id }), [id])
   useEffect(() => {
@@ -62,25 +62,25 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     setSignals([])
     getSignals(new URLSearchParams({ sent: 'sent', symbol: id }), MARKER_LIMIT)
       .then(rows => { if (!off) setSignals(rows) })
-      .catch(() => { /* işaretçiler yoksa grafik yine çalışır */ })
+      .catch(() => { /* the chart still works without markers */ })
     return () => { off = true }
   }, [id, stream.catchupSeq])
   useEffect(() => onSignalEvent(ev => setSignals(r => applySignalEvent(r, ev, signalFilter, false))), [signalFilter])
 
-  // Seviye alarmları (sarı oklar): sembol / yeniden bağlanma değişince yüklenir, dakikada bir yenilenir.
+  // Level alerts (yellow arrows): loaded when the symbol / reconnect changes, refreshed every minute.
   const [alerts, setAlerts] = useState<LevelAlert[]>([])
   useEffect(() => {
     let off = false
     setAlerts([])
     const load = () => getAlerts(alertQuery(id, MARKER_LIMIT))
       .then(rows => { if (!off) setAlerts(rows) })
-      .catch(() => { /* işaretçiler yoksa grafik yine çalışır */ })
+      .catch(() => { /* the chart still works without markers */ })
     load()
     const timer = setInterval(load, ALERT_REFRESH_MS)
     return () => { off = true; clearInterval(timer) }
   }, [id, stream.catchupSeq])
 
-  // Seçili sinyal (`?sig=`): giriş / SL / TP çizgileri için tek sinyal getirilir; başka sembolün sinyali çizilmez.
+  // Selected signal (`?sig=`): a single signal is fetched for the entry / SL / TP lines; another symbol's signal is not drawn.
   const [selected, setSelected] = useState<{ id: number; signal: Signal | null } | null>(null)
   useEffect(() => {
     if (sig === null) { setSelected(null); return }
@@ -98,7 +98,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     }))
   }, [selectedSignal, id])
 
-  // Grafiğe yalnızca bu sembolün seçili sinyali verilir; tetik mumu yüklü aralığın dışındaysa şerit bunu söyler.
+  // Only this symbol's selected signal is given to the chart; if the trigger candle is outside the loaded range, the strip says so.
   const chartSelected = selectedSignal && selectedSignal.symbol === id ? selectedSignal : null
   const [selInRange, setSelInRange] = useState(true)
 
@@ -114,15 +114,15 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     return c
   }, [payload])
 
-  // Ekleme/silme sonrası SSE'yi beklemeden yenile. Yenileme hatası işlemi başarısız saymaz (SSE yetişir);
-  // eski sembolün yanıtı yeni sembolün seviyelerini ezmez.
+  // Refresh without waiting for SSE after an add/delete. A refresh error does not count as a failed operation (SSE catches up);
+  // the old symbol's response does not overwrite the new symbol's levels.
   const refresh = () => {
     const forId = id
-    getLevels(forId).then(p => { if (idRef.current === forId) setLevels(p) }).catch(() => { /* SSE yetişir */ })
+    getLevels(forId).then(p => { if (idRef.current === forId) setLevels(p) }).catch(() => { /* SSE catches up */ })
   }
 
   async function add(p: number, label: string) {
-    await addManualLevel(id, p, label.trim() || 'Manuel')
+    await addManualLevel(id, p, label.trim() || 'Manual')
     setEnabled(e => ({ ...e, manual: true }))
     refresh()
   }
@@ -135,7 +135,7 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
     return (
       <section className="page" role="tabpanel" id="page-panel" aria-labelledby="tab-panel">
         <h1 className="sr-only">Panel</h1>
-        <p className="lv-empty">Veri yükleniyor…</p>
+        <p className="lv-empty">Loading data…</p>
       </section>
     )
   }
@@ -150,23 +150,23 @@ export function Panel({ sym, tickSz, stream, sig, onSig }: Props) {
           {sig !== null && (
             <div className="sel-strip" role="status">
               {selected?.id !== sig
-                ? <span>Seçili sinyal yükleniyor…</span>
+                ? <span>Loading the selected signal…</span>
                 : !selectedSignal
-                  ? <span>Seçili sinyal bulunamadı.</span>
+                  ? <span>Selected signal not found.</span>
                   : selectedSignal.symbol !== id
-                    ? <span>Seçili sinyal başka sembolün; çizgileri o sembolün grafiğinde görünür.</span>
+                    ? <span>The selected signal belongs to another symbol; its lines show on that symbol's chart.</span>
                     : (
                       <span>
                         <span className={`dir ${selectedSignal.direction}`}>{selectedSignal.direction === 'long' ? '▲ Long' : '▼ Short'}</span>
-                        {' '}{selectedSignal.tf} · {triggerLabel(selectedSignal.trigger)} · <span className="num">{formatTR(selectedSignal.ts)}</span> TSİ
-                        <span className="sel-note">{selInRange ? ' · giriş, SL ve TP çizgileri grafikte' : ' · sinyal grafiğin yüklü aralığının dışında; giriş, SL ve TP çizgileri grafikte'}</span>
+                        {' '}{selectedSignal.tf} · {triggerLabel(selectedSignal.trigger)} · <span className="num">{formatTR(selectedSignal.ts)}</span> TRT
+                        <span className="sel-note">{selInRange ? ' · entry, SL and TP lines are on the chart' : ' · signal is outside the chart\'s loaded range; entry, SL and TP lines are on the chart'}</span>
                       </span>
                     )}
-              <button type="button" className="btn btn-ghost" onClick={() => onSig(null)}>Seçimi kaldır</button>
+              <button type="button" className="btn btn-ghost" onClick={() => onSig(null)}>Clear selection</button>
             </div>
           )}
           <div className="families" role="group" aria-labelledby="fam-title">
-            <span className="families-title" id="fam-title">Seviye aileleri</span>
+            <span className="families-title" id="fam-title">Level families</span>
             {FAMILIES.map(f => (
               <button key={f.id} type="button" className="fam" aria-pressed={enabled[f.id]}
                 style={{ '--fc': `var(--fam-${f.id})` } as React.CSSProperties}

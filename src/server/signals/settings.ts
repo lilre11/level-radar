@@ -5,7 +5,7 @@ import { upsertParamVersion } from '../db/signals.ts'
 import type { LevelSettings } from '../levels/engine.ts'
 
 export interface SignalSettings {
-  /** Etkin tetikler; varsayılanda hepsi kapalı (yeni sinyal üretilmez, seviye dokunma alarmı çalışır); seçilebilir kalır. */
+  /** Enabled triggers; all are off by default (no new signals are produced, level touch alerts still work); they stay selectable. */
   triggers: Trigger[]
   timeframes: SignalTf[]
   crtTimeframes: SignalTf[]
@@ -41,7 +41,7 @@ export interface PositionSettings { balance: number | null; riskPct: number; fee
 
 export const DEFAULT_POSITION_SETTINGS: PositionSettings = { balance: null, riskPct: 1, feePct: 0.05 }
 
-/** P2-K5: kv `signalSettings` (yazan arayüz Aşama 3'te) varsayılanların üzerine. */
+/** P2-K5: kv `signalSettings` (the UI that writes it comes in Phase 3) on top of the defaults. */
 export function loadSignalSettings(db: DatabaseSync): SignalSettings {
   return { ...DEFAULT_SIGNAL_SETTINGS, ...kvGet<Partial<SignalSettings>>(db, 'signalSettings') }
 }
@@ -52,15 +52,15 @@ export function loadPositionSettings(db: DatabaseSync): PositionSettings {
 
 const inRange = (v: number, lo: number, hi: number): boolean => Number.isFinite(v) && v >= lo && v <= hi
 
-/** Bakiye null ya da > 0; risk %0,05–10; ücret %0–0,5 (taraf başına). Geçersizse hata fırlatır, saklamaz. */
+/** Balance null or > 0; risk 0.05–10%; fee 0–0.5% (per side). Throws and stores nothing if invalid. */
 export function savePositionSettings(db: DatabaseSync, p: PositionSettings): void {
-  if (p.balance !== null && !(Number.isFinite(p.balance) && p.balance > 0)) throw new Error('Bakiye boş ya da sıfırdan büyük olmalı')
-  if (!inRange(p.riskPct, 0.05, 10)) throw new Error('Risk %0,05 ile %10 arasında olmalı')
-  if (!inRange(p.feePct, 0, 0.5)) throw new Error('Ücret %0 ile %0,5 arasında olmalı')
+  if (p.balance !== null && !(Number.isFinite(p.balance) && p.balance > 0)) throw new Error('Balance must be empty or greater than zero')
+  if (!inRange(p.riskPct, 0.05, 10)) throw new Error('Risk must be between 0.05% and 10%')
+  if (!inRange(p.feePct, 0, 0.5)) throw new Error('Fee must be between 0% and 0.5%')
   kvSet(db, 'positionSettings', { balance: p.balance, riskPct: p.riskPct, feePct: p.feePct })
 }
 
-/** Anahtarları sıralı JSON: kv'den gelen nesnelerin anahtar sırası sürüm üretmesin. */
+/** JSON with sorted keys: the key order of objects coming from kv must not produce a new version. */
 function stableJson(v: unknown): string {
   if (Array.isArray(v)) return `[${v.map(stableJson).join(',')}]`
   if (v !== null && typeof v === 'object') {
@@ -71,13 +71,13 @@ function stableJson(v: unknown): string {
 }
 
 /**
- * Spec §10.5: sürümü etkileyen ayarlar = sinyal ayarları + seviye kaynakları, nPOC sınırları, confluence toleransı.
- * Profil satır boyu ayar değil (rowSizeFor sabiti); manuel seviyeler ve bakiye/risk sürüme girmez; ücret (`feePct`),
- * net-R filtresini etkilediği için girer. `gate` sabiti minR'nin hangi R'ye uygulandığını işaretler ('net' = TP1'e
- * gidiş-dönüş ücreti düşülmüş R; öncesi brüt R'ydi).
- * `profile` sabiti profil yöntemini işaretler: 'D-1s' = kapanmış günlük profiller 1 sn mumlardan (Task 18); yöntem
- * değişince bir kez yeni sürüm oluşur, istatistikler öncesini/sonrasını ayırır. `deep` sabiti derin seviyelerin yöntemini
- * ('1h-v1' = 2020'den 1H mumlar) işaretler; `levels.deep` mesafe sınırıdır.
+ * Spec §10.5: settings that affect the version = signal settings + level sources, nPOC bounds, confluence tolerance.
+ * The profile row size is not a setting (a rowSizeFor constant); manual levels and balance/risk do not enter the version; the fee
+ * (`feePct`) does, because it affects the net-R filter. The `gate` constant marks which R minR applies to ('net' = the R to TP1
+ * with the round-trip fee deducted; before it was gross R).
+ * The `profile` constant marks the profile method: 'D-1s' = closed daily profiles from 1 s candles (Task 18); when the method
+ * changes a new version is created once, and the statistics separate before from after. The `deep` constant marks the deep
+ * levels method ('1h-v1' = 1H candles from 2020); `levels.deep` is the distance limit.
  */
 export function currentParamVersion(db: DatabaseSync, levels: LevelSettings, signal: SignalSettings, now: number): number {
   const json = stableJson({

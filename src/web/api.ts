@@ -11,11 +11,11 @@ export interface SystemStatus {
   licenceNotice: string
   /** 'disabled' | 'unbound' | 'running' | 'error' */
   telegram: string
-  /** Kapanmış günlerin 1 sn profil yeniden kurulumu (src/server/levels/profileRebuild.ts ile aynı şekil). */
+  /** Rebuild of the 1 s profile for closed days (same shape as src/server/levels/profileRebuild.ts). */
   profiles1s: { done: number; pending: number; running: boolean; lastError: string | null }
 }
 
-/** src/server/signals/stats.ts ile aynı şekil; yüzdeler 0-100. */
+/** Same shape as src/server/signals/stats.ts; percentages are 0-100. */
 export interface StatsTotals {
   n: number
   decided: number
@@ -42,7 +42,7 @@ export interface StatsBreakdownRow {
 }
 export interface SignalStats { totals: StatsTotals; breakdown: StatsBreakdownRow[] }
 
-/** src/server/signals/settings.ts PositionSettings: balance null = boş; riskPct ve feePct yüzde. */
+/** src/server/signals/settings.ts PositionSettings: balance null = empty; riskPct and feePct are percentages. */
 export interface PositionSettings { balance: number | null; riskPct: number; feePct: number }
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -52,18 +52,18 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
     try {
       const body = (await res.json()) as { error?: unknown }
       if (typeof body.error === 'string' && body.error) message = body.error
-    } catch { /* gövde JSON değil */ }
+    } catch { /* body is not JSON */ }
     throw new Error(message)
   }
   return (res.status === 204 ? undefined : await res.json()) as T
 }
 
-// Sunucu, değiştiren isteklerde (DELETE dahil) application/json içerik türü ister.
+// The server requires the application/json content type on mutating requests (DELETE included).
 const JSON_HEADERS = { 'Content-Type': 'application/json' }
 
 export const getInstruments = () => request<InstrumentInfo[]>('/api/instruments')
 
-/** `end` (UTC ms) verilirse yalnızca o andan önceki mumlarla biten son `limit` çubuk; yoksa en son çubuklar. */
+/** If `end` (UTC ms) is given, the last `limit` bars ending with the candles before that moment; otherwise the latest bars. */
 export const getCandles = (symbol: string, tf: Tf, limit: number, end?: number) => {
   const q = new URLSearchParams({ symbol, tf, limit: String(limit) })
   if (end !== undefined) q.set('end', String(end))
@@ -90,12 +90,12 @@ export const getSignals = (query: URLSearchParams, limit: number, beforeId?: num
   return request<Signal[]>(`/api/signals?${q}`)
 }
 
-/** Seviye dokunma alarmları, en yeni başta; `query` alertQuery çıktısıdır. */
+/** Level touch alerts, newest first; `query` is the alertQuery output. */
 export const getAlerts = (query: URLSearchParams) => request<LevelAlert[]>(`/api/alerts?${query}`)
 
 export const getSignal = (id: number) => request<{ signal: Signal; updates: SignalUpdate[] }>(`/api/signals/${id}`)
 
-/** Girdim / Geçtim işareti; null = işareti kaldır. Güncellenmiş sinyali döner. */
+/** Took it / Skipped mark; null = remove the mark. Returns the updated signal. */
 export const setSignalAction = (id: number, action: 'taken' | 'skipped' | null) =>
   request<Signal>(`/api/signals/${id}/action`, { method: 'POST', headers: JSON_HEADERS, body: JSON.stringify({ action }) })
 

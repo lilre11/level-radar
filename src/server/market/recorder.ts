@@ -11,7 +11,7 @@ const KEEP_MINUTES = 10
 const PUBLIC = 'okx:public'
 const MIN_OUTAGE_MS = 60_000
 
-/** Sonradan çekilemeyen akışları (OI, tahmini funding, likidasyon) yazar; dakika başına taker alımını toplar. */
+/** Records streams that cannot be fetched later (OI, predicted funding, liquidation); accumulates taker buys per minute. */
 export class Recorder {
   private readonly bus: Bus
   private readonly db: DatabaseSync
@@ -19,9 +19,9 @@ export class Recorder {
   private readonly oiPending = new Map<string, { minute: number; sample: OiSample }>()
   private readonly lastFundingTs = new Map<string, number>()
   private readonly buys = new Map<string, Map<number, number>>()
-  private publicSince: number | null = null // son bilinen bağlantı başlangıcı
-  private publicDownAt: number | null = null // kopma anı; bağlıyken null
-  private wokeDuringOutage = false // kopma sırasında uyanma oldu (offline satırları zaten yazıldı)
+  private publicSince: number | null = null // start of the last known connection
+  private publicDownAt: number | null = null // moment of disconnect; null while connected
+  private wokeDuringOutage = false // a wake happened during the outage (offline rows were already written)
 
   constructor(d: { bus: Bus; db: DatabaseSync; now?: () => number }) {
     this.bus = d.bus

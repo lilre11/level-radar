@@ -1,72 +1,72 @@
-# Arayüz yönü (onaylandı 2026-12-03)
+# UI direction (approved 2026-12-03)
 
-Kaynak: `docs/design/ui-draft.html` (belirteçler `<style>` başında). Kullanıcı 2026-12-03 tarihinde onayladı.
+Source: `docs/design/ui-draft.html` (tokens at the start of `<style>`). The user approved it on 2026-12-03.
 
-## His
-Uzun saatler ikinci ekranda açık duran, sakin ama yoğun bir işlem terminali. Temel ilke **renk = veri**: kabuk (zemin, paneller, düğmeler) gri kalır; renk yalnızca seviye ailelerinde, mum yönünde ve bağlantı durumlarında görünür. Mumlar bilerek soluk (yükselen içi boş, düşen dolu); öne çıkan şey seviyelerdir. Uyarılar bağırmaz: çevrimdışı ve geri doldurma bir şerit ve düz bir cümleyle anlatılır. Yerleşim grafikle aynı yönde: "Yakındaki seviyeler" listesinde üstteki seviyeler fiyat satırının üstünde, alttakiler altında durur.
+## Feel
+A calm but dense trading terminal that stays open on a second screen for long hours. The core principle is **color = data**: the shell (background, panels, buttons) stays gray; color appears only in level families, candle direction and connection states. Candles are deliberately muted (rising hollow, falling filled); the levels are what stands out. Warnings do not shout: offline and backfill are explained with a banner and a plain sentence. The layout follows the chart's direction: in the "Nearby levels" list, the levels above sit above the price row and the ones below sit under it.
 
-## Renk belirteçleri (OKLCH)
-| Belirteç | Değer | Kullanım |
+## Color tokens (OKLCH)
+| Token | Value | Use |
 |---|---|---|
-| `--bg` | `oklch(0.185 0.005 260)` | sayfa |
-| `--surface` | `oklch(0.215 0.006 260)` | panel, grafik zemini |
-| `--surface-2` / `-3` | `oklch(0.25 0.007 260)` / `oklch(0.29 0.008 260)` | girdi, üzerine gelme / seçili |
-| `--border` / `-strong` | `oklch(0.32 0.008 260)` / `oklch(0.42 0.010 260)` | çizgiler |
-| `--text` / `-2` / `-3` | `oklch(0.945 0.004 260)` / `oklch(0.80 0.007 260)` / `oklch(0.68 0.009 260)` | metin; soluk metin bile yüzeyde ≥ 4,5:1 |
-| `--pos` / `--neg` | `oklch(0.78 0.12 165)` / `oklch(0.72 0.15 28)` | artış/bağlı · düşüş/kopuk (her zaman ▲▼/+− ve metinle) |
-| `--warn` | `oklch(0.84 0.12 85)` | yeniden bağlanma, geri doldurma |
-| `--accent` / `-strong` | `oklch(0.74 0.13 262)` / `oklch(0.52 0.17 262)` | seçili sekme, bağlantı / birincil düğme (beyaz metin 5,6:1) |
-| `--focus` | `oklch(0.80 0.11 262)` | 2 px odak halkası, 2 px boşluk |
-| `--candle-up` / `-down` | `oklch(0.72 0.06 195)` / `oklch(0.60 0.09 25)` | düşük doygunluklu mumlar |
+| `--bg` | `oklch(0.185 0.005 260)` | page |
+| `--surface` | `oklch(0.215 0.006 260)` | panel, chart background |
+| `--surface-2` / `-3` | `oklch(0.25 0.007 260)` / `oklch(0.29 0.008 260)` | input, hover / selected |
+| `--border` / `-strong` | `oklch(0.32 0.008 260)` / `oklch(0.42 0.010 260)` | lines |
+| `--text` / `-2` / `-3` | `oklch(0.945 0.004 260)` / `oklch(0.80 0.007 260)` / `oklch(0.68 0.009 260)` | text; even muted text is ≥ 4.5:1 on the surface |
+| `--pos` / `--neg` | `oklch(0.78 0.12 165)` / `oklch(0.72 0.15 28)` | up/connected · down/disconnected (always with ▲▼/+− and text) |
+| `--warn` | `oklch(0.84 0.12 85)` | reconnecting, backfill |
+| `--accent` / `-strong` | `oklch(0.74 0.13 262)` / `oklch(0.52 0.17 262)` | selected tab, link / primary button (white text 5.6:1) |
+| `--focus` | `oklch(0.80 0.11 262)` | 2 px focus ring, 2 px gap |
+| `--candle-up` / `-down` | `oklch(0.72 0.06 195)` / `oklch(0.60 0.09 25)` | low-saturation candles |
 
-## Seviye aileleri
-Okabe-Ito paletinden, koyu zemine uyarlandı; Okabe-Ito'nun koyu mavisi vurgu rengiyle karışmasın diye çıkarıldı, Manuel için açık gri eklendi.
+## Level families
+From the Okabe-Ito palette, adapted to the dark background; Okabe-Ito's dark blue was dropped so it does not get confused with the accent color, and a light gray was added for Manual.
 
-| Aile | Renk | Belirteç | Ek ipucu |
+| Family | Color | Token | Extra cue |
 |---|---|---|---|
-| Günlük (PDH, PDL, DO) | gök mavisi | `oklch(0.78 0.11 235)` | — |
-| Haftalık (PWH, PWL, WO, Pzt Y/D) | turuncu | `oklch(0.80 0.155 72)` | — |
-| Aylık/Yıllık (PMH, PML, MO, YO) | kırmızımsı mor | `oklch(0.70 0.14 345)` | — |
-| nPOC (G/H/A) | sarı | `oklch(0.93 0.17 106)` | — |
-| VWAP (G/H) | mavimsi yeşil | `oklch(0.62 0.12 168)` | noktalı çizgi (hareketli) |
-| Değer alanı (VAH, VAL) | kırmızı-turuncu | `oklch(0.66 0.17 38)` | — |
-| Manuel | açık gri | `oklch(0.86 0.005 260)` | silme düğmesi |
-| Bölge (puan ≥ 2) | nötr | `oklch(0.80 0.007 260)` | hafif dolgulu bant (sınırlarda kesikli çizgi) + "bölge · N aile" |
+| Daily (PDH, PDL, DO) | sky blue | `oklch(0.78 0.11 235)` | — |
+| Weekly (PWH, PWL, WO, Mon H/L) | orange | `oklch(0.80 0.155 72)` | — |
+| Monthly/Yearly (PMH, PML, MO, YO) | reddish purple | `oklch(0.70 0.14 345)` | — |
+| nPOC (D/W/M) | yellow | `oklch(0.93 0.17 106)` | — |
+| VWAP (D/W) | bluish green | `oklch(0.62 0.12 168)` | dotted line (moving) |
+| Value area (VAH, VAL) | vermilion | `oklch(0.66 0.17 38)` | — |
+| Manual | light gray | `oklch(0.86 0.005 260)` | delete button |
+| Zone (score ≥ 2) | neutral | `oklch(0.80 0.007 260)` | lightly filled band (dashed line at the edges) + "zone · N families" |
 
-Renk körlüğü: protan, deutan ve tritan benzetiminde (Machado 2009) en yakın iki aile arasındaki OKLab farkı ≥ 0,08. Hepsi yüzeyde ≥ 5:1 kontrastlı. Renk hiçbir yerde tek başına bilgi taşımaz: grafikte her çizginin etiketi var, listede renk karesi + etiket, aile düğmelerinde ad + sayı.
+Color blindness: under protan, deutan and tritan simulation (Machado 2009) the OKLab difference between the two closest families is ≥ 0.08. All have ≥ 5:1 contrast on the surface. Color never carries information on its own: on the chart every line has a label, in the list there is a color square + label, and the family buttons have a name + count.
 
-## Tipografi
-- Tek aile, sistem yazısı: `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, …`. NOTICE metni için `ui-monospace, "Cascadia Mono", Consolas`.
-- Bütün sayılar `font-variant-numeric: tabular-nums`. Türkçe biçim: `60.828,7`, `+%3,25`, eksi işareti U+2212.
-- Sabit rem ölçeği (~1,125): 11 px eksen/mikro · 12 px üst bilgi/tablo başlığı · 13 px gövde · 14 px kontrol/fiyat listesi · 16 px bölüm başlığı · 20 px üst çubuk fiyatı. Ağırlıklar 400 / 500 / 600.
+## Typography
+- A single family, the system font: `"Segoe UI Variable Text", "Segoe UI", system-ui, -apple-system, …`. For the NOTICE text, `ui-monospace, "Cascadia Mono", Consolas`.
+- All numbers use `font-variant-numeric: tabular-nums`. English format: `60,828.7`, `+3.25%`, minus sign U+2212.
+- Fixed rem scale (~1.125): 11 px axis/micro · 12 px meta/table header · 13 px body · 14 px control/price list · 16 px section heading · 20 px top bar price. Weights 400 / 500 / 600.
 
-## Boşluk, köşe, hareket
-- Boşluk ölçeği (4 px tabanlı): 4 · 8 · 12 · 16 · 24 · 32 · 48.
-- Köşe yarıçapı: 4 px (düğme, girdi, çip) · 6 px (panel, açılır pencere). Yuvarlak "hap" kullanılmıyor.
-- Geçişler 160 ms, ease-out. `prefers-reduced-motion` açıkken kapanır.
+## Spacing, corners, motion
+- Spacing scale (4 px base): 4 · 8 · 12 · 16 · 24 · 32 · 48.
+- Corner radius: 4 px (button, input, chip) · 6 px (panel, popover). No round "pill" shapes are used.
+- Transitions 160 ms, ease-out. Turned off when `prefers-reduced-motion` is on.
 
-## Düzen
-- Masaüstü (1440×900): üst çubuk 52 px; grafik + 360 px sağ sütun; aile düğmeleri grafiğin altında.
-- 860 px altında tek sütun: grafik (≤ 460 px yükseklik), aileler, yakındaki seviyeler, ekleme formu.
-- Zamanlar TSİ: Lightweight Charts saat dilimi bilmediği için mum zamanları +3 sa kaydırılır.
+## Layout
+- Desktop (1440×900): top bar 52 px; chart + 360 px right column; family buttons under the chart.
+- Below 860 px, a single column: chart (≤ 460 px tall), families, nearby levels, add form.
+- Times are TRT: Lightweight Charts does not know time zones, so candle times are shifted by +3 h.
 
-## Kullanıcı kararları (2026-12-03)
-- **Bölgeler:** iki kesikli çizginin arası hafif dolgulu bant olarak çizilir (taslaktaki "Bölge dolgusu" açık hali varsayılan).
-- **Mumlar:** soluk renkler, yükselen mum içi boş, düşen dolu (taslaktaki gibi).
-- **Yakındaki seviyeler listesi:** yalnızca fiyata ±%10 içindeki bölgeler listelenir (her yönde en çok 5). Daha uzak seviyeler grafikte çizilmeye devam eder.
+## User decisions (2026-12-03)
+- **Zones:** the area between two dashed lines is drawn as a lightly filled band (the "Zone fill" on state in the draft is the default).
+- **Candles:** muted colors, rising candle hollow, falling filled (as in the draft).
+- **Nearby levels list:** only zones within ±10% of the price are listed (at most 5 in each direction). Farther levels are still drawn on the chart.
 
-## Sinyaller sayfası (onaylandı 2026-12-04)
+## Signals page (approved 2026-12-04)
 
-Referans taslak: `docs/design/signals-draft.html` ve `docs/design/signals-draft.png`. Taslak çizildiği gibi onaylandı.
+Reference draft: `docs/design/signals-draft.html` and `docs/design/signals-draft.png`. The draft was approved as drawn.
 
-- **Sekmeler:** Panel · Sinyaller · Sistem ve bir Telegram bağlantı noktası. Uyarılar sekmesi sonra eklenecek.
-- **Üst istatistikler:** ayrı kartlar yerine tek şerit; sonuç dağılımını gösteren bölünmüş çubuk içerir.
-- **Dağılım tablosu:** n = karara bağlanan sayısı. Vurma oranında %95 aralığı varsayılan olarak gösterilir. Karara bağlanan sayısı 100'ün altındaki satırlar soluk çizilir ("örnek az").
-- **Ayrıntı çekmecesi:** 1360 px ve üzeri ekranlarda listenin yanında sağ sütundur; daha dar ekranlarda sayfanın üzerine kayarak açılır.
-- **"Gönderilmeyen adayları göster" anahtarı:** yalnızca listeye aday satırları ekler. İstatistikler her zaman yalnızca gönderilen sinyalleri sayar.
-- **"Pozisyon ve ücret" formu:** şimdilik Sinyaller sayfasının altında durur; Uyarılar sayfası yapılınca oraya taşınacak.
-- **Yüzde ve oran kuralları:**
-  - API yüzde değerlerini 0–100 olarak verir.
-  - TP1 % paydası = karara bağlanan + zaman aşımı.
-  - Vurma oranı = karara bağlananlar içinde TP1.
-  - Belirsiz sonuçlar karara bağlananlara dahil edilmez, ortalamalarda −1R sayılır.
+- **Tabs:** Panel · Signals · System and a Telegram connection indicator. The Alerts tab will be added later.
+- **Top statistics:** a single strip instead of separate cards; it contains a split bar showing the outcome distribution.
+- **Breakdown table:** n = number of decided signals. The 95% interval on the hit rate is shown by default. Rows with fewer than 100 decided signals are drawn muted ("small sample").
+- **Detail drawer:** on screens 1360 px and wider it is a right column next to the list; on narrower screens it slides open over the page.
+- **"Show unsent candidates" switch:** only adds candidate rows to the list. The statistics always count only sent signals.
+- **"Position and fee" form:** stays at the bottom of the Signals page for now; it will move to the Alerts page once that is built.
+- **Percentage and ratio rules:**
+  - The API returns percentage values as 0–100.
+  - TP1 % denominator = decided + timeout.
+  - Hit rate = TP1 among the decided.
+  - Ambiguous outcomes are not included in the decided; they count as −1R in the averages.

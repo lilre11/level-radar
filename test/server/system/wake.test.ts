@@ -15,7 +15,7 @@ function setup(opts: { checkMs?: number; jumpMs?: number } = {}) {
 }
 
 describe('WakeDetector', () => {
-  it('40 sn atlayan saat -> onWake(from, to) bir kez', () => {
+  it('a clock that jumps 40 s -> onWake(from, to) once', () => {
     const { calls, advance, now } = setup()
     const start = now()
     advance(40_000)
@@ -24,13 +24,13 @@ describe('WakeDetector', () => {
     expect(calls.length).toBe(1)
   })
 
-  it('4 sn ilerlemelerde hiç tetiklenmez', () => {
+  it('never fires on 4 s steps', () => {
     const { calls, advance } = setup()
     for (let i = 0; i < 100; i++) advance(4_000)
     expect(calls).toEqual([])
   })
 
-  it('jumpMs sınırı: tam 30 sn tetiklemez, 30 sn + 1 ms tetikler', () => {
+  it('jumpMs boundary: exactly 30 s does not fire, 30 s + 1 ms does', () => {
     const { calls, advance } = setup()
     advance(30_000)
     expect(calls.length).toBe(0)
@@ -38,7 +38,7 @@ describe('WakeDetector', () => {
     expect(calls.length).toBe(1)
   })
 
-  it('stop sonrası tetiklemez', () => {
+  it('does not fire after stop', () => {
     const { detector, calls, advance } = setup()
     detector.stop()
     advance(60_000)

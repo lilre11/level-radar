@@ -1,7 +1,7 @@
 import type { DatabaseSync } from 'node:sqlite'
 import type { Candle } from '../../shared/types.ts'
 
-/** Σ((h+l+c)/3 · volCoin) / Σ volCoin; hacim yoksa null. */
+/** Σ((h+l+c)/3 · volCoin) / Σ volCoin; null if there is no volume. */
 export function vwap(candles: Candle[]): number | null {
   let pv = 0
   let v = 0
@@ -12,7 +12,7 @@ export function vwap(candles: Candle[]): number | null {
   return v === 0 ? null : pv / v
 }
 
-/** [anchorTs, toTs) için aynı formül, SQL ile. */
+/** The same formula for [anchorTs, toTs), in SQL. */
 export function vwapSince(db: DatabaseSync, symbol: string, anchorTs: number, toTs: number): number | null {
   const row = db.prepare(
     `SELECT SUM((h + l + c) / 3.0 * vol_coin) AS pv, SUM(vol_coin) AS v

@@ -17,7 +17,7 @@ function rest(opts: Parameters<typeof fakeOkxFetch>[1]) {
 }
 
 describe('backfillOiHistory', () => {
-  it('1H son 60 gün + 5m son 5 gün; coin kolonu yazılır; kapsam dışı yazılmaz', async () => {
+  it('1H last 60 days + 5m last 5 days; the coin column is written; out-of-range is not written', async () => {
     const oiHistory = new Map([[I, [
       ...Array.from({ length: 70 * 24 }, (_, i) => ({ ts: NOW - NOW % HOUR - i * HOUR, period: '1H' as const, oiCoin: 100 + i })),
       ...Array.from({ length: 6 * 288 }, (_, i) => ({ ts: NOW - NOW % (5 * MIN) - i * 5 * MIN, period: '5m' as const, oiCoin: 500 + i })),
@@ -39,7 +39,7 @@ describe('backfillOiHistory', () => {
     expect(first.searchParams.get('limit')).toBe('100')
   })
 
-  it('tekrar çalıştırmak çoğaltmaz; veri yoksa hata vermez', async () => {
+  it('running again does not duplicate; no error if there is no data', async () => {
     const oiHistory = new Map([[I, [{ ts: NOW - NOW % HOUR, period: '1H' as const, oiCoin: 7 }]]])
     const db = openDb(':memory:')
     const r = rest({ oiHistory })
@@ -51,12 +51,12 @@ describe('backfillOiHistory', () => {
 })
 
 describe('backfillFundingHistory', () => {
-  it('son 3 ay settled yazılır; ts=fundingTime, intervalH ardışık farktan, ilk satır 8', async () => {
+  it('last 3 months settled are written; ts=fundingTime, intervalH from the consecutive difference, first row 8', async () => {
     const t = NOW - NOW % (8 * HOUR)
     const rows = [
       ...Array.from({ length: 5 }, (_, i) => ({ fundingTime: t - i * 8 * HOUR, rate: 0.0001 * (i + 1) })),
-      { fundingTime: t - 4 * 8 * HOUR - 4 * HOUR, rate: 0.5 }, // 4 sa arayla -> sonraki satır 4
-      { fundingTime: t - 120 * DAY, rate: 0.9 }, // kapsam dışı
+      { fundingTime: t - 4 * 8 * HOUR - 4 * HOUR, rate: 0.5 }, // 4 h apart -> next row 4
+      { fundingTime: t - 120 * DAY, rate: 0.9 }, // out of range
     ]
     const db = openDb(':memory:')
     await backfillFundingHistory(rest({ funding: new Map([[I, rows]]) }), db, inst, NOW)
@@ -68,7 +68,7 @@ describe('backfillFundingHistory', () => {
     expect(got.at(-1)).toMatchObject({ ts: t, rate: 0.0001 })
   })
 
-  it('100’lük sayfalarla geriye sayfalar', async () => {
+  it('pages backwards in pages of 100', async () => {
     const t = NOW - NOW % (8 * HOUR)
     const rows = Array.from({ length: 270 }, (_, i) => ({ fundingTime: t - i * 8 * HOUR, rate: 0.0001 }))
     const db = openDb(':memory:')

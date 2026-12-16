@@ -32,9 +32,9 @@ const NOTICE_PATH = join(ROOT, 'licenses', 'lightweight-charts-NOTICE.txt')
 const CONNECT_WAIT_MS = 10_000
 const RETRY_START_MS = 5_000
 const RETRY_MAX_MS = 60_000
-/** Bu süre içinde başlamış (ya da süren/sıradaki) bir yakalama varken WS yeniden bağlanması yakalama başlatmaz. */
+/** While a catch-up that started within this time (or is running/queued) exists, a WS reconnect does not start a catch-up. */
 const BLIP_QUIET_MS = 60_000
-/** grammy'nin bot.stop()'u son getUpdates'i zaman aşımsız bekler (çevrimdışıyken takılabilir): kapanış en çok bu kadar bekler. */
+/** grammy's bot.stop() waits for the last getUpdates with no timeout (it can hang while offline): shutdown waits at most this long. */
 const TELEGRAM_STOP_MS = 5_000
 
 const nextRetryMs = (ms: number) => Math.min(ms * 2, RETRY_MAX_MS)
@@ -46,15 +46,15 @@ export interface StartDeps {
   now?: () => number
   initialDays?: number
   setIntervalFn?: typeof setInterval
-  /** Yalnızca REST hız sınırı / yeniden deneme beklemeleri. */
+  /** REST rate-limit / retry waits only. */
   sleep?: (ms: number) => Promise<void>
-  /** Testlerde sahte Telegram botu (ağ yok). */
+  /** A fake Telegram bot in tests (no network). */
   botFactory?: (token: string) => BotLike
 }
 
 export interface RunningApp {
   api: Hono
-  /** İlk başarılı yakalama ve seviye hesabından sonra çözülür. */
+  /** Resolves after the first successful catch-up and level computation. */
   ready: Promise<void>
   stop: () => Promise<void>
 }
@@ -63,19 +63,19 @@ function readLicenceNotice(): string {
   try {
     return readFileSync(NOTICE_PATH, 'utf8')
   } catch (err) {
-    console.warn('[başlangıç] Lisans bildirimi okunamadı:', err)
+    console.warn('[startup] Could not read the licence notice:', err)
     return ''
   }
 }
 
-/** kv'deki son enstrüman bilgileri; her sembol için kayıt yoksa null. */
+/** The latest instrument info in kv; null if any symbol has no record. */
 function cachedInstruments(db: DatabaseSync, symbols: string[]): InstrumentInfo[] | null {
   const cached = kvGet<InstrumentInfo[]>(db, 'instruments') ?? []
   const list = symbols.map(s => cached.find(i => i.instId === s))
   return list.every((i): i is InstrumentInfo => i !== undefined) ? list : null
 }
 
-/** İki OKX soketi de bağlanana ya da `ms` dolana kadar bekler. */
+/** Waits until both OKX sockets are connected or `ms` elapses. */
 function waitForConnections(bus: Bus, feed: OkxFeed, ms: number): Promise<void> {
   return new Promise(resolve => {
     const done = () => {
@@ -89,8 +89,8 @@ function waitForConnections(bus: Bus, feed: OkxFeed, ms: number): Promise<void> 
 }
 
 /**
- * Tüm modülleri bağlar (spec §8). Geri doldurma arka planda sürer; dönüşte API hemen sunulabilir
- * (ilk açılışta Sistem sayfası ilerlemeyi gösterir). Başarısız yakalama 5 sn → 60 sn beklemeyle yeniden denenir.
+ * Wires up all modules (spec §8). Backfill continues in the background; on return the API can be served immediately
+ * (on first start the System page shows the progress). A failed catch-up is retried with a 5 s → 60 s backoff.
  */
 export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<RunningApp> {
   const now = deps.now ?? Date.now
@@ -99,10 +99,10 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
 
   let stopped = false
 
-  // REST saati gerçek saat: hız sınırı kovası gerçek zamanla dolar.
+  // The REST clock is the real clock: the rate-limit bucket refills in real time.
   const rest = new OkxRest({ fetchFn: deps.fetchFn, sleep: deps.sleep })
 
-  /** Canlı enstrüman bilgisi; başarılıysa kv 'instruments' önbelleğine yazılır. */
+  /** Live instrument info; on success it is written to the kv 'instruments' cache. */
   const fetchInstruments = async (): Promise<InstrumentInfo[]> => {
     const list: InstrumentInfo[] = []
     for (const symbol of cfg.symbols) list.push(await fetchInstrument(rest, symbol))
@@ -110,10 +110,10 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     return list
   }
   const unreachable = (err: unknown, ms: number) =>
-    console.error(`[başlangıç] OKX'e ulaşılamadı, ${ms / 1000} sn sonra yeniden denenecek: ${errText(err)}`)
+    console.error(`[startup] OKX is unreachable, retrying in ${ms / 1000} s: ${errText(err)}`)
 
   let instrumentsTimer: ReturnType<typeof setTimeout> | null = null
-  /** `ms` bekleyip yeniden dener; her hatada bekleme 2 katına çıkar (en çok 60 sn). stop() bekleyen zamanlayıcıyı siler. */
+  /** Waits `ms` and retries; the wait doubles on every failure (at most 60 s). stop() clears the pending timer. */
   const retryInstruments = async (ms: number): Promise<InstrumentInfo[]> => {
     for (;;) {
       await new Promise<void>(r => { instrumentsTimer = setTimeout(r, ms) })
@@ -135,8 +135,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     unreachable(err, RETRY_START_MS)
     const cached = cachedInstruments(db, cfg.symbols)
     if (cached) {
-      // Çevrimdışı açılış: kayıtlı bilgilerle hemen başla; canlı bilgi arka planda yalnızca önbelleği tazeler.
-      console.warn('[başlangıç] Kayıtlı enstrüman bilgileriyle başlanıyor')
+      // Offline start: begin immediately with the stored info; the live info only refreshes the cache in the background.
+      console.warn('[startup] Starting with the stored instrument info')
       instruments = cached
       retryInstruments(RETRY_START_MS).catch(() => {})
     } else {
@@ -149,15 +149,15 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   recorder.start()
   const ingest = new CandleIngest({ bus, db, recorder, now })
   ingest.start()
-  ingest.hold() // yakalama bitene kadar canlı kapanışlar ara bellekte
+  ingest.hold() // live closes stay buffered until the catch-up finishes
   const feed = new OkxFeed({
     bus, instruments, now,
     socketFactory: o => new ReconnectingSocket({ ...o, WebSocketImpl: deps.WebSocketImpl }),
   })
   const engine = new LevelEngine({ db, bus, instruments, now })
-  // Kapanmış günlerin profili 1 sn mumlardan, arka planda; aynı `rest`: history-candles kovası yakalama ile paylaşılır.
+  // Profiles of closed days from 1 s candles, in the background; same `rest`: the history-candles bucket is shared with the catch-up.
   const profiles = new ProfileRebuilder({ db, bus, rest, engine, instruments, now })
-  // 1H mumlar (2020'den) ve derin seviyeler: arka planda; aynı `rest` örneği.
+  // 1H candles (from 2020) and deep levels: in the background; same `rest` instance.
   const hourly = new HourlySync({ db, bus, rest, engine, instruments, now })
   const signals = new SignalEngine({ db, bus, instruments, levels: engine, now })
   const alerts = new AlertEngine({ db, bus, instruments, levels: engine })
@@ -170,20 +170,20 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     bus, db, dbPath: cfg.dbPath, feedStatuses: () => feed.statuses(), symbols: cfg.symbols,
     licenceNotice: readLicenceNotice(), telegramStatus: () => telegram.status, profileStatus: () => profiles.status(), now,
   })
-  // Token yoksa sessizce kapalı; bot hatası (ör. 401) uygulamayı durdurmaz, Sistem sayfasında "Hata" görünür.
-  telegram.start().catch(err => console.error(`[telegram] başlatılamadı: ${err instanceof Error ? err.name : 'bilinmeyen hata'}`))
+  // Silently off if there is no token; a bot error (e.g. 401) does not stop the app, "Error" shows on the System page.
+  telegram.start().catch(err => console.error(`[telegram] failed to start: ${err instanceof Error ? err.name : 'unknown error'}`))
 
   let engineStarted = false
   let retryTimer: ReturnType<typeof setTimeout> | null = null
   let retryMs = RETRY_START_MS
-  let pendingCatchUps = 0 // süren ya da sırada bekleyen
+  let pendingCatchUps = 0 // running or waiting in the queue
   let lastCatchUpAt: number | null = null
   let markReady!: () => void
   const ready = new Promise<void>(r => { markReady = r })
 
-  /** Eşzamanlı fırlatmayı reddedilmiş söze çevirir; gap satırları çağrı anında yazılır. */
+  /** Turns a synchronous throw into a rejected promise; gap rows are written at call time. */
   const callCatchUp = (reason: string, offlineFrom?: number, candlesOnly = false): Promise<void> => {
-    console.log(`[başlangıç] Yakalama başlıyor (${reason})`)
+    console.log(`[startup] Catch-up starting (${reason})`)
     lastCatchUpAt = now()
     pendingCatchUps++
     let p: Promise<void>
@@ -199,10 +199,10 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
 
   const scheduleRetry = () => {
     if (retryTimer !== null) return
-    console.error(`[başlangıç] ${retryMs / 1000} sn sonra yeniden denenecek`)
+    console.error(`[startup] retrying in ${retryMs / 1000} s`)
     retryTimer = setTimeout(() => {
       retryTimer = null
-      sync('yeniden deneme', now()) // sıfır uzunluk: gap yalnızca açılış ve uyanmada yazılır
+      sync('retry', now()) // zero length: gaps are written only at startup and on wake
     }, retryMs)
     retryMs = nextRetryMs(retryMs)
   }
@@ -210,34 +210,34 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   const follow = (p: Promise<void>, reason: string, candlesOnly: boolean) => {
     p.then(() => {
       if (stopped) return
-      engine.init() // profiller (gün sınırı geçtiyse yenileri) + her sembol için yeniden hesap
+      engine.init() // profiles (new ones if the day boundary passed) + recompute for every symbol
       if (!engineStarted) {
         engine.start()
-        // Sinyaller ilk başarılı yakalama ve seviye hesabından sonra: CRT anneleri kayıtlı mumlardan kurulur.
+        // Signals start after the first successful catch-up and level computation: the CRT mother candles are built from stored candles.
         signals.warmUp()
         signals.start()
-        alerts.start() // seviye dokunma alarmı: yakalama ve seviye hesabından sonra
-        alertOutcomes.start() // alarm planlarının sonucu; açılışta kapalıyken oluşan mumları da tarar
-        // Takipçi catchup:done'a kendisi abone (resolveAll); aşağıdaki ilk olaydan önce başlar ki önceki
-        // çalışmadan kalan açık sinyaller açılışta sonuçlansın.
+        alerts.start() // level touch alerts: after the catch-up and level computation
+        alertOutcomes.start() // outcomes of the alert plans; also scans candles that formed while the app was off at startup
+        // The tracker subscribes to catchup:done itself (resolveAll); it starts before the first event below so that open
+        // signals left over from the previous run get resolved at startup.
         outcomes.start()
-        // catchup:done ve gün kapanışı (canlı 00:05 mumu) tur başlatır; aşağıdaki ilk olay ilk turu açar. Hiçbir şeyi beklemez.
+        // catchup:done and the day close (the live 00:05 candle) start a pass; the first event below opens the first pass. It waits for nothing.
         profiles.start()
-        hourly.start() // catchup:done ve her saat başı +2 dk'da 1H eşitleme; aşağıdaki ilk olay ilk turu açar
+        hourly.start() // 1H sync on catchup:done and at +2 min past every hour; the first event below opens the first pass
         engineStarted = true
       }
-      bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // REST ile dolan dakikalar: grafik mumları yeniden yükler
+      bus.emit('catchup:done', { reason, candlesOnly, at: now() }) // minutes filled by REST: the chart reloads candles
       retryMs = RETRY_START_MS
       markReady()
       flushMissedBlip()
     }).catch(err => {
       if (stopped) return
-      console.error('[başlangıç] Yakalama başarısız:', err)
+      console.error('[startup] Catch-up failed:', err)
       scheduleRetry()
     })
   }
 
-  /** Sonraki yakalamalar (yeniden deneme, uyanma, WS kopması): çağrıdan hemen sonra lastAlive tazelenir. */
+  /** Later catch-ups (retry, wake, WS drop): lastAlive is refreshed right after the call. */
   const sync = (reason: string, offlineFrom?: number, candlesOnly = false) => {
     if (stopped) return
     const p = callCatchUp(reason, offlineFrom, candlesOnly)
@@ -245,26 +245,26 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     follow(p, reason, candlesOnly)
   }
 
-  // okx:business bağlıyken koptu ve geri geldi → kaçan dakikaları yakala. Süren/bekleyen ya da son 60 sn içinde
-  // başlamış bir yakalama varsa (ör. uyanmadaki feed.reconnect) tam yakalama başlatılmaz; kaçan dakikalar o yakalama
-  // başarıyla bitince ya da 60 sn dolunca bir kez yalnızca mumlarla tamamlanır.
+  // okx:business dropped while connected and came back → catch up the missed minutes. If a catch-up is running/pending or
+  // started within the last 60 s (e.g. feed.reconnect on wake), no full catch-up is started; the missed minutes are filled
+  // once, with candles only, when that catch-up finishes successfully or when 60 s have elapsed.
   const busy = () => pendingCatchUps > 0 || retryTimer !== null
-  let blipArmed = false // açılış yakalaması çağrılana kadar kapalı: beklemedeki kopmaları o yakalama kapsar
+  let blipArmed = false // off until the startup catch-up is called: that catch-up covers any pending drops
   let blipMissed = false
   let blipTimer: ReturnType<typeof setTimeout> | null = null
 
   function flushMissedBlip(): void {
-    if (!blipMissed || stopped || busy()) return // meşgulse bitiş (başarı) yeniden çağırır
+    if (!blipMissed || stopped || busy()) return // if busy, the finish (success) calls it again
     blipMissed = false
     if (blipTimer !== null) clearTimeout(blipTimer)
     blipTimer = null
-    sync('bağlantı, yalnızca mumlar', now(), true)
+    sync('connection, candles only', now(), true)
   }
 
   const onBusinessReconnect = () => {
     const quietLeft = lastCatchUpAt === null ? 0 : lastCatchUpAt + BLIP_QUIET_MS - now()
     if (!busy() && quietLeft <= 0) {
-      sync('bağlantı', now())
+      sync('connection', now())
       return
     }
     blipMissed = true
@@ -288,18 +288,18 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
   feed.start()
   await waitForConnections(bus, feed, CONNECT_WAIT_MS)
 
-  health.start() // geri doldurma ilerlemesi ilk yakalamadan itibaren görünsün
-  const first = callCatchUp('açılış')
-  const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // hemen: sonraki açılış güncel lastAlive görür
+  health.start() // so backfill progress is visible from the first catch-up
+  const first = callCatchUp('startup')
+  const stopHeartbeat = startHeartbeat(db, now, deps.setIntervalFn) // immediately: the next start sees an up-to-date lastAlive
   blipArmed = true
-  follow(first, 'açılış', false)
+  follow(first, 'startup', false)
 
   const wake = new WakeDetector({ now, setIntervalFn: deps.setIntervalFn })
   wake.start((from, to) => {
-    console.log(`[başlangıç] Uyanma algılandı: ${Math.round((to - from) / 1000)} sn`)
+    console.log(`[startup] Wake detected: ${Math.round((to - from) / 1000)} s`)
     bus.emit('system:wake', { from, to })
     feed.reconnect()
-    sync('uyanma', from)
+    sync('wake', from)
   })
 
   const api = createApi({
@@ -307,12 +307,12 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
     staticDir: existsSync(WEB_DIR) ? WEB_DIR : undefined,
   })
 
-  /** Bot durdurulur; takılırsa TELEGRAM_STOP_MS sonra vazgeçilir (main.ts ardından süreçten açıkça çıkar). */
+  /** Stops the bot; if it hangs, gives up after TELEGRAM_STOP_MS (main.ts then exits the process explicitly). */
   const stopTelegram = async (): Promise<void> => {
     let timer: ReturnType<typeof setTimeout> | null = null
     const timeout = new Promise<void>(r => { timer = setTimeout(r, TELEGRAM_STOP_MS) })
     const done = telegram.stop().catch(err => {
-      console.error(`[telegram] durdurulamadı: ${err instanceof Error ? err.name : 'bilinmeyen hata'}`)
+      console.error(`[telegram] failed to stop: ${err instanceof Error ? err.name : 'unknown error'}`)
     })
     try {
       await Promise.race([done, timeout])
@@ -342,8 +342,8 @@ export async function startApp(cfg: Config, deps: StartDeps = {}): Promise<Runni
       outcomes.stop()
       feed.stop()
       engine.stop()
-      profiles.stop() // süren alma bir sonraki sayfada kesilir; DB'ye dokunmaz
-      hourly.stop() // süren sayfalama bir sonraki sayfada kesilir; bayrak konmaz
+      profiles.stop() // an ongoing fetch is cut off at the next page; does not touch the DB
+      hourly.stop() // an ongoing pagination is cut off at the next page; no flag is set
       await stopTelegram()
       db.close()
     },

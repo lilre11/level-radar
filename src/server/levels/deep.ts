@@ -10,24 +10,24 @@ import { buildProfile, rowSizeFor } from '../market/profile.ts'
 import type { LevelSettings } from './engine.ts'
 import type { NpocLimits } from './npoc.ts'
 
-/** Derin seviyelerin kurulduğu geçmişin başı (swap 1H geçmişi). */
+/** Start of the history the deep levels are built from (swap 1H history). */
 export const DEEP_START = Date.UTC(2020, 0, 1)
-/** true ise sembolün 1H geri doldurması 2020'ye ulaşmıştır; yoksa derin seviye üretilmez. */
+/** If true, the symbol's 1H backfill has reached 2020; otherwise no deep levels are produced. */
 export const deepReadyKey = (symbol: string) => `deep1h:ready:${symbol}`
-/** Dokunulmamış derin satırların hangi zamana (ms) kadar denetlendiği. */
+/** Up to which time (ms) untouched deep rows have been checked. */
 export const deepCheckedKey = (symbol: string) => `deep1h:checked:${symbol}`
 
 type Period = 'W' | 'M' | 'Y'
 type TouchKind = 'H' | 'L' | 'POC'
 
-/** Dönem sonu (dışlayıcı). */
+/** End of the period (exclusive). */
 function periodEnd(period: Period, start: number): number {
   if (period === 'W') return tfEnd(start, '1w')
   if (period === 'M') return tfEnd(start, '1M')
   return Date.UTC(new Date(start).getUTCFullYear() + 1, 0, 1)
 }
 
-/** Başı ≥ DEEP_START ve sonu ≤ until olan dönem başları. */
+/** Period starts whose start is ≥ DEEP_START and whose end is ≤ until. */
 function periodStarts(period: Period, until: number): number[] {
   let start = period === 'W' ? tfStart(DEEP_START, '1w') : DEEP_START
   if (start < DEEP_START) start = periodEnd(period, start)
@@ -41,17 +41,17 @@ const yearOf = (ts: number) => iso(ts).slice(0, 4)
 const monthOf = (ts: number) => iso(ts).slice(0, 7)
 const dayOf = (ts: number) => iso(ts).slice(0, 10)
 
-/** Canlı dokunma takibindeki dokunulmamış uç ya da yıllık POC. */
+/** An untouched extreme or yearly POC under live touch tracking. */
 interface Watch { end: number; kind: TouchKind; price: number; mark: (ts: number) => void }
 
 /**
- * 2020'den bu yana 1H mumlardan derin seviyeler: eski ay/yıl uçları, yaş sınırının gerisindeki H/A nPOC'ları,
- * yıllık nPOC ve geçen yılın değer alanı. Yalnızca ensure ve onCandle yazar; levelsAt salt okunur DB'de çalışır.
+ * Deep levels from 1H candles since 2020: old month/year extremes, W/M nPOCs beyond the age limit,
+ * the yearly nPOC and last year's value area. Only ensure and onCandle write; levelsAt works on a read-only DB.
  */
 export class DeepTracker {
   private readonly db: DatabaseSync
   private readonly inst: InstrumentInfo
-  /** onCandle için dokunulmamış uç ve Y satırları; ilk onCandle'da yüklenir, ensure sonrası yeniden yüklenir. */
+  /** Untouched extreme and Y rows for onCandle; loaded on the first onCandle, reloaded after ensure. */
   private watch: Watch[] | null = null
 
   constructor(db: DatabaseSync, inst: InstrumentInfo) {
@@ -63,12 +63,12 @@ export class DeepTracker {
     return kvGet<boolean>(this.db, deepReadyKey(this.inst.instId)) === true
   }
 
-  /** Eksik profilleri ve uçları kurar, var olan dokunulmamış satırları denetler. Yazan tek giriş noktası. */
+  /** Builds missing profiles and extremes, checks existing untouched rows. The only entry point that writes. */
   ensure(now: number, limits: NpocLimits): void {
     if (!this.ready()) return
     const newest = newestCandle1hTs(this.db, this.inst.instId)
     if (newest === null) return
-    // Tek işlem: ilk turdaki yüzlerce yazım ayrı ayrı commit edilirse olay döngüsü saniyelerce durur.
+    // Single transaction: if the hundreds of writes in the first round were committed one by one, the event loop would stall for seconds.
     this.db.exec('BEGIN')
     try {
       this.build(now, limits, newest)
@@ -86,7 +86,7 @@ export class DeepTracker {
     const cov = newest + HOUR
     const closed = Math.min(cov, now)
     const checked = kvGet<number>(db, deepCheckedKey(symbol)) ?? DEEP_START
-    // Var olan satır dönem sonundan önce denetlenmez: kendi dönemindeki mum seviyeyi emekli etmez.
+    // An existing row is not checked before its period end: a candle within its own period does not retire the level.
     const recheckFrom = (end: number) => Math.max(end, checked - HOUR)
 
     for (const session of ['W', 'M', 'Y'] as const) {
@@ -118,7 +118,7 @@ export class DeepTracker {
       const hit = firstTouch(db, symbol, recheckFrom(periodEnd(e.period, e.periodStart)), { kind: e.side, price: e.price })
       if (hit !== null) markExtremeTouched(db, symbol, e.period, e.periodStart, e.side, hit)
     }
-    // Uçlar yalnızca gerçek mumlardan; sentetik boşluk satırı uç üretmez. Eşit fiyatta ilk mum.
+    // Extremes come only from real candles; a synthetic gap row produces no extreme. At an equal price the first candle wins.
     const extremeStmt = {
       H: db.prepare(`SELECT ts, h AS price FROM candles_1h WHERE symbol = ? AND ts >= ? AND ts < ? AND synthetic = 0
                      ORDER BY h DESC, ts LIMIT 1`),
@@ -140,12 +140,12 @@ export class DeepTracker {
       }
     }
 
-    // 1H kapsamının sonu: sonraki denetim son 1H mumundan ve oradan sonraki 1m kuyruğunun tamamından yapılır;
-    // 1m'deki bir boşluğu sonradan kapatan 1H mumu da böylece okunur.
+    // End of 1H coverage: the next check runs from the last 1H candle and over the whole 1m tail after it;
+    // so a 1H candle that later closes a gap in the 1m data is read as well.
     kvSet(db, deepCheckedKey(symbol), cov)
   }
 
-  /** Canlı 1m mumu: dönemi ts'ye kadar bitmiş dokunulmamış uç ve Y satırlarından [l, h] ile kesişenleri işaretler. */
+  /** Live 1m candle: marks the untouched extreme and Y rows whose period ended by ts and that intersect [l, h]. */
   onCandle(h: number, l: number, ts: number): void {
     this.watch ??= this.loadWatch()
     this.watch = this.watch.filter(w => {
@@ -178,8 +178,8 @@ export class DeepTracker {
   }
 
   /**
-   * asOf anındaki derin seviyeler; her çağrıda DB'den okur, yazmaz. live: dokunulmuş her satır gizlenir (canlı yük);
-   * değilse "o anda" kuralı: dönem asOf'a kadar bitmiş, dokunuş yok ya da asOf veya sonrası. VAH_Y/VAL_Y dokunulsa da kalır.
+   * Deep levels at asOf; reads from the DB on every call, does not write. live: every touched row is hidden (live payload);
+   * otherwise the "at that moment" rule: period ended by asOf, with no touch or a touch at or after asOf. VAH_Y/VAL_Y stay even when touched.
    */
   levelsAt(price: number, asOf: number, s: LevelSettings, live = false): Level[] {
     if (!this.ready()) return []
@@ -197,27 +197,27 @@ export class DeepTracker {
     const extremes = listExtremes(db, symbol)
     const years: DeepExtreme[] = extremes.filter(e => e.period === 'Y' && alive(periodEnd('Y', e.periodStart), e.touchedAt))
     for (const e of years) {
-      // Ocak kuralı: önceki ayın aynı yöndeki ucuyla aynı fiyat zaten PMH/PML'dir.
+      // January rule: the same price as the previous month's extreme in the same direction is already PMH/PML.
       const prev = extremes.find(m => m.period === 'M' && m.periodStart === prevMonthStart && m.side === e.side)
       if (prev && prev.price === e.price) continue
-      add(e.side === 'H' ? 'NYH' : 'NYL', 'monthly', e.periodStart, e.price, `Yıl ${e.side === 'H' ? 'Y' : 'D'} ${yearOf(e.periodStart)}`)
+      add(e.side === 'H' ? 'NYH' : 'NYL', 'monthly', e.periodStart, e.price, `Year ${e.side} ${yearOf(e.periodStart)}`)
     }
     for (const e of extremes) {
       if (e.period !== 'M' || e.periodStart >= prevMonthStart) continue
       if (!alive(periodEnd('M', e.periodStart), e.touchedAt)) continue
-      // Aynı yılın aynı yöndeki listelenebilir yıl ucuyla aynı fiyat: yalnızca yıl seviyesi kalır.
+      // Same price as the listable year extreme of the same year in the same direction: only the year level remains.
       const yearStart = Date.UTC(new Date(e.periodStart).getUTCFullYear(), 0, 1)
       if (years.some(y => y.periodStart === yearStart && y.side === e.side && y.price === e.price)) continue
-      add(e.side === 'H' ? 'NMH' : 'NML', 'monthly', e.periodStart, e.price, `Ay ${e.side === 'H' ? 'Y' : 'D'} ${monthOf(e.periodStart)}`)
+      add(e.side === 'H' ? 'NMH' : 'NML', 'monthly', e.periodStart, e.price, `Month ${e.side} ${monthOf(e.periodStart)}`)
     }
 
-    // Yaş sınırının gerisindeki H/A oturumları (sınır içindekiler mevcut nPOC izleyicisinde).
+    // W/M sessions beyond the age limit (those within the limit are in the existing nPOC tracker).
     for (const session of ['W', 'M'] as const) {
       const cutoff = asOf - s.npoc.maxAgeDays[session] * DAY
       for (const p of listProfiles(db, symbol, session, 0)) {
         if (p.sessionStart >= cutoff || !alive(periodEnd(session, p.sessionStart), p.touchedAt)) continue
-        if (session === 'W') add('NPOC_W', 'npoc', p.sessionStart, p.poc, `nPOC-H ${dayOf(p.sessionStart)}`)
-        else add('NPOC_M', 'npoc', p.sessionStart, p.poc, `nPOC-A ${monthOf(p.sessionStart)}`)
+        if (session === 'W') add('NPOC_W', 'npoc', p.sessionStart, p.poc, `nPOC-W ${dayOf(p.sessionStart)}`)
+        else add('NPOC_M', 'npoc', p.sessionStart, p.poc, `nPOC-M ${monthOf(p.sessionStart)}`)
       }
     }
 

@@ -6,9 +6,9 @@ import type { Bus } from '../bus.ts'
 const PRICE_WINDOW_MS = 250
 const HEARTBEAT_MS = 15_000
 
-/** Bus olaylarını SSE olarak akıtır; istemci kapanınca tüm abonelikler ve zamanlayıcılar bırakılır. */
+/** Streams bus events as SSE; when the client closes, all subscriptions and timers are released. */
 export function sseHandler(bus: Bus) {
-  // Hono HEAD'i GET yoluyla çalıştırıp gövdeyi iptal etmeden atar: onAbort hiç gelmez, abonelikler sızardı.
+  // Hono runs HEAD through the GET route and drops the body without cancelling it: onAbort never fires, so subscriptions would leak.
   return (c: Context) => c.req.method === 'HEAD'
     ? c.body(null, 200, { 'Content-Type': 'text/event-stream' })
     : open(bus, c)
@@ -18,7 +18,7 @@ function open(bus: Bus, c: Context) {
   return streamSSE(c, async stream => {
     const send = (event: string, data: unknown) => { void stream.writeSSE({ event, data: JSON.stringify(data) }) }
 
-    // price: sembol başına pencere başına en çok 1; aradaki tickerlar atılır, pencere sonunda en yenisi gider.
+    // price: at most 1 per symbol per window; tickers in between are dropped, the newest goes out at the end of the window.
     const price = new Map<string, { lastSent: number; pending: Ticker | null; timer: ReturnType<typeof setTimeout> | null }>()
     const onTicker = (t: Ticker) => {
       let s = price.get(t.symbol)

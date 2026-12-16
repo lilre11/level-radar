@@ -1,8 +1,9 @@
-// Kullanım: npm run check:profile -- --days 3
-// Hacim profilini (gün oturumu) yerel 1m mumlardan (mevcut yöntem: mum hacmi [l,h] satırlarına eşit dağılır) ve OKX'in
-// 1 sn mumlarından (her saniyenin hacmi VWAP = volCcyQuote/volCcy fiyatındaki tek satıra) kurup POC/VAH/VAL farkını
-// satır cinsinden gösterir. Aşama 1 ön koşulu (b): herhangi bir günde POC farkı > 2 satırsa çıkış kodu 1.
-// DB_PATH kaynağını SALT OKUNUR açar (hiçbir şey yazılmaz); ağ yalnızca OKX herkese açık REST.
+// Usage: npm run check:profile -- --days 3
+// Builds the volume profile (day session) from local 1m candles (current method: candle volume is spread evenly over
+// the [l,h] rows) and from OKX's 1 s candles (each second's volume goes to the single row at its VWAP price =
+// volCcyQuote/volCcy) and shows the POC/VAH/VAL difference in rows. Phase 1 precondition (b): exit code 1 if the POC
+// difference exceeds 2 rows on any day.
+// Opens the DB_PATH source READ-ONLY (nothing is written); the only network use is OKX's public REST.
 import { DatabaseSync } from 'node:sqlite'
 import { pathToFileURL } from 'node:url'
 import { firstCandleTs, getCandles, lastCandleTs } from '../src/server/db/candles.ts'
@@ -14,12 +15,12 @@ import type { Profile } from '../src/server/market/profile.ts'
 import { DAY, MIN, tfStart } from '../src/shared/time.ts'
 import type { InstrumentInfo } from '../src/shared/types.ts'
 
-/** POC farkı bunu aşarsa yöntem gözden geçirilmeli. */
+/** If the POC difference exceeds this, the method should be reviewed. */
 export const MAX_POC_ROWS = 2
 
 export interface ProfileDiff { poc: number; vah: number; val: number }
 
-/** İki profilin POC/VAH/VAL farkı, `rowSize` satırı cinsinden (mutlak, yuvarlanmış). */
+/** POC/VAH/VAL difference of two profiles, in `rowSize` rows (absolute, rounded). */
 export function compareProfiles(a: Profile, b: Profile): ProfileDiff {
   const rows = (x: number, y: number) => Math.round(Math.abs(x - y) / a.rowSize)
   return { poc: rows(a.poc, b.poc), vah: rows(a.vah, b.vah), val: rows(a.val, b.val) }
@@ -31,20 +32,20 @@ export interface DayRow {
   rowSize: number
   minutes: number
   seconds: number
-  /** 1m / 1 sn toplam coin hacmi oranı (sağlama: ~1 olmalı). */
+  /** Ratio of total coin volume, 1m / 1 s (sanity check: should be ~1). */
   volRatio: number
   poc1m: number
   poc1s: number
   diff: ProfileDiff
 }
 
-/** Tek sembol-gün için iki profili kurup karşılaştırır; veri yoksa null. */
+/** Builds and compares both profiles for a single symbol-day; null if there is no data. */
 export async function checkDay(
   db: DatabaseSync, rest: OkxRest, inst: InstrumentInfo, day: number, onPage?: (cursor: number) => void,
 ): Promise<DayRow | null> {
   const minutes = getCandles(db, inst.instId, day, day + DAY)
   if (minutes.length === 0) return null
-  const rowSize = rowSizeFor(minutes[0]!.o, inst.tickSz) // npoc.ts ile aynı: oturum açılışından
+  const rowSize = rowSizeFor(minutes[0]!.o, inst.tickSz) // same as npoc.ts: from the session open
   const p1m = buildProfile(minutes, rowSize)
   const seconds = await fetchSeconds(rest, inst.instId, day, day + DAY, onPage)
   const p1s = profileFromSeconds(seconds, rowSize)
@@ -58,19 +59,19 @@ export async function checkDay(
 export function formatRow(r: DayRow): string {
   return [
     r.symbol.padEnd(15), new Date(r.day).toISOString().slice(0, 10), String(r.rowSize).padStart(7),
-    String(r.minutes).padStart(7), String(r.seconds).padStart(8), r.volRatio.toFixed(4).padStart(8),
+    String(r.minutes).padStart(7), String(r.seconds).padStart(8), r.volRatio.toFixed(4).padStart(9),
     String(r.poc1m).padStart(10), String(r.poc1s).padStart(10),
     String(r.diff.poc).padStart(5), String(r.diff.vah).padStart(5), String(r.diff.val).padStart(5),
   ].join('  ')
 }
 
-export const HEADER = 'sembol           gün         satır  1m adet  1s adet  hacim 1m/1s     POC 1m     POC 1s  POC Δ  VAH Δ  VAL Δ'
+export const HEADER = 'symbol           day         rowSize  1m bars   1s bars  vol ratio      POC 1m      POC 1s  POC Δ  VAH Δ  VAL Δ'
 
 function numArg(args: string[], name: string, fallback: number): number {
   const i = args.indexOf(name)
   if (i < 0) return fallback
   const v = Number(args[i + 1])
-  if (!Number.isInteger(v) || v <= 0) throw new Error(`${name} pozitif bir tam sayı olmalı`)
+  if (!Number.isInteger(v) || v <= 0) throw new Error(`${name} must be a positive integer`)
   return v
 }
 
@@ -82,36 +83,36 @@ async function main(): Promise<void> {
     const rest = new OkxRest()
     const cached = kvGet<InstrumentInfo[]>(db, 'instruments') ?? []
     const rows: DayRow[] = []
-    console.log(`kaynak: ${dbPath} (salt okunur)  son ${days} tam UTC günü`)
+    console.log(`source: ${dbPath} (read-only)  last ${days} full UTC days`)
     console.log(HEADER)
     for (const id of ['BTC-USDT-SWAP', 'ETH-USDT-SWAP']) {
       const inst = cached.find(i => i.instId === id) ?? await fetchInstrument(rest, id)
       const first = firstCandleTs(db, id)
       const last = lastCandleTs(db, id)
-      if (first === null || last === null) { console.log(`${id}: yerel 1m mum yok`); continue }
-      // Yalnızca 1m verisinin tamamen kapsadığı UTC günleri; bugün (bitmemiş) hariç.
+      if (first === null || last === null) { console.log(`${id}: no local 1m candles`); continue }
+      // Only UTC days fully covered by 1m data; today (unfinished) excluded.
       const lastFullDay = tfStart(last + MIN, '1d') - DAY
       let printedAt = 0
       for (let d = days - 1; d >= 0; d--) {
         const day = lastFullDay - d * DAY
-        if (day < first) { console.log(`${id}: ${new Date(day).toISOString().slice(0, 10)} için 1m verisi yok, atlandı`); continue }
+        if (day < first) { console.log(`${id}: no 1m data for ${new Date(day).toISOString().slice(0, 10)}, skipped`); continue }
         const row = await checkDay(db, rest, inst, day, cursor => {
           if (Date.now() - printedAt < 15_000) return
           printedAt = Date.now()
           console.error(`  ${id} ${new Date(day).toISOString().slice(0, 10)}: ${(((day + DAY - cursor) / DAY) * 100).toFixed(0)}%`)
         })
-        if (!row) { console.log(`${id}: ${new Date(day).toISOString().slice(0, 10)} için profil kurulamadı`); continue }
+        if (!row) { console.log(`${id}: could not build a profile for ${new Date(day).toISOString().slice(0, 10)}`); continue }
         rows.push(row)
         console.log(formatRow(row))
       }
     }
     const bad = rows.filter(r => r.diff.poc > MAX_POC_ROWS)
     if (bad.length > 0) {
-      console.log(`\nPOC farkı > ${MAX_POC_ROWS} satır: ${bad.map(r => `${r.symbol} ${new Date(r.day).toISOString().slice(0, 10)} (${r.diff.poc})`).join(', ')}`)
-      console.log('yöntem gözden geçirilmeli')
+      console.log(`\nPOC difference > ${MAX_POC_ROWS} rows: ${bad.map(r => `${r.symbol} ${new Date(r.day).toISOString().slice(0, 10)} (${r.diff.poc})`).join(', ')}`)
+      console.log('the method should be reviewed')
       process.exitCode = 1
     } else {
-      console.log(`\ntüm günlerde POC farkı <= ${MAX_POC_ROWS} satır (${rows.length} sembol-gün)`)
+      console.log(`\nPOC difference <= ${MAX_POC_ROWS} rows on all days (${rows.length} symbol-days)`)
     }
   } finally {
     db.close()

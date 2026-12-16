@@ -15,7 +15,7 @@ import { MUTE_USAGE, UNMUTE_REPLY, alertMessage, alertOutcomeMessage, floodNotic
 import { SendQueue } from './queue.ts'
 import type { SendJob } from './queue.ts'
 
-/** Kullanılan Bot yüzeyi; testlerde gerçek Bot sahte bir transformer ile verilir (ağ yok). */
+/** The Bot surface in use; tests pass a real Bot with a fake transformer (no network). */
 export type BotLike = Pick<Bot, 'api' | 'command' | 'on' | 'catch' | 'start' | 'stop'>
 export type TelegramStatus = 'disabled' | 'unbound' | 'running' | 'error'
 
@@ -30,16 +30,16 @@ interface Deps {
 }
 
 const RESTART_MS = 60_000
-const LATE_MS = 5 * MIN // mum kapanışından bu kadar sonra giden sinyal "gecikmeli" işaretlenir; alarm ise hiç gönderilmez (eski)
-const MUTE_KEY = 'telegramMuteUntil' // ms epoch; yeniden başlatmada korunur
+const LATE_MS = 5 * MIN // a signal sent this long after the candle close is marked "late"; an alert is not sent at all (stale)
+const MUTE_KEY = 'telegramMuteUntil' // ms epoch; preserved across restarts
 const MUTE_DEFAULT_MIN = 60
 const MUTE_MAX_MIN = 1440
 const FLOOD_WINDOW_MS = 30 * MIN
-const FLOOD_MAX = 6 // pencerede bundan fazla sinyal → sonraki 30 dk sessiz
-const ALERT_FLOOD_MAX = 12 // alarmların kendi sayacı: pencerede bundan fazla alarm → sonraki 30 dk yalnızca alarmlar sessiz
-const ALERT_FLOOD_KEY = 'telegramAlertFloodUntil' // ms epoch; yalnızca alarmları sessizleştirir, /ac temizler
+const FLOOD_MAX = 6 // more signals than this in the window → the next 30 min are silent
+const ALERT_FLOOD_MAX = 12 // separate counter for alerts: more alerts than this in the window → only alerts are silent for the next 30 min
+const ALERT_FLOOD_KEY = 'telegramAlertFloodUntil' // ms epoch; silences only alerts, cleared by /unmute
 const SAMPLE_INST: InstrumentInfo = { instId: 'BTC-USDT-SWAP', ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
-/** P2-K8: kayıtlı sinyal yokken /test'in gösterdiği sabit örnek (spec §12.3'teki örnek). */
+/** P2-K8: the fixed sample /test shows when there is no stored signal (the example in spec §12.3). */
 const SAMPLE_SIGNAL: Signal = {
   id: 0, ts: Date.UTC(2026, 0, 1), symbol: SAMPLE_INST.instId, tf: '1h', trigger: 'reaction', direction: 'long',
   entry: 94310, sl: 93880, tp1: 95100, tp2: 96400, score: 72,
@@ -51,13 +51,13 @@ const SAMPLE_SIGNAL: Signal = {
   lastCheckedTs: 0, userAction: null, telegramMsgId: null,
 }
 
-/** Günlüğe yalnızca error_code/description yazılır; ağ hatalarının iletisi istek adresini (token) taşıyabilir. */
+/** Only error_code/description are logged; a network error's message can carry the request URL (token). */
 function describe(err: unknown): string {
   if (err instanceof GrammyError) return `${err.error_code}: ${err.description}`
-  return err instanceof Error ? `ağ/bilinmeyen hata (${err.name})` : 'bilinmeyen hata'
+  return err instanceof Error ? `network/unknown error (${err.name})` : 'unknown error'
 }
 
-/** Spec §12: Telegram bildirimleri. Gizli bilgiler yalnızca kurucuya verilir; saklanmaz, günlüğe yazılmaz. */
+/** Spec §12: Telegram notifications. Secrets are only given to the constructor; they are not stored or logged. */
 export class TelegramNotifier {
   private readonly d: Deps
   private readonly queue: SendQueue
@@ -68,9 +68,9 @@ export class TelegramNotifier {
   private polling: Promise<void> = Promise.resolve()
   private offBus: Array<() => void> = []
   private readonly now: () => number
-  private signalSentAt: number[] = [] // taşma sigortası: başarılı sinyal gönderim zamanları (bellekte)
-  private alertSentAt: number[] = [] // alarmların ayrı sayacı
-  private lastPrice = new Map<string, { price: number; at: number }>() // alarm mesajındaki "Şu an" fiyatı (son ticker)
+  private signalSentAt: number[] = [] // flood guard: times of successful signal sends (in memory)
+  private alertSentAt: number[] = [] // separate counter for alerts
+  private lastPrice = new Map<string, { price: number; at: number }>() // the "Now" price in the alert message (last ticker)
 
   constructor(d: Deps) {
     this.d = d
@@ -81,7 +81,7 @@ export class TelegramNotifier {
 
   get status(): TelegramStatus { return this.current }
 
-  /** Beklemez: long polling arka planda sürer; durum ilk olarak iyimser ayarlanır, 401 gibi hatalarda `error` olur. */
+  /** Does not wait: long polling continues in the background; the status is set optimistically first and becomes `error` on failures such as 401. */
   async start(): Promise<void> {
     if (this.d.token === null || this.bot !== null || this.stopped) return
     if (this.d.chatId !== null) {
@@ -106,7 +106,7 @@ export class TelegramNotifier {
     try {
       await this.bot?.stop()
     } catch (err) {
-      this.log(`[telegram] durdurulurken hata: ${describe(err)}`)
+      this.log(`[telegram] error while stopping: ${describe(err)}`)
     }
     await this.polling
   }
@@ -122,7 +122,7 @@ export class TelegramNotifier {
     this.polling = bot.start({ allowed_updates: ['message', 'callback_query'] }).then(undefined, err => {
       if (this.stopped) return
       this.current = 'error'
-      this.log(`[telegram] bot durdu (${describe(err)}); ${RESTART_MS / 1000} sn sonra yeniden denenecek`)
+      this.log(`[telegram] bot stopped (${describe(err)}); will retry in ${RESTART_MS / 1000} s`)
       this.restartTimer = setTimeout(() => {
         this.restartTimer = null
         if (!this.stopped) this.launch(token)
@@ -131,9 +131,9 @@ export class TelegramNotifier {
   }
 
   /**
-   * grammy ağ/5xx hatalarını kendi içinde yeniden dener (start() yalnızca 401/409'da reddeder), bu yüzden erişilememe
-   * buradan izlenir: getMe/getUpdates ağ ya da 5xx hatası → `error`, sonraki başarılı çağrı → `running`/`unbound`.
-   * Hata ayrıntısı (istek adresi token taşıyabilir) yazılmaz.
+   * grammy retries network/5xx errors internally (start() only rejects on 401/409), so unreachability is tracked
+   * here: a getMe/getUpdates network or 5xx error → `error`, the next successful call → `running`/`unbound`.
+   * The error detail (the request URL can carry the token) is not logged.
    */
   private watch(bot: BotLike): Transformer {
     return async (prev, method, payload, signal) => {
@@ -150,21 +150,21 @@ export class TelegramNotifier {
   }
 
   private reachable(bot: BotLike, ok: boolean): void {
-    if (this.stopped || this.bot !== bot || this.restartTimer !== null) return // eski bot / durdurulmuş / 60 sn yeniden başlatma bekliyor
+    if (this.stopped || this.bot !== bot || this.restartTimer !== null) return // old bot / stopped / waiting for the 60 s restart
     if (!ok && this.current !== 'error') {
       this.current = 'error'
-      this.log('[telegram] Telegram erişilemiyor; bağlantı yeniden deneniyor')
+      this.log('[telegram] Telegram unreachable; retrying the connection')
     } else if (ok && this.current === 'error') {
       this.current = this.d.chatId === null ? 'unbound' : 'running'
     }
   }
 
   private register(bot: BotLike): void {
-    bot.catch(err => this.log(`[telegram] güncelleme işlenemedi: ${describe(err.error)}`))
+    bot.catch(err => this.log(`[telegram] failed to process update: ${describe(err.error)}`))
     bot.command('start', ctx => this.onStart(ctx))
     bot.command('test', ctx => this.onTest(ctx))
-    bot.command('sessiz', ctx => this.onMute(ctx.chat.id, ctx.match))
-    bot.command('ac', ctx => this.onUnmute(ctx.chat.id))
+    bot.command('mute', ctx => this.onMute(ctx.chat.id, ctx.match))
+    bot.command('unmute', ctx => this.onUnmute(ctx.chat.id))
     bot.on('callback_query:data', ctx => this.onCallback(ctx))
   }
 
@@ -176,12 +176,12 @@ export class TelegramNotifier {
     return this.d.chatId !== null && chatId === this.d.chatId
   }
 
-  // --- giden mesajlar ---
+  // --- outgoing messages ---
 
   private async send(job: SendJob): Promise<void> {
     const bot = this.bot
-    if (bot === null) throw new Error('bot yok')
-    // Bırakma hata atmadan dönüşle olur: atılan hata kuyrukta ağ hatası sayılıp sonsuza dek yeniden denenirdi.
+    if (bot === null) throw new Error('no bot')
+    // Dropping is done by returning without throwing: a thrown error would count as a network error in the queue and be retried forever.
     const r = job.resolve ? job.resolve() : { text: job.text, silent: job.silent === true }
     if (r === null) return
     const replyTo = typeof job.replyTo === 'function' ? job.replyTo() : job.replyTo
@@ -193,14 +193,14 @@ export class TelegramNotifier {
       ...(job.buttons?.length ? { reply_markup: keyboard } : {}),
       ...(replyTo !== undefined ? { reply_parameters: { message_id: replyTo, allow_sending_without_reply: true } } : {}),
     })
-    // Gönderim başarılı: kayıt hatası yeniden denemeye (ve mesajın ikilenmesine) yol açmasın.
-    try { job.onSent?.(msg.message_id) } catch (err) { this.log(`[telegram] mesaj kimliği kaydedilemedi: ${describe(err)}`) }
+    // The send succeeded: a recording error must not cause a retry (and a duplicated message).
+    try { job.onSent?.(msg.message_id) } catch (err) { this.log(`[telegram] failed to record the message ID: ${describe(err)}`) }
   }
 
   private onSignal(s: Signal): void {
-    if (!s.sent || this.d.chatId === null) return // bus her adayı yayımlar
+    if (!s.sent || this.d.chatId === null) return // the bus emits every candidate
     const inst = this.instFor(s.symbol)
-    if (inst === null) { this.log(`[telegram] enstrüman bilgisi yok: ${s.symbol}`); return }
+    if (inst === null) { this.log(`[telegram] no instrument info: ${s.symbol}`); return }
     const pos = loadPositionSettings(this.d.db)
     const { text, buttons } = signalMessage(s, { inst, pos })
     this.queue.push({
@@ -214,14 +214,14 @@ export class TelegramNotifier {
   }
 
   /**
-   * Gönderim anında (kuyruk ağ hatasında işi dakikalarca tutabilir): kuyruktayken sonuçlanan (ya da TP1'i gelen) sinyal
-   * gönderilmez; mum kapanışından 5 dk'dan geçse başa gecikme satırı eklenir; sessiz süre ya da taşma sigortası sessiz gönderir.
+   * At send time (the queue can hold a job for minutes on a network error): a signal that resolved (or hit TP1) while queued
+   * is not sent; if more than 5 min have passed since the candle close, a late line is added at the top; a mute period or the flood guard sends silently.
    */
   private resolveSignal(s: Signal, inst: InstrumentInfo, pos: PositionSettings, text: string): { text: string; silent: boolean } | null {
     const cur = getSignal(this.d.db, s.id)
     if (cur === null || cur.state !== 'open' || cur.tp1Hit) {
-      const state = cur === null ? 'kayıt yok' : cur.state === 'open' ? 'tp1' : cur.state
-      this.log(`[telegram] sinyal #${s.id} gönderilmedi: kuyruktayken sonuçlandı (${state})`)
+      const state = cur === null ? 'no record' : cur.state === 'open' ? 'tp1' : cur.state
+      this.log(`[telegram] signal #${s.id} not sent: resolved while queued (${state})`)
       return null
     }
     const now = this.now()
@@ -231,9 +231,9 @@ export class TelegramNotifier {
   }
 
   /**
-   * Taşma sigortası ve /sessiz: gönderimin sessiz olup olmayacağı. Sinyal ve alarm ayrı sayaçlıdır (6 / 12 per 30 dk).
-   * Sinyal taşması ortak sessiz süreyi kurar (alarmları da susturur); alarm taşması yalnızca alarmları susturur,
-   * böylece alarm seli işlem sinyalinin sesini kısmaz. /sessiz ikisini de susturur.
+   * Flood guard and /mute: whether a send is silent. Signals and alerts have separate counters (6 / 12 per 30 min).
+   * A signal flood sets the shared silent period (silencing alerts too); an alert flood silences only alerts,
+   * so a flood of alerts does not mute a trade signal. /mute silences both.
    */
   private floodGuardSilent(kind: 'signal' | 'alert', now: number): boolean {
     const alert = kind === 'alert'
@@ -242,23 +242,23 @@ export class TelegramNotifier {
     else this.signalSentAt = sentAt
     const max = alert ? ALERT_FLOOD_MAX : FLOOD_MAX
     const silentUntil = alert ? Math.max(this.muteUntil(), this.alertFloodUntil()) : this.muteUntil()
-    // Yalnızca sessiz değilken tetiklenir: yeniden deneme ya da sonraki bildirimler ikinci uyarı üretmez; /ac sonrası yeniden kurulur.
+    // Triggers only while not silent: a retry or later notifications do not produce a second warning; re-armed after /unmute.
     if (sentAt.length >= max && now >= silentUntil) {
       kvSet(this.d.db, alert ? ALERT_FLOOD_KEY : MUTE_KEY, now + FLOOD_WINDOW_MS)
       this.queue.push({ priority: 1, chatId: this.d.chatId!, text: floodNotice(kind, max) })
-      this.log(`[telegram] ${alert ? 'alarm' : 'sinyal'} taşması: sonraki 30 dk sessiz`)
+      this.log(`[telegram] ${alert ? 'alert' : 'signal'} flood: silent for the next 30 min`)
     }
     return now < (alert ? Math.max(this.muteUntil(), this.alertFloodUntil()) : this.muteUntil())
   }
 
   /**
-   * Seviye dokunma alarmı. Eski alarm gönderilmez (geri doldurma/uyanma yakalaması Telegram'ı doldurmasın; kayıtlı kalır):
-   * mum kapanışından LATE_MS'den fazla geçmişse hem olay anında hem gönderim anında (kuyrukta beklediyse) bırakılır.
+   * Level touch alert. A stale alert is not sent (so backfill/wake-up catch-up does not flood Telegram; it stays recorded):
+   * if more than LATE_MS has passed since the candle close, it is dropped both at event time and at send time (if it waited in the queue).
    */
   private onAlert(a: LevelAlert): void {
     if (this.d.chatId === null) return
     const inst = this.instFor(a.symbol)
-    if (inst === null) { this.log(`[telegram] enstrüman bilgisi yok: ${a.symbol}`); return }
+    if (inst === null) { this.log(`[telegram] no instrument info: ${a.symbol}`); return }
     const stale = (): boolean => this.now() - (a.ts + MIN) > LATE_MS
     if (stale()) return
     const text = alertMessage(a, { inst })
@@ -266,13 +266,13 @@ export class TelegramNotifier {
       priority: 1, chatId: this.d.chatId, text,
       resolve: () => {
         if (stale()) {
-          this.log(`[telegram] alarm #${a.id} gönderilmedi: kuyrukta bayatladı`)
+          this.log(`[telegram] alert #${a.id} not sent: went stale in the queue`)
           return null
         }
-        // "Şu an" fiyatı gönderim anında okunur; son ticker 1 dk'dan eskiyse (akış kopuk) gösterilmez.
+        // The "Now" price is read at send time; if the last ticker is older than 1 min (feed disconnected) it is not shown.
         const last = this.lastPrice.get(a.symbol)
         const price = last !== undefined && this.now() - last.at <= MIN ? last.price : null
-        // İşlem yok alarmı her zaman sessiz gider; taşma sayacına girmez (ses çıkarmayan mesaj sigortayı tüketmesin).
+        // A no-trade alert always goes silently; it does not enter the flood counter (a message that makes no sound must not consume the guard).
         if (a.plan?.skip) return { text: alertMessage(a, { inst, price }), silent: true }
         return { text: alertMessage(a, { inst, price }), silent: this.floodGuardSilent('alert', this.now()) }
       },
@@ -284,14 +284,14 @@ export class TelegramNotifier {
     })
   }
 
-  /** Plan sonuçlandı: alarm mesajına sessiz yanıt; alarm hiç gönderilmediyse (kimlik yok) yanıt da gitmez. */
+  /** Plan resolved: a silent reply to the alert message; if the alert was never sent (no ID) no reply is sent either. */
   private onAlertResolved(a: LevelAlert): void {
     if (this.d.chatId === null) return
     const text = alertOutcomeMessage(a)
     if (text === null) return
     this.queue.push({
       priority: 2, chatId: this.d.chatId, text, silent: true,
-      // Gönderim anında: alarm mesajı kuyrukta bekliyorsa kimliği o zamana kadar kaydedilmiş olur; hiç gitmediyse yanıt da gitmez.
+      // At send time: if the alert message was waiting in the queue its ID will have been recorded by then; if it never went out, no reply is sent.
       resolve: () => getAlert(this.d.db, a.id)?.telegramMsgId == null ? null : { text, silent: true },
       replyTo: () => getAlert(this.d.db, a.id)?.telegramMsgId ?? undefined,
     })
@@ -302,9 +302,9 @@ export class TelegramNotifier {
     const text = updateMessage(s, u)
     this.queue.push({
       priority: 2, chatId: this.d.chatId, text, silent: true,
-      // Gönderim anında: sinyal mesajı gitmediyse (kuyruktayken sonuçlanıp bırakıldıysa) takip mesajı da gitmez.
+      // At send time: if the signal message did not go out (resolved while queued and dropped), no follow-up is sent.
       resolve: () => getSignal(this.d.db, s.id)?.telegramMsgId == null ? null : { text, silent: true },
-      // Gönderim anında çözülür: sinyal mesajı kuyrukta bekliyorsa kimliği o zamana kadar kaydedilmiş olur.
+      // Resolved at send time: if the signal message was waiting in the queue its ID will have been recorded by then.
       replyTo: () => getSignal(this.d.db, s.id)?.telegramMsgId ?? undefined,
     })
   }
@@ -317,16 +317,16 @@ export class TelegramNotifier {
     return kvGet<number | null>(this.d.db, ALERT_FLOOD_KEY) ?? 0
   }
 
-  // --- gelen komutlar ve düğmeler ---
+  // --- incoming commands and buttons ---
 
   private onStart(ctx: Context): void {
     const chatId = ctx.chat?.id
     if (chatId === undefined) return
-    if (this.d.chatId !== null && !this.ownChat(chatId)) return // bağlıyken başka sohbetler yanıt almaz
+    if (this.d.chatId !== null && !this.ownChat(chatId)) return // while connected, other chats get no reply
     this.queue.push({ priority: 1, chatId, text: startReply(chatId, this.d.chatId !== null) })
   }
 
-  /** /sessiz [dk]: sinyal ve alarmlar bu süre bildirimsiz (disable_notification) gelir; bırakılmaz. */
+  /** /mute [min]: signals and alerts arrive without notification (disable_notification) for this long; they are not dropped. */
   private onMute(chatId: number, arg: string): void {
     if (!this.ownChat(chatId)) return
     const a = arg.trim()
@@ -365,20 +365,20 @@ export class TelegramNotifier {
     const m = /^([tk]):(\d+)$/.exec(q.data ?? '')
     const action = m?.[1] === 't' ? 'taken' : 'skipped'
     const found = m !== null && setUserAction(this.d.db, Number(m[2]), action)
-    // Geç (açılışta bekleyen) basışlarda answerCallbackQuery reddedilir; kayıt zaten yapıldı, günlüğe yazıp sürdür.
+    // For late presses (pending at startup) answerCallbackQuery is rejected; the record is already saved, so log it and continue.
     try {
-      await ctx.answerCallbackQuery(found ? { text: action === 'taken' ? 'Girdin olarak kaydedildi' : 'Geçtin olarak kaydedildi' } : {})
+      await ctx.answerCallbackQuery(found ? { text: action === 'taken' ? 'Recorded as: Took it' : 'Recorded as: Skipped' } : {})
     } catch (err) {
-      this.log(`[telegram] answerCallbackQuery başarısız: ${describe(err)}`)
+      this.log(`[telegram] answerCallbackQuery failed: ${describe(err)}`)
     }
     if (!found) return
     try {
-      const label = action === 'taken' ? '✅ Girdin' : '❌ Geçtin'
+      const label = action === 'taken' ? '✅ Took it' : '❌ Skipped'
       await ctx.api.editMessageReplyMarkup(message.chat.id, message.message_id, {
         reply_markup: new InlineKeyboard().text(label, q.data!),
       })
     } catch (err) {
-      this.log(`[telegram] düğmeler güncellenemedi: ${describe(err)}`)
+      this.log(`[telegram] failed to update the buttons: ${describe(err)}`)
     }
   }
 }

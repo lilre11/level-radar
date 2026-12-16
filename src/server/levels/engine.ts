@@ -13,7 +13,7 @@ import type { NpocLimits } from './npoc.ts'
 export interface LevelSettings {
   sources: Record<LevelFamily, boolean>
   npoc: NpocLimits
-  /** Derin seviyeler (eski ay/yıl uçları, eski ve yıllık nPOC, geçen yıl VA) için fiyata en çok uzaklık, %. */
+  /** Maximum distance from price, %, for deep levels (old month/year extremes, old and yearly nPOC, last year's VA). */
   deep: { maxDistancePct: number }
   confluencePct: number
   atrMult: number
@@ -28,7 +28,7 @@ export const DEFAULT_LEVEL_SETTINGS: LevelSettings = {
 }
 
 const NPOC_KIND = { D: 'NPOC_D', W: 'NPOC_W', M: 'NPOC_M' } as const satisfies Record<string, LevelKind>
-const NPOC_LABEL = { D: 'nPOC-G', W: 'nPOC-H', M: 'nPOC-A' } as const
+const NPOC_LABEL = { D: 'nPOC-D', W: 'nPOC-W', M: 'nPOC-M' } as const
 
 interface Deps {
   db: DatabaseSync
@@ -37,7 +37,7 @@ interface Deps {
   now?: () => number
 }
 
-/** Tüm seviyeleri derler, confluence bölgelerine toplar, 1m mumlarla güncel tutar ve dokunuşları yayınlar. */
+/** Compiles all levels, groups them into confluence zones, keeps them current with 1m candles and publishes touches. */
 export class LevelEngine {
   private readonly db: DatabaseSync
   private readonly bus: Bus
@@ -59,7 +59,7 @@ export class LevelEngine {
     }
   }
 
-  /** Her yakalamadan sonra çağrılır: profiller ve derin seviyeler kurulur, kapalıyken gelen dokunuşlar işlenir. */
+  /** Called after every catch-up: profiles and deep levels are built, touches that arrived while closed are processed. */
   init(): void {
     const limits = this.settings().npoc
     for (const [symbol, tracker] of this.trackers) {
@@ -67,8 +67,8 @@ export class LevelEngine {
       try {
         this.deepFor(symbol).ensure(this.now(), limits)
       } catch (err) {
-        // Derin seviyeler motoru ve sinyalleri bekletmez; sonraki HourlySync turu yeniden dener.
-        console.error(`[derin] ${symbol} derin seviyeler kurulamadı: ${err instanceof Error ? err.message : String(err)}`)
+        // Deep levels do not hold back the engine and signals; the next HourlySync round retries.
+        console.error(`[deep] ${symbol} deep levels could not be built: ${err instanceof Error ? err.message : String(err)}`)
       }
       this.recompute(symbol)
     }
@@ -81,7 +81,7 @@ export class LevelEngine {
       this.bus.on('candle1m:stored', ({ symbol, candle }) => {
         const tracker = this.trackers.get(symbol)
         if (!tracker) return
-        // Gün (dolayısıyla hafta/ay) sınırı: yeni oturumun profilleri hemen kurulsun.
+        // Day (and therefore week/month) boundary: build the new session's profiles right away.
         const end = candle.ts + MIN
         if (tfStart(end, '1d') === end) tracker.ensureProfiles(this.now(), this.settings().npoc)
         this.deepFor(symbol).onCandle(candle.h, candle.l, candle.ts)
@@ -105,17 +105,17 @@ export class LevelEngine {
 
   trackerFor(symbol: string): NpocTracker {
     const t = this.trackers.get(symbol)
-    if (!t) throw new Error(`Bilinmeyen sembol: ${symbol}`)
+    if (!t) throw new Error(`Unknown symbol: ${symbol}`)
     return t
   }
 
   deepFor(symbol: string): DeepTracker {
     const t = this.deeps.get(symbol)
-    if (!t) throw new Error(`Bilinmeyen sembol: ${symbol}`)
+    if (!t) throw new Error(`Unknown symbol: ${symbol}`)
     return t
   }
 
-  /** Derin seviyeleri yeniden kurar/denetler (ör. 1H deposu güncellenince) ve yükü yeniden hesaplar. */
+  /** Rebuilds/checks the deep levels (e.g. when the 1H store is updated) and recomputes the payload. */
   refreshDeep(symbol: string): void {
     this.deepFor(symbol).ensure(this.now(), this.settings().npoc)
     this.recompute(symbol)
@@ -125,7 +125,7 @@ export class LevelEngine {
     return this.payloads.get(symbol) ?? this.compute(symbol)
   }
 
-  /** Kayıtlı ayar varsayılanla birleşir: eski kayıtta olmayan alanlar (ör. deep) varsayılandan gelir. */
+  /** Stored settings merge with the defaults: fields missing from an old record (e.g. deep) come from the defaults. */
   settings(): LevelSettings {
     const saved = kvGet<Partial<LevelSettings>>(this.db, 'levelSettings')
     if (!saved) return DEFAULT_LEVEL_SETTINGS
@@ -147,7 +147,7 @@ export class LevelEngine {
     const lastTs = lastCandleTs(this.db, symbol)
     const price = this.tickerPrice.get(symbol) ?? this.lastClose(symbol)
 
-    // Derin seviyeler nPOC listesiyle birlikte verilir; aile süzgeci composeLevels'ta onları da kapsar.
+    // Deep levels are supplied together with the nPOC list; the family filter in composeLevels covers them too.
     const extra = price !== null ? [...tracker.npocLevels(price, now, s.npoc), ...deep.levelsAt(price, now, s, true)] : []
     const levels = composeLevels({ db: this.db, symbol, tracker, settings: s }, now, extra, now + MIN)
 
@@ -165,7 +165,7 @@ export class LevelEngine {
     if (!mem || mem.ts !== candle.ts) this.touched.set(symbol, (mem = { ts: candle.ts, ids: new Set() }))
 
     const candidates: Level[] = [...this.get(symbol).levels]
-    // Derin uç/Y satırları önce işaretlenir; yükteki derin seviyelerin olayı aşağıdaki döngüden çıkar.
+    // Deep extreme/Y rows are marked first; the events of the deep levels in the payload come from the loop below.
     this.deepFor(symbol).onCandle(candle.h, candle.l, candle.ts)
     for (const p of tracker.onForming(candle.h, candle.l, candle.ts)) {
       candidates.push({

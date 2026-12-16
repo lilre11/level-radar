@@ -1,7 +1,7 @@
 import type { Candle, Tf } from '../../shared/types.ts'
 import { MIN, tfStart, tfEnd } from '../../shared/time.ts'
 
-/** 1m mumları (artan ts) sırayla alıp tf kovalarına birleştirir; yarım kovalar dahildir. */
+/** Takes 1m candles (ascending ts) in order and merges them into tf buckets; partial buckets are included. */
 export class Aggregator {
   readonly out: Candle[] = []
   private cur: Candle | null = null
@@ -39,7 +39,7 @@ export class Aggregator {
     if (takerCoverage !== 1) this.allCovered = false
   }
 
-  /** Son kovayı kapatır ve sonucu döner. */
+  /** Closes the last bucket and returns the result. */
   result(): Candle[] {
     this.finish()
     this.cur = null
@@ -62,7 +62,7 @@ export function aggregate(candles1m: Candle[], tf: Tf): Candle[] {
   return agg.result()
 }
 
-/** Kova, son kapanmış 1m mumuna kadar tamamen doldu mu. */
+/** Whether the bucket is completely filled up to the last closed 1m candle. */
 export function isBucketComplete(start: number, tf: Tf, lastClosed1mTs: number): boolean {
   return tfEnd(start, tf) <= lastClosed1mTs + MIN
 }

@@ -1,6 +1,6 @@
 # Zero-cost setup for the OKX BTC/ETH signal tool: research report (2026-12-03)
 
-**Scope.** The user asked to avoid paid APIs and data sources for now: "sunucuda çalıştırmayalım, diğer opsiyonları araştır" ("let's not run it on a server, research other options"). So this report treats the user's own laptop as the main host. Free cloud tiers appear only for comparison and as a possible later fallback. Labels used below:
+**Scope.** The user asked to avoid paid APIs and data sources for now: "let's not run it on a server, research other options" (translated from Turkish). So this report treats the user's own laptop as the main host. Free cloud tiers appear only for comparison and as a possible later fallback. Labels used below:
 - "(unverified)" means a low-importance claim that nobody checked.
 - "(inference)" means a conclusion that was never tested directly.
 - "(design)" means my own recommendation, with no source.
@@ -283,7 +283,7 @@ This is a **proposal that needs the user's sign-off**. Pin exact versions: sever
 
 ## 5. Open questions for the user
 
-1. **Hosting target.** Does "sunucuda çalıştırmayalım" mean no server at all (laptop or phone only), or no *paid* server?
+1. **Hosting target.** Does "let's not run it on a server" mean no server at all (laptop or phone only), or no *paid* server?
    - If the latter, it is worth testing Railway Free (no card): deploy a test service, curl the Bybit API from it to check the region, and check that GitHub verification lifts the outbound restriction.
 2. **Laptop usage.** Will the laptop stay plugged in at home with the lid-close change applied, or travel with you? If it travels, is there a spare Android phone to host on instead, and which Android version?
 3. **Macro calendar.** Will you create a free read-only OKX API key?

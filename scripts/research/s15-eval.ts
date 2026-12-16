@@ -1,13 +1,13 @@
-﻿// S15 değerlendiricisi: ön kayıtlı H0–H10 kurallarını (docs/research/2026-12-15-s15-on-kayit.md) alarm dosyaları
-// üzerinde uygular. Giriş maliyetleri gerçekçidir: sonraki 1m açılışı, aleyhe 1 tick kayma, taraf başına %0,05 taker
-// ücreti, kesinleşmiş funding (varsa) ve muhafazakâr SL önceliği. Değerlendirme saf fonksiyonlardır; DB'den yalnızca
-// 1m mumlar ve kesinleşmiş funding okunur.
+﻿// S15 evaluator: applies the pre-registered H0–H10 rules (docs/research/2026-12-15-s15-preregistration.md) to the alert
+// files. Entry costs are realistic: next 1m open, 1 tick of adverse slippage, 0.05% taker fee per side, settled funding
+// (if any) and conservative SL priority. The evaluation consists of pure functions; from the DB only 1m candles and
+// settled funding are read.
 //
-// Kullanım:
+// Usage:
 //   node scripts/research/s15-eval.ts [--dir data/research/s15] [--radar-db data/radar.db] [--out data/research/s15/results.json]
 //     [--split 2026-07-16] [--to 2026-12-15T12:45:00Z] [--bootstrap 2000] [--seed 20261215]
-//   --to verilmezse ortak veri sonu + 1 dk kullanılır; ön kayıtlı koşu --to 2026-12-15T12:45:00Z ile 12:44'ü dahil eder.
-//   (isteğe bağlı konumsal argümanlar: değerlendirilecek alarm JSON dosyaları)
+//   If --to is omitted, the common data end + 1 min is used; the pre-registered run includes 12:44 with --to 2026-12-15T12:45:00Z.
+//   (optional positional arguments: the alert JSON files to evaluate)
 import { mkdirSync, readFileSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { DatabaseSync } from 'node:sqlite'
@@ -70,7 +70,7 @@ export interface Metrics {
   bootstrap: BootstrapResult | null
 }
 
-// ---- Saf yardımcılar ----
+// ---- Pure helpers ----
 
 export function makeBars(symbol: string, fromTs: number, rows: ArrayLike<number>[] | { ts: number; o: number; h: number; l: number; c: number }[]): Bars {
   const n = rows.length
@@ -90,7 +90,7 @@ export function makeFunding(rows: { t: number; r: number }[]): FundingSeries {
   return { t, pref }
 }
 
-/** (fromExclusive, toInclusive] aralığındaki kesinleşmiş funding oranları toplamı. */
+/** Sum of the settled funding rates in the (fromExclusive, toInclusive] range. */
 export function fundingSum(f: FundingSeries, fromExclusive: number, toInclusive: number): number {
   const upper = (x: number): number => { let lo = 0, hi = f.t.length; while (lo < hi) { const m = (lo + hi) >> 1; if (f.t[m]! <= x) lo = m + 1; else hi = m } return lo }
   const i = upper(fromExclusive), j = upper(toInclusive)
@@ -105,7 +105,7 @@ const planBase = (a: S15Alert): { dir: 1 | -1; tp: number; sl: number } | null =
 
 const dirOf = (d: PlanDir): 1 | -1 => (d === 'long' ? 1 : -1)
 
-/** Ortak giriş/çıkış simülatörü. entryIdx verilen mumun açılışından girer; seviyeler ham (kayma öncesi) TP/SL'dir. */
+/** Common entry/exit simulator. Enters at the open of the given entryIdx candle; levels are the raw (pre-slippage) TP/SL. */
 export function simulateAdv({
   bars, funding, alert, variant, entryIdx, dir, tp, sl, tick, timeStopBars,
 }: {
@@ -115,7 +115,7 @@ export function simulateAdv({
   if (entryIdx < 0 || entryIdx >= bars.n) return { trade: null, reason: 'entry-no-data' }
   const rawEntry = bars.o[entryIdx]!
   const entryFill = rawEntry + dir * tick
-  // Giriş (kayma sonrası) TP'nin ötesinde ya da SL'de/ötesindeyse işlem atlanır.
+  // If the entry (after slippage) is beyond TP or at/beyond SL, the trade is skipped.
   if (!(dir * (tp - entryFill) > 0)) return { trade: null, reason: 'entry-beyond-tp' }
   if (!(dir * (entryFill - sl) > 0)) return { trade: null, reason: 'entry-beyond-sl' }
   const risk = Math.abs(entryFill - sl)
@@ -152,8 +152,8 @@ export function simulateAdv({
   }
 }
 
-/** Bilgi amaçlı "kapanıştan giriş" (canlı planın giriş anı): H0 seviyeleri, giriş alarm mumunun kapanışından,
- * kayma/ücret/funding ortak maliyet modeliyle; TP/SL sonraki mumlardan taranır. Karar ölçütünde kullanılmaz. */
+/** Informational "entry at the close" (the live plan's entry moment): H0 levels, entry at the close of the alert candle,
+ * with the common slippage/fee/funding cost model; TP/SL are scanned from the following candles. Not used in the decision criteria. */
 export function simulateCloseEntry({ bars, funding, alert, tick }: { bars: Bars; funding: FundingSeries; alert: S15Alert; tick: number }): RuleResult {
   const base = planBase(alert)
   if (!base) return skip('no-plan')
@@ -161,7 +161,7 @@ export function simulateCloseEntry({ bars, funding, alert, tick }: { bars: Bars;
   if (!Number.isInteger(idx) || idx < 0 || idx >= bars.n || bars.ts[idx] !== alert.ts) return skip('alert-outside-bars')
   const { dir, tp, sl } = base
   if (!Number.isFinite(tp) || !Number.isFinite(sl) || !(dir * (tp - sl) > 0)) return skip('bad-levels')
-  const entryTs = bars.ts[idx]! + MIN // alarm mumu kapanışı = giriş anı
+  const entryTs = bars.ts[idx]! + MIN // alert candle close = entry moment
   const entryFill = bars.c[idx]! + dir * tick
   if (!(dir * (tp - entryFill) > 0)) return skip('entry-beyond-tp')
   if (!(dir * (entryFill - sl) > 0)) return skip('entry-beyond-sl')
@@ -211,20 +211,20 @@ function trendAt(trend: { ema20: Float64Array; ema50: Float64Array }, bars: Bars
   return trend.ema20[k]! > trend.ema50[k]! ? 1 : trend.ema20[k]! < trend.ema50[k]! ? -1 : 0
 }
 
-// ---- Ön kayıtlı kurallar (H0–H10) ----
+// ---- Pre-registered rules (H0–H10) ----
 
 export interface EvalData { barsBySymbol: Map<string, Bars>; fundingBySymbol: Map<string, FundingSeries>; ticks?: Record<string, number> }
 const tickOf = (d: EvalData, symbol: string): number => d.ticks?.[symbol] ?? SLIP_TICK_BY_SYMBOL[symbol] ?? SLIP_TICK_BY_SYMBOL['BTC-USDT-SWAP']!
 
-/** H1/H2'nin bölge geçersizleşme stopu. */
+/** Zone invalidation stop of H1/H2. */
 export function invalidationSl(a: S15Alert, tick: number): number {
   const p = a.plan
-  if (!p || p.skip !== null) throw new Error('plan yok')
+  if (!p || p.skip !== null) throw new Error('no plan')
   const buf = Math.max(tick, 0.0005 * p.entry)
   return p.dir === 'long' ? a.zoneLow - buf : a.zoneHigh + buf
 }
 
-/** Tek alarm için H6 dışındaki kuralları hesaplar; H5 çağıran tarafından H0 sonuçlarıyla sonradan uygulanır. */
+/** Computes the rules other than H6 for a single alert; H5 is applied afterwards by the caller using the H0 results. */
 export function evalAlertRules(a: S15Alert, bars: Bars, funding: FundingSeries, tick: number, trend: { ema20: Float64Array; ema50: Float64Array }): Record<Exclude<Variant, 'H5' | 'H6'>, Decision> {
   const out = {} as Record<Exclude<Variant, 'H5' | 'H6'>, Decision>
   const idx = (a.ts - bars.fromTs) / MIN
@@ -256,7 +256,7 @@ export function evalAlertRules(a: S15Alert, bars: Bars, funding: FundingSeries, 
 
   out.H3 = sim('H3', e, base.dir, base.tp, base.sl, 240)
 
-  // H4: 30 mum içinde reddedilme kapanışı; aynı mumda önce ham SL kontrol edilir.
+  // H4: rejection close within 30 candles; within the same candle the raw SL is checked first.
   let h4: RuleResult | null = null
   const lastScan = Math.min(alertIdx + 30, bars.n - 1)
   for (let k = alertIdx + 1; k <= lastScan; k++) {
@@ -270,7 +270,7 @@ export function evalAlertRules(a: S15Alert, bars: Bars, funding: FundingSeries, 
   out.H7 = a.members.some((m) => m.family === 'vwap') ? { kind: 'skip', reason: 'vwap-zone' } : sim('H7', e, base.dir, base.tp, base.sl)
   out.H8 = a.members.some((m) => HTF_KINDS.has(m.kind)) ? sim('H8', e, base.dir, base.tp, base.sl) : { kind: 'skip', reason: 'no-htf-level' }
 
-  // H9: ters yön kontrolü — TP ve SL yer değiştirir, maliyet modeli ortaktır.
+  // H9: reverse-direction control — TP and SL swap places, the cost model is shared.
   out.H9 = sim('H9', e, (-base.dir) as 1 | -1, base.sl, base.tp)
 
   const tr = trendAt(trend, bars, a.ts)
@@ -285,7 +285,7 @@ export function evalAlertRules(a: S15Alert, bars: Bars, funding: FundingSeries, 
   return out
 }
 
-/** H5: H0'da SL ile kapanmış bir alarmın bölgesiyle 24 saat içinde kesişen yeni alarmı atlar. */
+/** H5: skips a new alert whose zone intersects, within 24 hours, the zone of an alert that was closed by SL in H0. */
 export function applyH5(alerts: S15Alert[], h0: Decision[]): Decision[] {
   const stopped: Array<{ low: number; high: number; memberIds: Set<string>; exitTs: number; alertId: number; symbol: string }> = []
   const out: Decision[] = []
@@ -297,7 +297,7 @@ export function applyH5(alerts: S15Alert[], h0: Decision[]): Decision[] {
       stopped.push({ low: a.zoneLow, high: a.zoneHigh, memberIds: new Set(a.members.map((m) => m.id)), exitTs: tr.exitTs, alertId: a.id, symbol: a.symbol })
     }
     const blocked = stopped.some((s) => {
-      const exitCloseTs = s.exitTs + MIN // çıkış mumu kapanışı
+      const exitCloseTs = s.exitTs + MIN // exit candle close
       return s.alertId !== a.id && s.symbol === a.symbol && exitCloseTs <= a.ts && a.ts - exitCloseTs <= 24 * HOUR &&
         ((a.zoneLow <= s.high && s.low <= a.zoneHigh) || a.members.some((m) => s.memberIds.has(m.id)))
     })
@@ -306,7 +306,7 @@ export function applyH5(alerts: S15Alert[], h0: Decision[]): Decision[] {
   return out
 }
 
-// ---- Metrikler ----
+// ---- Metrics ----
 
 export function mulberry32(seed: number): () => number {
   let a = seed >>> 0
@@ -319,7 +319,7 @@ export function mulberry32(seed: number): () => number {
   }
 }
 
-/** İşlem günü (UTC) kümeli bootstrap; her yeniden örneklemede günler yerine, oran = toplam netR / toplam işlem. */
+/** Trade-day (UTC) clustered bootstrap; each resample draws days instead of trades, ratio = total netR / total trades. */
 export function bootstrapDayMean(closed: Trade[], B: number, seed: number): BootstrapResult {
   const byDay = new Map<number, number[]>()
   for (const t of closed) {
@@ -345,7 +345,7 @@ export function bootstrapDayMean(closed: Trade[], B: number, seed: number): Boot
   return { B, seed, lower: means[lo]!, upper: means[hi]! }
 }
 
-/** Bir pencere için metrikler. decisions: files/alerts ile aynı sırada, tüm semboller; ts alanı alarm ts'sidir. */
+/** Metrics for one window. decisions: in the same order as files/alerts, all symbols; the ts field is the alert's ts. */
 export function computeMetrics(decisions: Array<{ ts: number; decision: Decision }>, fromTs: number, toTs: number, B: number, seed: number): Metrics {
   const inWin = decisions.filter((x) => x.ts >= fromTs && x.ts < toTs)
   const closed: Trade[] = []
@@ -379,16 +379,16 @@ export function computeMetrics(decisions: Array<{ ts: number; decision: Decision
   }
 }
 
-// ---- Tüm veri kümesini değerlendirme ----
+// ---- Evaluating the whole dataset ----
 
 export interface Evaluated { decisionsByVariant: Record<Variant, Decision[]>; alertKeys: Array<{ symbol: string; ts: number }> }
 
-/** Alarmları sembol sırasıyla düzleştirir; her varyant için kararları (alerts ile aynı sırada) döndürür. */
+/** Flattens the alerts in symbol order; returns the decisions for each variant (in the same order as alerts). */
 export function evaluateAll(files: S15AlertFile[], data: EvalData): Evaluated {
   const flat: Array<{ file: S15AlertFile; a: S15Alert }> = []
   for (const file of files) for (const a of file.alerts) flat.push({ file, a })
   const decisionsByVariant = Object.fromEntries(VARIANTS.map((v) => [v, new Array<Decision>(flat.length)])) as Record<Variant, Decision[]>
-  // Sembol içi kurallar (H0–H4, H7–H10, H5).
+  // Within-symbol rules (H0–H4, H7–H10, H5).
   const bySymbol = new Map<string, number[]>()
   for (let i = 0; i < flat.length; i++) {
     const idxs = bySymbol.get(flat[i]!.a.symbol)
@@ -397,7 +397,7 @@ export function evaluateAll(files: S15AlertFile[], data: EvalData): Evaluated {
   for (const [symbol, idxs] of bySymbol) {
     const bars = data.barsBySymbol.get(symbol)
     const funding = data.fundingBySymbol.get(symbol)
-    if (!bars || !funding) throw new Error(`sembol verisi yok: ${symbol}`)
+    if (!bars || !funding) throw new Error(`no data for symbol: ${symbol}`)
     const tick = tickOf(data, symbol)
     const trend = hourlyTrend(bars)
     const h0: Decision[] = []
@@ -410,7 +410,7 @@ export function evaluateAll(files: S15AlertFile[], data: EvalData): Evaluated {
     const h5 = applyH5(alerts, h0)
     idxs.forEach((i, k) => { decisionsByVariant.H5[i] = h5[k]! })
   }
-  // H6: iki sembol birlikte tek pozisyon; sıra ts, BTC→ETH, alarm id.
+  // H6: both symbols share a single position; order is ts, BTC→ETH, alert id.
   const order = flat.map((x, i) => ({ i, a: x.a, symRank: x.a.symbol === 'BTC-USDT-SWAP' ? 0 : 1 }))
     .sort((x, y) => x.a.ts - y.a.ts || x.symRank - y.symRank || x.a.id - y.a.id || x.i - y.i)
   let busyUntil = -Infinity
@@ -430,7 +430,7 @@ export function evaluateAll(files: S15AlertFile[], data: EvalData): Evaluated {
   }
 }
 
-// ---- DB yükleme + CLI ----
+// ---- DB loading + CLI ----
 
 export interface LoadOptions { radarDb: string; evalFrom: number; evalTo: number; symbols: string[] }
 
@@ -445,9 +445,9 @@ export function loadEvalData(o: LoadOptions): EvalData {
       const rows: number[][] = []
       for (const r of st.iterate(symbol, o.evalFrom, o.evalTo) as unknown as Iterable<number[]>) rows.push(r)
       const expect = (o.evalTo - o.evalFrom) / MIN
-      if (rows.length !== expect) throw new Error(`${symbol}: 1m mum sayısı ${rows.length}, beklenen ${expect} (${new Date(o.evalFrom).toISOString()} → ${new Date(o.evalTo).toISOString()})`)
+      if (rows.length !== expect) throw new Error(`${symbol}: 1m candle count ${rows.length}, expected ${expect} (${new Date(o.evalFrom).toISOString()} → ${new Date(o.evalTo).toISOString()})`)
       const bars = makeBars(symbol, o.evalFrom, rows)
-      for (let i = 0; i < bars.n; i++) if (bars.ts[i] !== o.evalFrom + i * MIN) throw new Error(`${symbol}: 1m seri kesintili (i=${i}, ts=${bars.ts[i]})`)
+      for (let i = 0; i < bars.n; i++) if (bars.ts[i] !== o.evalFrom + i * MIN) throw new Error(`${symbol}: 1m series is interrupted (i=${i}, ts=${bars.ts[i]})`)
       barsBySymbol.set(symbol, bars)
 
       const fr = db.prepare(`SELECT funding_time AS t, rate AS r FROM funding WHERE symbol = ? AND kind = 'settled' AND funding_time > ? AND funding_time <= ? ORDER BY funding_time`)
@@ -456,7 +456,7 @@ export function loadEvalData(o: LoadOptions): EvalData {
       for (const r of fr.iterate(symbol, o.evalFrom, o.evalTo) as unknown as Iterable<[number, number]>) frows.push({ t: r[0], r: Number(r[1]) })
       fundingBySymbol.set(symbol, makeFunding(frows))
       if (o.symbols.indexOf(symbol) === 0) {
-        if (fundingBySymbol.get(symbol)!.t.length === 0) console.warn(`${symbol}: kesinleşmiş funding yok — funding 0 alınır (bilinen veri sınırı)`)
+        if (fundingBySymbol.get(symbol)!.t.length === 0) console.warn(`${symbol}: no settled funding — funding is taken as 0 (known data limit)`)
       }
     }
     return { barsBySymbol, fundingBySymbol }
@@ -508,7 +508,7 @@ export function evaluate(opts: EvalOptions): { results: Record<Variant, VariantR
     for (const s of symbolSet) bySymbol[s] = metricsFor(v, new Set([s]))
     results[v] = { windows: metricsFor(v), bySymbol }
   }
-  // Bilgi amaçlı kapanıştan giriş (H0 seviyeleri); aday değildir.
+  // Informational entry at the close (H0 levels); not a candidate.
   const closeArr: Array<{ ts: number; symbol: string; decision: Decision }> = []
   for (const file of files) for (const a of file.alerts) {
     const bars = data.barsBySymbol.get(a.symbol)!, funding = data.fundingBySymbol.get(a.symbol)!
@@ -550,36 +550,36 @@ function main(): void {
   const positional = args.filter((a, i) => !a.startsWith('--') && (i === 0 || !args[i - 1]!.startsWith('--')))
   const paths = positional.length > 0 ? positional : ['BTC-USDT-SWAP', 'ETH-USDT-SWAP'].map((s) => join(dir, `alerts-${s}.json`))
   const files = paths.map((p) => JSON.parse(readFileSync(p, 'utf8')) as S15AlertFile)
-  if (files.length === 0) throw new Error('alarm dosyası yok')
+  if (files.length === 0) throw new Error('no alert files')
   const evalFrom = Math.min(...files.map((f) => f.from))
   const lastTs = Math.min(...files.map((f) => f.actualLastTs ?? NaN))
-  if (!Number.isFinite(lastTs)) throw new Error('alarm dosyasında actualLastTs yok')
+  if (!Number.isFinite(lastTs)) throw new Error('actualLastTs is missing in the alert file')
   const toArg = argOf(args, '--to')
   const evalTo = toArg === undefined ? lastTs + MIN : Date.parse(toArg)
-  if (!Number.isFinite(evalTo)) throw new Error(`--to: geçersiz zaman ${toArg}`)
-  if (evalTo > lastTs + MIN) throw new Error(`--to, yüklenmiş verinin sonunu aşıyor (${new Date(evalTo).toISOString()} > ${new Date(lastTs + MIN).toISOString()})`)
-  if (!Number.isInteger((evalTo - evalFrom) / MIN)) throw new Error('değerlendirme sınırları dakika hizalı olmalı')
-  if (files.some((f) => f.from !== evalFrom)) throw new Error('alarm dosyalarının from değerleri farklı; aynı besleme başı gerekli')
+  if (!Number.isFinite(evalTo)) throw new Error(`--to: invalid time ${toArg}`)
+  if (evalTo > lastTs + MIN) throw new Error(`--to exceeds the end of the loaded data (${new Date(evalTo).toISOString()} > ${new Date(lastTs + MIN).toISOString()})`)
+  if (!Number.isInteger((evalTo - evalFrom) / MIN)) throw new Error('evaluation bounds must be minute-aligned')
+  if (files.some((f) => f.from !== evalFrom)) throw new Error('the from values of the alert files differ; the same feed start is required')
   for (const f of files) for (const a of f.alerts) {
-    if (!(a.ts >= f.alertsFrom && a.ts <= (f.actualLastTs ?? -Infinity))) throw new Error(`${f.symbol}: alarm ts'si alarm penceresi dışında (${a.ts})`)
+    if (!(a.ts >= f.alertsFrom && a.ts <= (f.actualLastTs ?? -Infinity))) throw new Error(`${f.symbol}: the alert ts is outside the alert window (${a.ts})`)
   }
   const symbols = [...new Set(files.map((f) => f.symbol))]
   const data = loadEvalData({ radarDb, evalFrom, evalTo, symbols })
   const { results, meta, closeEntry } = evaluate({ files, data, splitTs, evalFrom, evalTo, bootstrapB: B, bootstrapSeed: seed })
   mkdirSync(dirname(outPath), { recursive: true })
   writeFileSync(outPath, JSON.stringify({
-    generatedAt: new Date().toISOString(), prereg: 'docs/research/2026-12-15-s15-on-kayit.md',
+    generatedAt: new Date().toISOString(), prereg: 'docs/research/2026-12-15-s15-preregistration.md',
     meta, results, closeEntry, windows: { dev: [evalFrom, splitTs], holdout: [splitTs, evalTo], all: [evalFrom, evalTo] },
   }, null, 2))
-  console.log(`değerlendirme: ${files.map((f) => f.symbol).join(', ')} | geliştirme < ${isoDay(splitTs)} | doğrulama ≥ ${isoDay(splitTs)} | ${isoDay(evalFrom)} → ${new Date(evalTo).toISOString().slice(0, 16)} | ${outPath}`)
-  console.log('varyant | pencere | n | açık | atlanan | isabet | ortNetR | toplam | medyan | brüt | ücret | fund | maxDD | CI95 alt/üst')
+  console.log(`evaluation: ${files.map((f) => f.symbol).join(', ')} | development < ${isoDay(splitTs)} | validation ≥ ${isoDay(splitTs)} | ${isoDay(evalFrom)} → ${new Date(evalTo).toISOString().slice(0, 16)} | ${outPath}`)
+  console.log('variant | window | n | open | skipped | hit rate | avgNetR | total | median | gross | fee | fund | maxDD | CI95 low/high')
   for (const v of VARIANTS) {
     for (const w of ['dev', 'holdout', 'all'] as const) {
       const m = results[v].windows[w]
       console.log([v, w, m.resolved, m.open, m.skipped, m.winRate === null ? '-' : (m.winRate * 100).toFixed(1) + '%', fmt(m.avgNetR), fmt(m.sumNetR, 2), fmt(m.medianNetR), fmt(m.avgGrossR), fmt(m.avgFeeR), fmt(m.avgFundingR), fmt(m.maxDrawdownR, 2), m.bootstrap ? `${fmt(m.bootstrap.lower)}/${fmt(m.bootstrap.upper)}` : '-'].join(' | '))
     }
   }
-  console.log(`adaylar (doğrulama: n≥100, ortNetR>0, CI alt>0): ${((meta as { candidates: string[] }).candidates).join(', ') || 'yok'}`)
+  console.log(`candidates (validation: n≥100, avgNetR>0, CI low>0): ${((meta as { candidates: string[] }).candidates).join(', ') || 'none'}`)
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

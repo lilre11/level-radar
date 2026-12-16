@@ -20,14 +20,14 @@ const inst = { instId: SYM, ctVal: 0.01, tickSz: 0.1, lotSz: 1 }
 function deps(db: ReturnType<typeof openDb>, settings = DEFAULT_LEVEL_SETTINGS) {
   return { db, symbol: SYM, inst, tracker: new NpocTracker(db, inst), deep: new DeepTracker(db, inst), settings }
 }
-/** Seyrek tek mumlar: ts → kısmi alanlar. */
+/** Sparse single candles: ts → partial fields. */
 function put(db: ReturnType<typeof openDb>, rows: Array<[number, Partial<Candle>]>): void {
   for (const [ts, p] of rows) upsertCandles(db, SYM, makeCandles(ts, 1, () => p))
 }
 const price = (levels: Array<{ id: string; price: number }>, id: string) => levels.find(l => l.id === id)?.price
 
-describe('snapshotAt: lookahead yok', () => {
-  it('gün sınırı: 23:45 mumu için PDH = bir önceki günün yükseği', () => {
+describe('snapshotAt: no lookahead', () => {
+  it('day boundary: for the 23:45 candle PDH = the previous day\'s high', () => {
     const db = openDb(':memory:')
     const d1 = Date.UTC(2026, 11, 1)
     const d2 = d1 + DAY
@@ -38,21 +38,21 @@ describe('snapshotAt: lookahead yok', () => {
     expect(s.levels.some(l => l.kind === 'PDH' && l.price === 130)).toBe(false)
   })
 
-  it('pazartesi 00:00 sınırı: PWH = önceki haftanın yükseği', () => {
+  it('Monday 00:00 boundary: PWH = the previous week\'s high', () => {
     const db = openDb(':memory:')
-    const w0 = Date.UTC(2026, 10, 23) // pazartesi
+    const w0 = Date.UTC(2026, 10, 23) // Monday
     const w1 = w0 + 7 * DAY
-    const openTs = w1 + 7 * DAY - 15 * MIN // pazar 23:45
+    const openTs = w1 + 7 * DAY - 15 * MIN // Sunday 23:45
     put(db, [[w0 + 2 * DAY, { h: 120 }], [w1 + 2 * DAY, { h: 140 }], [openTs, {}], [openTs + 5 * MIN, { h: 170 }]])
     const s = snapshotAt(deps(db), openTs, openTs + 15 * MIN)
     expect(price(s.levels, `PWH:${w0}`)).toBe(120)
     expect(s.levels.some(l => l.kind === 'PWH' && l.price !== 120)).toBe(false)
   })
 
-  it('ayın 1’i 00:00 sınırı: PMH = önceki ayın yükseği', () => {
+  it('1st of the month 00:00 boundary: PMH = the previous month\'s high', () => {
     const db = openDb(':memory:')
     const oct = Date.UTC(2026, 9, 1)
-    const openTs = Date.UTC(2026, 11, 1) - 15 * MIN // 30 Kasım 23:45
+    const openTs = Date.UTC(2026, 11, 1) - 15 * MIN // 30 Nov 23:45
     put(db, [[oct + 14 * DAY, { h: 150 }], [Date.UTC(2026, 10, 10), { h: 140 }], [openTs, {}], [openTs + 5 * MIN, { h: 160 }]])
     const s = snapshotAt(deps(db), openTs, openTs + 15 * MIN)
     expect(price(s.levels, `PMH:${oct}`)).toBe(150)
@@ -68,27 +68,27 @@ describe('snapshotAt: nPOC', () => {
     const db = openDb(':memory:')
     upsertCandles(db, SYM, makeCandles(d1, 1440))
     upsertCandles(db, SYM, makeCandles(d1 + DAY, 1440))
-    // gün 3: 101'de; 10:05 mumu gün-1 POC'una (100.05) değer
+    // day 3: at 101; the 10:05 candle touches the day-1 POC (100.05)
     upsertCandles(db, SYM, makeCandles(d3, 700, i => ({ o: 101, h: 101, l: 101, c: 101, ...(i === 605 ? { l: 99 } : {}) })))
     const d = deps(db)
     d.tracker.ensureProfiles(d3 + 700 * MIN, DEFAULT_LEVEL_SETTINGS.npoc)
     return { db, d }
   }
 
-  it('tetik mumunun içinde dokunulan nPOC açılışta hâlâ dokunulmamış sayılır', () => {
+  it('an nPOC touched within the trigger candle still counts as untouched at the open', () => {
     const { d } = seed()
     const s = snapshotAt(d, openTs, openTs + 15 * MIN)
     expect(s.levels.some(l => l.id === `NPOC_D:${d1}`)).toBe(true)
   })
 
-  it('tetik mumundan sonra açılan mum için o nPOC yoktur', () => {
+  it('for a candle opening after the trigger candle that nPOC no longer exists', () => {
     const { d } = seed()
     const s = snapshotAt(d, openTs + 15 * MIN, openTs + 30 * MIN)
     expect(s.levels.some(l => l.id === `NPOC_D:${d1}`)).toBe(false)
   })
 })
 
-describe('snapshotAt: VWAP, bölgeler, ayarlar', () => {
+describe('snapshotAt: VWAP, zones, settings', () => {
   const d3 = Date.UTC(2026, 11, 3)
   const openTs = d3 + 10 * 60 * MIN
   const closeTs = openTs + 15 * MIN
@@ -97,31 +97,31 @@ describe('snapshotAt: VWAP, bölgeler, ayarlar', () => {
     upsertCandles(db, SYM, makeCandles(d3, 700, i => ({
       o: 100, h: 100 + (i % 7), l: 99, c: 100 + (i % 3), volCoin: 1 + (i % 5),
     })))
-    // kapanış dakikasında (dahil olmamalı) aşırı hacim
+    // extreme volume in the closing minute (must not be included)
     upsertCandles(db, SYM, makeCandles(closeTs, 1, () => ({ h: 500, l: 500, c: 500, volCoin: 1000 })))
     return db
   }
 
-  it('VWAP_D = gün başından closeTs’ye (closeTs hariç), id çapayla', () => {
+  it('VWAP_D = from the start of the day to closeTs (closeTs excluded), anchored id', () => {
     const db = seed()
     const s = snapshotAt(deps(db), openTs, closeTs)
     const expected = vwap(db.prepare(
       'SELECT ts, o, h, l, c, vol_coin AS volCoin FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ?',
     ).all(SYM, d3, closeTs) as unknown as Candle[])!
     expect(price(s.levels, `VWAP_D:${d3}`)).toBeCloseTo(expected, 9)
-    expect(s.levels.some(l => l.id === `VWAP_W:${Date.UTC(2026, 11, 3) - 3 * DAY}`)).toBe(true) // Pzt 30 Kasım
+    expect(s.levels.some(l => l.id === `VWAP_W:${Date.UTC(2026, 11, 3) - 3 * DAY}`)).toBe(true) // Mon 30 Nov
   })
 
-  it('staticZones VWAP üyesi içermez, zones içerir', () => {
+  it('staticZones contains no VWAP member, zones does', () => {
     const db = openDb(':memory:')
-    upsertCandles(db, SYM, makeCandles(d3, 700)) // her şey 100: DO ≈ VWAP
+    upsertCandles(db, SYM, makeCandles(d3, 700)) // everything is 100: DO ≈ VWAP
     const s = snapshotAt(deps(db), openTs, closeTs)
     expect(s.zones.some(z => z.members.some(m => m.family === 'vwap'))).toBe(true)
     expect(s.staticZones.length).toBeGreaterThan(0)
     expect(s.staticZones.every(z => z.members.every(m => m.family !== 'vwap'))).toBe(true)
   })
 
-  it('kaynak anahtarı ve manuel seviye uygulanır', () => {
+  it('the source switch and the manual level are applied', () => {
     const db = seed()
     const id = addManualLevel(db, SYM, 101, 'm')
     const off = { ...DEFAULT_LEVEL_SETTINGS, sources: { ...DEFAULT_LEVEL_SETTINGS.sources, vwap: false } }
@@ -130,22 +130,22 @@ describe('snapshotAt: VWAP, bölgeler, ayarlar', () => {
     expect(s.levels.some(l => l.id === `MANUAL:${id}`)).toBe(true)
   })
 
-  it('tol1h: açılış fiyatına göre, ATR yoksa pct·fiyat', () => {
+  it('tol1h: based on the open price, pct·price if there is no ATR', () => {
     const db = openDb(':memory:')
     upsertCandles(db, SYM, makeCandles(d3, 700, () => ({ o: 200, h: 200, l: 200, c: 200 })))
     const s = snapshotAt(deps(db), openTs, closeTs)
     expect(s.tol1h).toBeCloseTo(0.0015 * 200, 9)
   })
 
-  it('açılışta mum yoksa boş sonuç', () => {
+  it('an empty result if there is no candle at the open', () => {
     const db = openDb(':memory:')
     const s = snapshotAt(deps(db), openTs, closeTs)
     expect(s).toEqual({ levels: [], zones: [], staticZones: [], tol1h: 0 })
   })
 })
 
-describe('snapshotAt: derin seviyeler', () => {
-  it('tetik mumunun içinde (stored yoluyla) dokunulan derin seviye açılışta vardır; önceden dokunulan görünmez', () => {
+describe('snapshotAt: deep levels', () => {
+  it('a deep level touched within the trigger candle (via stored) exists at the open; one touched earlier is not visible', () => {
     const db = openDb(':memory:')
     const { asOf } = seedDeep(db, SYM)
     const bus = new Bus()
@@ -155,7 +155,7 @@ describe('snapshotAt: derin seviyeler', () => {
     const engine = new LevelEngine({ db, bus, instruments: [inst], now: () => now })
     engine.init()
     engine.start()
-    // Canlı yol: 1m mumları kaydedilir ve candle1m:stored yayınlanır; 51.400 fitili Ekim dibini (51.500) keser.
+    // Live path: 1m candles are stored and candle1m:stored is emitted; the 51,400 wick cuts the October low (51,500).
     for (const c of makeCandles(asOf, 45, i => (asOf + i * MIN === touchTs
       ? { o: 55000, h: 55000, l: 51400, c: 55000 } : { o: 55000, h: 55000, l: 55000, c: 55000 }))) {
       upsertCandles(db, SYM, [c])
@@ -177,7 +177,7 @@ describe('snapshotAt: derin seviyeler', () => {
   })
 })
 
-describe('snapshotAt: levelShift (kontrol denemesi)', () => {
+describe('snapshotAt: levelShift (control run)', () => {
   const d3 = Date.UTC(2026, 11, 3)
   const openTs = d3 + 10 * 60 * MIN
   const closeTs = openTs + 15 * MIN
@@ -189,12 +189,12 @@ describe('snapshotAt: levelShift (kontrol denemesi)', () => {
     return db
   }
 
-  it('0 ve verilmemiş: aynı sonuç; f: her seviyenin fiyatı (1 + f) ile çarpılır, kimlikler ve aileler aynı kalır', () => {
+  it('0 and omitted: same result; f: every level\'s price is multiplied by (1 + f), IDs and families stay the same', () => {
     const db = seed()
     const plain = snapshotAt(deps(db), openTs, closeTs)
     expect(snapshotAt({ ...deps(db), levelShift: 0 }, openTs, closeTs)).toEqual(plain)
     expect(plain.levels.length).toBeGreaterThan(5)
-    expect(new Set(plain.levels.map(l => l.family)).size).toBeGreaterThan(2) // günlük/haftalık/vwap/manuel...
+    expect(new Set(plain.levels.map(l => l.family)).size).toBeGreaterThan(2) // daily/weekly/vwap/manual...
     const up = snapshotAt({ ...deps(db), levelShift: 0.02 }, openTs, closeTs)
     expect(up.levels.map(l => l.id)).toEqual(plain.levels.map(l => l.id))
     for (const [i, l] of plain.levels.entries()) expect(up.levels[i]!.price).toBeCloseTo(l.price * 1.02, 9)
@@ -202,7 +202,7 @@ describe('snapshotAt: levelShift (kontrol denemesi)', () => {
     for (const [i, l] of plain.levels.entries()) expect(down.levels[i]!.price).toBeCloseTo(l.price * 0.95, 9)
   })
 
-  it('bölgeler kaymış seviyelerden kurulur; tol1h açılışa göre, kaymaz', () => {
+  it('zones are built from the shifted levels; tol1h is based on the open and does not shift', () => {
     const db = seed()
     const plain = snapshotAt(deps(db), openTs, closeTs)
     const up = snapshotAt({ ...deps(db), levelShift: 0.02 }, openTs, closeTs)

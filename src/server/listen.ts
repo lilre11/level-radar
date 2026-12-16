@@ -7,12 +7,12 @@ export const LOOPBACK = '127.0.0.1'
 const RETRY_START_MS = 5_000
 const RETRY_MAX_MS = 60_000
 
-/** Döngü adresinin eş adları: bunlar için ikinci dinleyici açılmaz. */
+/** Aliases of the loopback address: no second listener is opened for them. */
 export const isLoopback = (host: string) => ['127.0.0.1', 'localhost', '::1', '[::1]'].includes(host.toLowerCase())
 
 export const hostUrl = (host: string, port: number) => `http://${host.includes(':') ? `[${host}]` : host}:${port}`
 
-/** Tek deneme: dinlemeye başlayınca çözülür; hata olursa (ör. EADDRINUSE, EADDRNOTAVAIL) reddeder. */
+/** Single attempt: resolves once listening starts; rejects on error (e.g. EADDRINUSE, EADDRNOTAVAIL). */
 export function listenOnce(server: Server, host: string, port: number): Promise<void> {
   return new Promise((resolve, reject) => {
     const onError = (err: Error) => { server.off('listening', onListening); reject(err) }
@@ -23,10 +23,10 @@ export function listenOnce(server: Server, host: string, port: number): Promise<
   })
 }
 
-/** 127.0.0.1 dinlenemediğinde konsola yazılacak Türkçe açıklama. */
+/** Explanation printed to the console when 127.0.0.1 cannot be listened on. */
 export function loopbackErrorText(err: unknown, port: number): string {
-  if ((err as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE') return `Port ${port} kullanımda: Seviye Radar zaten çalışıyor olabilir`
-  return `${hostUrl(LOOPBACK, port)} dinlenemedi: ${err instanceof Error ? err.message : String(err)}`
+  if ((err as NodeJS.ErrnoException | null)?.code === 'EADDRINUSE') return `Port ${port} is in use: Level Radar may already be running`
+  return `Cannot listen on ${hostUrl(LOOPBACK, port)}: ${err instanceof Error ? err.message : String(err)}`
 }
 
 export interface ServeOptions {
@@ -40,15 +40,15 @@ export interface ServeOptions {
 }
 
 export interface Servers {
-  /** 127.0.0.1'in dinlediği port (port 0 verildiyse atanan). */
+  /** The port 127.0.0.1 listens on (the assigned one if port 0 was given). */
   port: number
   close: () => Promise<void>
 }
 
 /**
- * Her zaman 127.0.0.1:port'ta dinler; olmazsa reddeder (çağıran başka bir şey açmadan çıkar).
- * host döngü değilse (ör. Tailscale adresi) aynı portta ikinci bir sunucu açar; dinlenemezse 5 sn → 60 sn beklemeyle
- * yeniden dener, uygulama bu sırada 127.0.0.1'de çalışır. Adresler yalnızca dinleme başarılı olunca yazılır.
+ * Always listens on 127.0.0.1:port; rejects if that fails (the caller exits without opening anything else).
+ * If host is not loopback (e.g. a Tailscale address) it opens a second server on the same port; if that cannot listen it
+ * retries with a 5 s → 60 s backoff, and the app runs on 127.0.0.1 meanwhile. Addresses are logged only once listening succeeds.
  */
 export async function startServers(o: ServeOptions): Promise<Servers> {
   const log = o.log ?? console.log
@@ -60,8 +60,8 @@ export async function startServers(o: ServeOptions): Promise<Servers> {
   await listenOnce(loopback, LOOPBACK, o.port)
   const port = (loopback.address() as AddressInfo).port
   const loopUrl = hostUrl(LOOPBACK, port)
-  loopback.on('error', err => error(`[sunucu] ${loopUrl} hatası`, err))
-  log(`Seviye Radar: ${loopUrl}`)
+  loopback.on('error', err => error(`[server] ${loopUrl} error`, err))
+  log(`Level Radar: ${loopUrl}`)
 
   const servers = [loopback]
   let timer: ReturnType<typeof setTimeout> | null = null
@@ -75,12 +75,12 @@ export async function startServers(o: ServeOptions): Promise<Servers> {
       timer = null
       listenOnce(extra, o.host, port).then(() => {
         if (closed) { extra.close(); return }
-        extra.on('error', err => error(`[sunucu] ${url} hatası`, err))
-        log(`Seviye Radar: ${url}`)
+        extra.on('error', err => error(`[server] ${url} error`, err))
+        log(`Level Radar: ${url}`)
       }, (err: NodeJS.ErrnoException) => {
         if (closed) return
-        const why = err.code === 'EADDRNOTAVAIL' ? 'adres bu bilgisayarda yok, Tailscale kapalı olabilir' : (err.code ?? err.message)
-        error(`[sunucu] ${url} dinlenemedi (${why}); ${wait / 1000} sn sonra yeniden denenecek. Arayüz ${loopUrl} adresinde açık.`)
+        const why = err.code === 'EADDRNOTAVAIL' ? 'address is not on this computer, Tailscale may be off' : (err.code ?? err.message)
+        error(`[server] cannot listen on ${url} (${why}); retrying in ${wait / 1000} s. The UI is available at ${loopUrl}.`)
         timer = setT(attempt, wait)
         wait = Math.min(wait * 2, RETRY_MAX_MS)
       })

@@ -2,10 +2,10 @@ import type { Level, LevelFamily, LevelKind, Ohlc } from '../../shared/types.ts'
 import { DAY, MIN, tfStart } from '../../shared/time.ts'
 
 type Q = (from: number, to: number) => Ohlc | null
-/** [from, to) aralığındaki ilk 1m mumun açılışı; veri yoksa null (q(from, to)?.o ile aynı değer). */
+/** Open of the first 1m candle in [from, to); null if there is no data (same value as q(from, to)?.o). */
 type QOpen = (from: number, to: number) => number | null
 
-/** Önceki gün/hafta/ay yüksek-düşükleri, dönem açılışları, Pazartesi aralığı ve yıl açılışı. */
+/** Previous day/week/month highs and lows, period opens, the Monday range and the year open. */
 export function computeStaticLevels(symbol: string, now: number, q: Q, qOpen: QOpen = (f, t) => q(f, t)?.o ?? null): Level[] {
   const out: Level[] = []
   const add = (kind: LevelKind, family: LevelFamily, label: string, start: number, price: number | null | undefined): void => {
@@ -31,8 +31,8 @@ export function computeStaticLevels(symbol: string, now: number, q: Q, qOpen: QO
   add('WO', 'weekly', 'WO', weekStart, qOpen(weekStart, now + MIN))
   if (now >= weekStart + DAY) {
     const mon = q(weekStart, weekStart + DAY)
-    add('MONH', 'weekly', 'Pzt Y', weekStart, mon?.h)
-    add('MONL', 'weekly', 'Pzt D', weekStart, mon?.l)
+    add('MONH', 'weekly', 'Mon H', weekStart, mon?.h)
+    add('MONL', 'weekly', 'Mon L', weekStart, mon?.l)
   }
 
   const pm = q(prevMonthStart, monthStart)

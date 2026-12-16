@@ -1,4 +1,4 @@
-/** Sürekli dolan kova: `windowMs` içinde `capacity` jeton. */
+/** Continuously refilling bucket: `capacity` tokens within `windowMs`. */
 export class TokenBucket {
   private tokens: number
   private last: number

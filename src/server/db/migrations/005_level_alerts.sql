@@ -1,4 +1,4 @@
--- Seviye dokunma alarmları: bölgeye dokunan her 1m mum için (dedup sonrası) bir satır; işlem planı yoktur.
+-- Level touch alerts: one row per 1m candle touching a zone (after dedup); no trade plan.
 CREATE TABLE level_alerts (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   ts INTEGER NOT NULL,

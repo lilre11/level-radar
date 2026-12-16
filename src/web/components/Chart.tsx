@@ -18,19 +18,19 @@ import { ZoneBands } from '../chart/zoneBands.ts'
 
 const CANDLE_LIMIT = 500
 const TFS: Array<{ tf: Tf; label: string }> = [
-  { tf: '15m', label: '15m' }, { tf: '1h', label: '1h' }, { tf: '4h', label: '4h' }, { tf: '1d', label: '1G' },
+  { tf: '15m', label: '15m' }, { tf: '1h', label: '1h' }, { tf: '4h', label: '4h' }, { tf: '1d', label: '1D' },
 ]
 const VISIBLE_BARS: Partial<Record<Tf, number>> = { '15m': 160, '1h': 150, '4h': 110, '1d': 140 }
 const LINE_STYLE = { solid: LineStyle.Solid, dotted: LineStyle.Dotted, dashed: LineStyle.Dashed } as const
 
-const DAYS = ['Paz', 'Pzt', 'Sal', 'Çar', 'Per', 'Cum', 'Cmt']
-const MONTHS = ['Oca', 'Şub', 'Mar', 'Nis', 'May', 'Haz', 'Tem', 'Ağu', 'Eyl', 'Eki', 'Kas', 'Ara']
+const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat']
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec']
 const pad2 = (n: number) => String(n).padStart(2, '0')
 
-// Bar.time zaten TSİ'ye kaydırılmış saniye; grafiğe verirken yalnızca tür daraltılır.
+// Bar.time is already seconds shifted to TRT; when handed to the chart only the type is narrowed.
 const lwc = (b: Bar) => b as CandlestickData<UTCTimestamp>
 
-/** Yüklü çubukların ilk / son zamanı; çubuk yoksa null. */
+/** First / last time of the loaded bars; null if there are no bars. */
 function loadedRange(bars: readonly Bar[]): TimeRange | null {
   const first = bars[0]
   const last = bars[bars.length - 1]
@@ -58,22 +58,22 @@ interface Props {
   tickSz: number
   lines: ChartLine[]
   bands: Band[]
-  /** Ok işaretçileri için gönderilmiş sinyaller (hepsi aynı sembolün). */
+  /** Sent signals for the arrow markers (all of the same symbol). */
   signals: Signal[]
-  /** Seviye dokunma alarmları (isteğe bağlı işaretçiler). */
+  /** Level touch alerts (optional markers). */
   alerts?: LevelAlert[]
-  /** Bir sinyal işaretçisine tıklanınca (yeni seviye penceresi açılmaz). */
+  /** When a signal marker is clicked (the new-level popup does not open). */
   onSignalClick: (id: number) => void
-  /** Seçili sinyal (Panel'de `?sig=`); giriş / SL / TP fiyatları fiyat ölçeğine katılır, tetik mumu yüklüyse görünüme alınır. */
+  /** Selected signal (`?sig=` on the Panel); its entry / SL / TP prices join the price scale, and its trigger candle is brought into view if loaded. */
   selected: Signal | null
-  /** Seçili sinyalin tetik mumunun yüklü mumların içinde olup olmadığı (seçim yok / yükleniyorsa true). */
+  /** Whether the selected signal's trigger candle is within the loaded candles (true if there is no selection / still loading). */
   onSelectedInRange: (inRange: boolean) => void
   live: { candle: Candle; closed: boolean } | undefined
-  /** Her değişimde (sunucuda biten yakalama) mumlar yerinde yeniden yüklenir. */
+  /** On every change (a catch-up finished on the server) the candles are reloaded in place. */
   reloadKey: number
-  /** Manuel seviye ekler; sunucu hatasında `Error(mesaj)` ile reddeder. */
+  /** Adds a manual level; rejects with `Error(message)` on a server error. */
   onAdd: (price: number, label: string) => Promise<void>
-  /** Grafiğin altına (aile anahtarları). */
+  /** Below the chart (family toggles). */
   children?: ReactNode
 }
 
@@ -104,7 +104,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
 
   const [tf, setTf] = useState<Tf>('1h')
   const [status, setStatus] = useState<Status>('loading')
-  // Her mum yüklemesinde artar: işaretçiler yüklü aralığa göre yeniden süzülür.
+  // Increments on every candle load: markers are re-filtered against the loaded range.
   const [loadSeq, setLoadSeq] = useState(0)
   const [shown, setShown] = useState<Bar | null>(null)
   const [pop, setPop] = useState<Pop | null>(null)
@@ -116,7 +116,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
   const tfRef = useRef(tf)
   tfRef.current = tf
 
-  // Grafiği bir kez kur.
+  // Build the chart once.
   useEffect(() => {
     const host = hostRef.current!
     const c = readChartColors()
@@ -135,15 +135,15 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
         vertLine: { color: c.text3, labelBackgroundColor: c.surface2 },
         horzLine: { color: c.text3, labelBackgroundColor: c.surface2 },
       },
-      localization: { locale: 'tr-TR', timeFormatter: (t: Time) => barTimeLabel(t as number, tfRef.current), priceFormatter: (p: number) => formatPrice(p, tickRef.current) },
+      localization: { locale: 'en-US', timeFormatter: (t: Time) => barTimeLabel(t as number, tfRef.current), priceFormatter: (p: number) => formatPrice(p, tickRef.current) },
     })
     const series = chart.addSeries(CandlestickSeries, {
-      // Yükselen mum içi boş, düşen dolu; renkler bilerek soluk.
+      // Rising candles are hollow, falling ones are filled; the colours are deliberately muted.
       upColor: 'rgba(0,0,0,0)', downColor: c.candleDown,
       borderVisible: true, borderUpColor: c.candleUp, borderDownColor: c.candleDown,
       wickUpColor: c.candleUp, wickDownColor: c.candleDown,
       priceLineColor: c.text3, priceLineStyle: LineStyle.Dotted,
-      // Seçili sinyalin giriş / SL / TP'si mumların dışında kalsa bile ölçeğe girer; seçim yokken ölçek yalnızca mumlara bakar.
+      // The selected signal's entry / SL / TP stay in the scale even if they fall outside the candles; with no selection the scale only looks at the candles.
       autoscaleInfoProvider: (original: () => { priceRange: { minValue: number; maxValue: number } } | null) => {
         const r = original()
         const sel = selectedRef.current
@@ -166,10 +166,10 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     })
     chart.subscribeClick(p => {
       if (!p.point) return
-      // Sinyal işaretçisi: seçimi değiştirir, "yeni seviye" penceresi açılmaz.
+      // Signal marker: changes the selection, the "new level" popup does not open.
       const hit = p.hoveredInfo?.objectId ?? p.hoveredObjectId
       if (typeof hit === 'string' && /^\d+$/.test(hit)) { onSignalClickRef.current(Number(hit)); return }
-      if (typeof hit === 'string' && /^a\d+$/.test(hit)) return // alarm işaretçisi: "yeni seviye" penceresi açılmaz
+      if (typeof hit === 'string' && /^a\d+$/.test(hit)) return // alert marker: the "new level" popup does not open
       const price = series.coordinateToPrice(p.point.y)
       if (price === null || price <= 0) return
       const t = tickRef.current
@@ -195,8 +195,8 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     seriesRef.current?.applyOptions({ priceFormat: { type: 'price', precision: Math.max(0, Math.round(-Math.log10(tickSz))), minMove: tickSz } })
   }, [tickSz])
 
-  // Sembol / zaman dilimi değişince mumları sıfırdan yükle; sunucuda yakalama bitince (reloadKey) yerinde yenile:
-  // REST ile dolan dakikalar canlı birleştirmeyle gelmez. Yenileme hatasında eldeki çubuklar kalır; 'error'dan yeniden denenir.
+  // When the symbol / timeframe changes, load the candles from scratch; when a catch-up finishes on the server (reloadKey), refresh in place:
+  // minutes filled in via REST do not arrive through the live merge. If a refresh fails, the bars at hand stay; retried from 'error'.
   const loadedFor = useRef('')
   useEffect(() => {
     let off = false
@@ -213,7 +213,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
       if (off) return
       const ts = chartRef.current!.timeScale()
       const fresh = barsRef.current.length === 0
-      const atEdge = !fresh && ts.scrollPosition() >= 0 // sağ kenardaysa yeni çubuklar görünür kalsın
+      const atEdge = !fresh && ts.scrollPosition() >= 0 // if at the right edge, keep new bars visible
       const bars = candles.map(toBar)
       barsRef.current = bars
       series.setData(bars.map(lwc))
@@ -227,7 +227,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     return () => { off = true }
   }, [symbol, tf, reloadKey])
 
-  // Canlı 1m mumu, seçili zaman diliminin son çubuğuna katılır (yeni kova ise yeni çubuk açılır).
+  // The live 1m candle is merged into the last bar of the selected timeframe (a new bucket opens a new bar).
   useEffect(() => {
     if (!live || status !== 'ready') return
     const m = mergeLiveCandle(barsRef.current, live.candle, tf)
@@ -237,7 +237,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     if (!hoveringRef.current) setShown(m.bar)
   }, [live, status, tf])
 
-  // Seviye çizgileri anahtara göre farklanır: yalnızca değişen eklenir/silinir/güncellenir.
+  // Level lines are diffed by key: only what changed is added/removed/updated.
   useEffect(() => {
     const series = seriesRef.current!
     const c = colorsRef.current!
@@ -262,8 +262,8 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     bandsRef.current?.set(bands, colorsRef.current!.band)
   }, [bands])
 
-  // Sinyal okları: renkler CSS ifadesi olarak gelir, grafiğe rgb olarak verilir.
-  // Yüklü mumların dışındaki sinyaller çizilmez (kitaplık onları ilk çubuğa yığar); her mum yüklemesinden sonra yeniden süzülür.
+  // Signal arrows: colours arrive as CSS expressions and are given to the chart as rgb.
+  // Signals outside the loaded candles are not drawn (the library would pile them onto the first bar); re-filtered after every candle load.
   useEffect(() => {
     const rgb = new Map<string, string>()
     const range = loadedRange(barsRef.current)
@@ -275,7 +275,7 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     }))
   }, [signals, alerts, tf, loadSeq])
 
-  // Seçim değişince fiyat ölçeği yeniden hesaplanır (plan fiyatları katılır / çıkar); tetik mumu yüklüyse ve görünür değilse ortalanır.
+  // When the selection changes, the price scale is recomputed (plan prices join / leave); if the trigger candle is loaded and not visible, it is centred.
   const selId = selected?.id ?? null
   useEffect(() => {
     const chart = chartRef.current!
@@ -292,15 +292,15 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
     const width = VISIBLE_BARS[tf] ?? 150
     const to = Math.min(idx + width / 2, bars.length + 8)
     ts.setVisibleLogicalRange({ from: to - width, to })
-  }, [selId, status, tf]) // eslint-disable-line react-hooks/exhaustive-deps -- seçim kimliği değişince; sinyal nesnesi ref'ten okunur
+  }, [selId, status, tf]) // eslint-disable-line react-hooks/exhaustive-deps -- only when the selection id changes; the signal object is read from the ref
 
-  // Panel'e seçili sinyalin yüklü aralıkta olup olmadığı bildirilir (şerit metni için).
+  // Tells the Panel whether the selected signal is in the loaded range (for the strip text).
   useEffect(() => {
     const sel = selectedRef.current
     onSelectedInRange(!sel || status !== 'ready' || signalInRange(sel, tf, TR_OFFSET_S * 1000, loadedRange(barsRef.current)))
-  }, [selId, status, tf, loadSeq]) // eslint-disable-line react-hooks/exhaustive-deps -- onSelectedInRange kararlı değil; yalnızca bu girdiler değişince
+  }, [selId, status, tf, loadSeq]) // eslint-disable-line react-hooks/exhaustive-deps -- onSelectedInRange is not stable; only when these inputs change
 
-  // Açılır penceredeki fiyata uyan "yeni" kılavuz çizgisi.
+  // The "new" guide line matching the price in the popup.
   const ghostPrice = pop ? parsePrice(popPrice) : NaN
   useEffect(() => {
     const series = seriesRef.current
@@ -310,12 +310,12 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
       return
     }
     const c = colorsRef.current!
-    const opts = { price: ghostPrice, color: c.manual, lineWidth: 1 as const, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, axisLabelColor: c.manual, axisLabelTextColor: c.bg, title: 'yeni' }
+    const opts = { price: ghostPrice, color: c.manual, lineWidth: 1 as const, lineStyle: LineStyle.LargeDashed, axisLabelVisible: true, axisLabelColor: c.manual, axisLabelTextColor: c.bg, title: 'new' }
     if (ghostRef.current) ghostRef.current.applyOptions(opts)
     else ghostRef.current = series.createPriceLine(opts)
   }, [ghostPrice])
 
-  // Açılınca odak etikete geçer; kapanınca odak grafiğe döner.
+  // On open, focus moves to the label; on close, focus returns to the chart.
   useEffect(() => {
     if (pop) popLabelRef.current?.focus({ preventScroll: true })
   }, [pop === null])
@@ -336,13 +336,13 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
   async function submitPop(e: FormEvent) {
     e.preventDefault()
     const p = parsePrice(popPrice)
-    if (!(p > 0)) { setPopErr('Geçerli bir fiyat gir.'); return }
+    if (!(p > 0)) { setPopErr('Enter a valid price.'); return }
     setBusy(true)
     try {
       await onAdd(Math.round(p / tickSz) * tickSz, popLabel)
       closePop()
     } catch (err) {
-      setPopErr(err instanceof Error ? err.message : 'Seviye eklenemedi.')
+      setPopErr(err instanceof Error ? err.message : 'Could not add the level.')
     } finally { setBusy(false) }
   }
 
@@ -353,55 +353,55 @@ export function Chart({ symbol, tickSz, lines, bands, signals, alerts, onSignalC
   return (
     <div className="chart-col">
       <div className="chart-bar">
-        <div className="seg" role="group" aria-label="Zaman dilimi">
+        <div className="seg" role="group" aria-label="Timeframe">
           {TFS.map(x => (
             <button key={x.tf} type="button" aria-pressed={x.tf === tf} onClick={() => setTf(x.tf)}>{x.label}</button>
           ))}
         </div>
-        <div className="ohlc num" aria-label="Mum değerleri">
+        <div className="ohlc num" aria-label="Candle values">
           {shown && (
             <>
               <span className="t">{barTimeLabel(shown.time, tf)}</span>
-              <span>A <b>{formatPrice(shown.open, tickSz)}</b></span>
-              <span>Y <b>{formatPrice(shown.high, tickSz)}</b></span>
-              <span>D <b>{formatPrice(shown.low, tickSz)}</b></span>
-              <span>K <b>{formatPrice(shown.close, tickSz)}</b></span>
+              <span>O <b>{formatPrice(shown.open, tickSz)}</b></span>
+              <span>H <b>{formatPrice(shown.high, tickSz)}</b></span>
+              <span>L <b>{formatPrice(shown.low, tickSz)}</b></span>
+              <span>C <b>{formatPrice(shown.close, tickSz)}</b></span>
               <span style={{ color: chg >= 0 ? 'var(--pos)' : 'var(--neg)' }}>{formatPct(chg)}</span>
             </>
           )}
         </div>
         <div className="hint">
           <svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M1 7h12" stroke="currentColor" strokeWidth="1.4" strokeDasharray="2 2" /><path d="M7 3v8M3 7h8" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" /></svg>
-          Grafiğe tıkla: seviye ekle
+          Click the chart: add a level
         </div>
       </div>
 
       <div className="chart-wrap" ref={wrapRef}>
-        <div className="chart" ref={hostRef} role="img" aria-label="Mum grafiği ve kilit seviyeler" />
+        <div className="chart" ref={hostRef} role="img" aria-label="Candlestick chart and key levels" />
         {status !== 'ready' && (
           <div className="chart-msg" role="status">
-            {status === 'loading' ? 'Veri yükleniyor…' : status === 'empty' ? 'Bu sembol için henüz veri yok' : 'Mumlar alınamadı. Sunucu çalışıyor mu?'}
+            {status === 'loading' ? 'Loading data…' : status === 'empty' ? 'No data for this symbol yet' : 'Could not load candles. Is the server running?'}
           </div>
         )}
         {pop && (
           <form className="pop" style={popPos} onSubmit={submitPop} onKeyDown={onPopKey} aria-labelledby="pop-title" autoComplete="off" noValidate>
-            <div className="pop-head"><strong id="pop-title">Yeni manuel seviye</strong></div>
+            <div className="pop-head"><strong id="pop-title">New manual level</strong></div>
             <div className="pop-fields">
               <div className="field">
-                <label htmlFor="pop-price">Fiyat</label>
+                <label htmlFor="pop-price">Price</label>
                 <input className="input num" id="pop-price" inputMode="decimal" value={popPrice} aria-invalid={popErr ? true : undefined}
                   onChange={e => setPopPrice(e.target.value)} />
               </div>
               <div className="field">
-                <label htmlFor="pop-label">Etiket</label>
-                <input className="input" id="pop-label" ref={popLabelRef} maxLength={40} placeholder="ör. Haftalık direnç" value={popLabel}
+                <label htmlFor="pop-label">Label</label>
+                <input className="input" id="pop-label" ref={popLabelRef} maxLength={40} placeholder="e.g. Weekly resistance" value={popLabel}
                   onChange={e => setPopLabel(e.target.value)} />
               </div>
             </div>
             <div className="field-error" role="alert">{popErr}</div>
             <div className="pop-actions">
-              <button type="button" className="btn btn-ghost" onClick={closePop}>Vazgeç</button>
-              <button type="submit" className="btn btn-primary" disabled={busy}>Ekle</button>
+              <button type="button" className="btn btn-ghost" onClick={closePop}>Cancel</button>
+              <button type="submit" className="btn btn-primary" disabled={busy}>Add</button>
             </div>
           </form>
         )}

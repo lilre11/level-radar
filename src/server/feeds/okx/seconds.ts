@@ -3,8 +3,8 @@ import { parseCandleRow } from './normalize.ts'
 import type { OkxRest } from './rest.ts'
 
 /**
- * [fromTs, toTs) aralığının onaylı 1 sn mumları (eskiden yeniye); `after` sayfalaması, tek istekte en çok 300.
- * `onPage` her sayfadan sonra çağrılır; fırlatırsa alma orada kesilir.
+ * Confirmed 1 s candles of the [fromTs, toTs) range (oldest to newest); `after` pagination, at most 300 per request.
+ * `onPage` is called after every page; if it throws, the fetch stops there.
  */
 export async function fetchSeconds(
   rest: OkxRest, instId: string, fromTs: number, toTs: number, onPage?: (cursor: number) => void,
@@ -16,7 +16,7 @@ export async function fetchSeconds(
     if (rows.length === 0) break
     const parsed = rows.map(parseCandleRow)
     const oldest = Math.min(...parsed.map(p => p.candle.ts))
-    if (oldest >= cursor) break // imleç ilerlemedi
+    if (oldest >= cursor) break // cursor did not advance
     for (const p of parsed) if (p.confirm && p.candle.ts >= fromTs && p.candle.ts < toTs) out.push(p.candle)
     cursor = oldest
     onPage?.(cursor)

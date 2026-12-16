@@ -9,7 +9,7 @@ export interface BarMismatch {
 
 const FIELDS = ['o', 'h', 'l', 'c'] as const
 
-/** ts'e göre eşleştirir; |a − b| < tickSz/2 eşit sayılır; yerelde olmayan uzak kova 'missing' olur. */
+/** Matches by ts; |a − b| < tickSz/2 counts as equal; a remote bucket missing locally becomes 'missing'. */
 export function compareBars(local: Candle[], remote: Candle[], tickSz: number): { matched: number; mismatches: BarMismatch[] } {
   const localByTs = new Map(local.map(c => [c.ts, c]))
   const mismatches: BarMismatch[] = []

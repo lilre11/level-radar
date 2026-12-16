@@ -1,4 +1,4 @@
-/** Ardışık zamanlayıcı vuruşları arasında `jumpMs`'ten büyük sıçrama = bilgisayar uykudan döndü. */
+/** A jump larger than `jumpMs` between consecutive timer ticks = the computer woke from sleep. */
 export class WakeDetector {
   private readonly checkMs: number
   private readonly jumpMs: number

@@ -6,7 +6,7 @@ import { parseCandleRow } from '../../../../src/server/feeds/okx/normalize.ts'
 const json = (body: unknown, status = 200) => new Response(JSON.stringify(body), { status })
 
 describe('OkxRest', () => {
-  it("51000 -> OkxError, yeniden deneme yok (1 istek)", async () => {
+  it("51000 -> OkxError, no retry (1 request)", async () => {
     let calls = 0
     const rest = new OkxRest({
       fetchFn: (async () => { calls++; return json({ code: '51000', msg: 'Parameter bar error', data: [] }) }) as typeof fetch,
@@ -16,7 +16,7 @@ describe('OkxRest', () => {
     expect(calls).toBe(1)
   })
 
-  it('50011, 429 ve ağ hatasında 1,2,4,8,16 sn bekleyip dener; sonra OkxError', async () => {
+  it('on 50011, 429 and a network error waits 1,2,4,8,16 s and retries; then OkxError', async () => {
     const sleeps: number[] = []
     let calls = 0
     const rest = new OkxRest({
@@ -36,7 +36,7 @@ describe('OkxRest', () => {
     expect(sleeps).toEqual([1000, 2000, 4000, 8000, 16000])
   })
 
-  it('başarıdan sonra data döner', async () => {
+  it('returns data after success', async () => {
     let calls = 0
     const rest = new OkxRest({
       fetchFn: (async () => (++calls === 1 ? json({}, 429) : json({ code: '0', msg: '', data: [['1']] }))) as typeof fetch,
@@ -45,7 +45,7 @@ describe('OkxRest', () => {
     expect(await rest.get('/api/v5/market/candles', {})).toEqual([['1']])
   })
 
-  it('fetchInstrument ctVal/tickSz/lotSz sayıya çevirir', async () => {
+  it('fetchInstrument converts ctVal/tickSz/lotSz to numbers', async () => {
     const urls: string[] = []
     const rest = new OkxRest({
       fetchFn: (async (u: string) => {
@@ -61,7 +61,7 @@ describe('OkxRest', () => {
 })
 
 describe('parseCandleRow', () => {
-  it('OKX satırını Candle yapar', () => {
+  it('turns the OKX row into a Candle', () => {
     const { candle, confirm } = parseCandleRow(['1700000000000', '1', '3', '0.5', '2', '100', '1.5', '150', '1'])
     expect(candle).toEqual({
       ts: 1700000000000, o: 1, h: 3, l: 0.5, c: 2, volCoin: 1.5, volQuote: 150, takerBuyCoin: null, takerCoverage: null,

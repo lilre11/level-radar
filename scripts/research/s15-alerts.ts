@@ -1,10 +1,10 @@
-// S15 alarm üreticisi (ön kayıt: docs/research/2026-12-15-s15-on-kayit.md). Uygulamanın kendi seviye ve alarm
-// motorları (LevelEngine, AlertEngine, snapshotAt) bellek içi DB'de, radar.db'deki 1m mumlar tek tek `upsertCandles` +
-// `candle1m:stored` ile beslenerek oynatılır. 1H mumlar her saat başında radar.db'den kopyalanır ve derin seviyeler
-// `refreshDeep` ile kurulur. Tek sembol oynatması motorların sembol bağımsızlığı nedeniyle iki sembolle aynı alarmları
-// üretir (id'ler hariç). Önbellek isteğe bağlıdır ve davranışı değiştirmemelidir (cache-check).
+// S15 alert generator (pre-registration: docs/research/2026-12-15-s15-preregistration.md). The app's own level and alert
+// engines (LevelEngine, AlertEngine, snapshotAt) are replayed in an in-memory DB, fed with the 1m candles from radar.db
+// one by one via `upsertCandles` + `candle1m:stored`. 1H candles are copied from radar.db at the start of every hour and
+// deep levels are built with `refreshDeep`. Because the engines are symbol-independent, a single-symbol replay produces
+// the same alerts as a two-symbol one (except ids). The cache is optional and must not change behaviour (cache-check).
 //
-// Kullanım (çıktılar data/research/s15 altına):
+// Usage (outputs go under data/research/s15):
 //   node scripts/research/s15-alerts.ts generate [--symbol BTC-USDT-SWAP] [--from 2025-10-29] [--alerts-from 2025-11-29]
 //     [--to 2026-12-16] [--radar-db data/radar.db] [--out data/research/s15] [--cache]
 //   node scripts/research/s15-alerts.ts cache-check [--symbol BTC-USDT-SWAP] [--from 2025-11-20] [--alerts-from 2025-11-29]
@@ -39,7 +39,7 @@ const CHUNK_MS = 30 * 24 * HOUR
 
 export interface S15Member { id: string; kind: string; family: string; price: number }
 
-/** JSON'a yazılan alarm satırı (LevelAlert alanları + önceki 1m kapanışı). */
+/** Alert row written to the JSON (LevelAlert fields + the previous 1m close). */
 export interface S15Alert {
   id: number
   ts: number
@@ -96,7 +96,7 @@ function toS15Alert(a: LevelAlert, prevClose: number | null): S15Alert {
   }
 }
 
-/** Tek sembol için [fromTs, toTs) beslemesini oynatır; motor alertsFrom'dan itibaren alarm üretir. */
+/** Replays the [fromTs, toTs) feed for a single symbol; the engine produces alerts from alertsFrom onward. */
 export function generateSymbolAlerts(o: GenerateOptions): { alerts: S15Alert[]; minutes: number; actualLastTs: number | null; cacheStats: ReplayCacheStats | null } {
   const symbol = o.inst.instId
   const db = openDb(':memory:')
@@ -158,7 +158,7 @@ export function generateSymbolAlerts(o: GenerateOptions): { alerts: S15Alert[]; 
   }
 }
 
-// ---- Komut satırı ----
+// ---- Command line ----
 
 function gitOut(args: string[]): string | null {
   try {
@@ -181,7 +181,7 @@ function runGenerate(o: { sourceDb: DatabaseSync; sourcePath: string; inst: Inst
   const res = generateSymbolAlerts({
     sourceDb: o.sourceDb, inst: o.inst, fromTs: o.fromTs, alertsFrom: o.alertsFrom, toTs: o.toTs, cache: o.cache,
     progress: (ts, alerts, lastTs) => {
-      console.log(`  [${o.label}] ${iso(ts)} alarm ${alerts} son ${lastTs === null ? '-' : iso(lastTs)} (${((Date.now() - t0) / 1000).toFixed(0)} sn, RSS ${(process.memoryUsage().rss / 2 ** 20).toFixed(0)} MB)`)
+      console.log(`  [${o.label}] ${iso(ts)} alerts ${alerts} last ${lastTs === null ? '-' : iso(lastTs)} (${((Date.now() - t0) / 1000).toFixed(0)} s, RSS ${(process.memoryUsage().rss / 2 ** 20).toFixed(0)} MB)`)
     },
   })
   const status = gitOut(['status', '--porcelain'])
@@ -195,8 +195,8 @@ function runGenerate(o: { sourceDb: DatabaseSync; sourcePath: string; inst: Inst
   const name = o.name ?? `alerts-${o.inst.instId}.json`
   mkdirSync(o.outDir, { recursive: true })
   writeFileSync(join(o.outDir, name), JSON.stringify(file))
-  console.log(`${o.label}: alarm ${file.alertCount}, dakika ${file.minutes}, süre ${file.durationSec.toFixed(1)} sn, yazıldı ${join(o.outDir, name)}`)
-  if (res.cacheStats) console.log(`  önbellek: ${JSON.stringify(res.cacheStats)}`)
+  console.log(`${o.label}: alerts ${file.alertCount}, minutes ${file.minutes}, duration ${file.durationSec.toFixed(1)} s, written ${join(o.outDir, name)}`)
+  if (res.cacheStats) console.log(`  cache: ${JSON.stringify(res.cacheStats)}`)
   return file
 }
 
@@ -207,7 +207,7 @@ function main(): void {
   const outDir = argOf(args, '--out') ?? 'data/research/s15'
   const symbolArg = argOf(args, '--symbol')
   const symbols = symbolArg ? S15_INSTRUMENTS.filter((s) => s.instId === symbolArg) : S15_INSTRUMENTS
-  if (symbols.length === 0) throw new Error(`--symbol: bilinmeyen sembol ${symbolArg}`)
+  if (symbols.length === 0) throw new Error(`--symbol: unknown symbol ${symbolArg}`)
   const from = day(argOf(args, '--from'), S15_FROM)
   const alertsFrom = day(argOf(args, '--alerts-from'), S15_ALERTS_FROM)
   const to = day(argOf(args, '--to'), S15_TO)
@@ -224,24 +224,24 @@ function main(): void {
     return
   }
   if (mode === 'cache-check') {
-    if (symbols.length !== 1) throw new Error('cache-check tek sembol ister (--symbol)')
+    if (symbols.length !== 1) throw new Error('cache-check needs a single symbol (--symbol)')
     const inst = symbols[0]!
     const sourceDb = new DatabaseSync(radarDb, { readOnly: true })
     try {
-      const off = runGenerate({ sourceDb, sourcePath: radarDb, inst, fromTs: from, alertsFrom, toTs: to, cache: false, outDir, name: 'cache-check-off.json', label: 'önbelleksiz' })
-      const on = runGenerate({ sourceDb, sourcePath: radarDb, inst, fromTs: from, alertsFrom, toTs: to, cache: true, outDir, name: 'cache-check-on.json', label: 'önbellekli' })
+      const off = runGenerate({ sourceDb, sourcePath: radarDb, inst, fromTs: from, alertsFrom, toTs: to, cache: false, outDir, name: 'cache-check-off.json', label: 'uncached' })
+      const on = runGenerate({ sourceDb, sourcePath: radarDb, inst, fromTs: from, alertsFrom, toTs: to, cache: true, outDir, name: 'cache-check-on.json', label: 'cached' })
       const eq = off.alertCount === on.alertCount && JSON.stringify(off.alerts) === JSON.stringify(on.alerts)
       const result = { pass: eq, symbol: inst.instId, from, alertsFrom, to, offAlerts: off.alertCount, onAlerts: on.alertCount, offSec: off.durationSec, onSec: on.durationSec }
       mkdirSync(outDir, { recursive: true })
       writeFileSync(join(outDir, 'cache-check.json'), JSON.stringify(result, null, 2))
-      console.log(`cache-check: önbelleksiz ${off.alertCount} alarm (${off.durationSec.toFixed(1)} sn), önbellekli ${on.alertCount} alarm (${on.durationSec.toFixed(1)} sn) -> ${eq ? 'GEÇTİ' : 'KALDI'}`)
+      console.log(`cache-check: uncached ${off.alertCount} alerts (${off.durationSec.toFixed(1)} s), cached ${on.alertCount} alerts (${on.durationSec.toFixed(1)} s) -> ${eq ? 'PASSED' : 'FAILED'}`)
       if (!eq) process.exitCode = 1
     } finally {
       sourceDb.close()
     }
     return
   }
-  throw new Error('kip: generate | cache-check')
+  throw new Error('mode: generate | cache-check')
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) main()

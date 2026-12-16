@@ -17,9 +17,9 @@ const LINE_STYLE = { solid: LineStyle.Solid, dotted: LineStyle.Dotted, dashed: L
 type Status = 'loading' | 'ready' | 'missing' | 'error'
 
 /**
- * Sinyal anının grafiği: tetik mumunun çevresindeki mumlar (sinyalin zaman diliminde), sinyal anındaki seviye anlık görüntüsü,
- * bölge bandı ve giriş / SL / TP çizgileri. Mumlar `/api/candles`'ten pencerenin bitişine (`end`) kadar istenir; açık sinyalde bitiş veriden sonradır, en son mumlar gelir.
- * Sinyal değişmezdir: yalnızca kimliği değişince yeniden kurulur.
+ * Chart of the signal moment: the candles around the trigger candle (in the signal's timeframe), the level snapshot at signal time,
+ * the zone band and the entry / SL / TP lines. Candles are requested from `/api/candles` up to the end of the window (`end`); for an open signal the end is after the data, so the latest candles come back.
+ * The signal is immutable: the chart is rebuilt only when its id changes.
  */
 export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number }) {
   const hostRef = useRef<HTMLDivElement>(null)
@@ -55,11 +55,11 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
           vertLine: { color: c.text3, labelBackgroundColor: c.surface2 },
           horzLine: { color: c.text3, labelBackgroundColor: c.surface2 },
         },
-        localization: { locale: 'tr-TR', timeFormatter: (t: Time) => barTimeLabel(t as number, s.tf), priceFormatter: (p: number) => formatPrice(p, tickSz) },
+        localization: { locale: 'en-US', timeFormatter: (t: Time) => barTimeLabel(t as number, s.tf), priceFormatter: (p: number) => formatPrice(p, tickSz) },
       })
       dispose = () => chart.remove()
 
-      // Giriş / SL / TP, mumlar bunların dışında kalsa bile ölçeğe girer.
+      // Entry / SL / TP stay in the scale even if the candles fall outside them.
       const planned = [s.entry, s.sl, s.tp1, ...(s.tp2 === null ? [] : [s.tp2])]
       const planLo = Math.min(...planned)
       const planHi = Math.max(...planned)
@@ -76,7 +76,7 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
       })
       series.setData(bars as CandlestickData<UTCTimestamp>[])
 
-      // Anlık görüntüdeki seviyeler: bölge üyeleri aile renginde etiketli, diğerleri soluk; yalnızca görünen fiyat aralığında.
+      // Levels in the snapshot: zone members are labelled in the family colour, the others are faded; only within the visible price range.
       const lo = Math.min(planLo, ...bars.map(b => b.low))
       const hi = Math.max(planHi, ...bars.map(b => b.high))
       const pad = (hi - lo) * 0.1
@@ -103,7 +103,7 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
           axisLabelVisible: true, axisLabelColor: color, axisLabelTextColor: c.bg,
         })
       }
-      // signalMarkers yalnızca gönderilmişleri işaretler; ayrıntıda aday sinyalin tetik mumu da gösterilir.
+      // signalMarkers only marks sent signals; the detail view also shows the trigger candle of a candidate signal.
       createSeriesMarkers(series, signalMarkers([{ ...s, sent: true }], s.tf, TR_OFFSET_S * 1000).map(m => ({ ...m, color: cssColor(m.color) })))
       chart.timeScale().fitContent()
       setStatus('ready')
@@ -114,12 +114,12 @@ export function SignalChart({ signal, tickSz }: { signal: Signal; tickSz: number
 
   return (
     <div className="dr-chart">
-      <div className="dr-chart-host" ref={hostRef} role="img" aria-label="Sinyal anı mum grafiği; giriş, stop ve hedef çizgileriyle" />
+      <div className="dr-chart-host" ref={hostRef} role="img" aria-label="Signal-time candle chart with entry, stop and target lines" />
       {status !== 'ready' && (
         <div className="chart-msg" role="status">
-          {status === 'loading' ? 'Mumlar yükleniyor…'
-            : status === 'missing' ? 'Bu sinyalin zamanı için kayıtlı mum yok.'
-            : 'Mumlar alınamadı.'}
+          {status === 'loading' ? 'Loading candles…'
+            : status === 'missing' ? 'No stored candles for this signal\'s time.'
+            : 'Could not load candles.'}
         </div>
       )}
     </div>

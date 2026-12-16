@@ -7,32 +7,32 @@ import type { BackfillProgress } from './topStatus.ts'
 
 export interface StreamState {
   prices: Record<string, Ticker>
-  /** Sembol başına son fiyatın alındığı an (istemci saati). */
+  /** Per symbol, when the last price was received (client clock). */
   priceAt: Record<string, number>
   lastCandle: Record<string, { candle: Candle; closed: boolean }>
   levels: Record<string, LevelsPayload>
   streams: Record<string, StreamStatus>
   backfill: Record<string, BackfillProgress>
-  /** Telegram katmanı durumu (/api/system); henüz okunmadıysa null. */
+  /** Telegram layer status (/api/system); null if not read yet. */
   telegram: string | null
-  /** Sunucudaki her başarılı yakalamada artar; grafik mumları yeniden yükler. */
+  /** Increments on every successful catch-up on the server; the chart reloads candles. */
   catchupSeq: number
   connected: boolean
 }
 
-// Uygulama başına tek EventSource: modül düzeyinde, React StrictMode çift bağlanmasından bağımsız.
+// One EventSource per app: at module level, independent of React StrictMode's double connect.
 let state: StreamState = { prices: {}, priceAt: {}, lastCandle: {}, levels: {}, streams: {}, backfill: {}, telegram: null, catchupSeq: 0, connected: true }
 const listeners = new Set<() => void>()
 let source: EventSource | null = null
 const RETRY_MS = 3000
 const SILENCE_MS = 35_000
-/** Telegram durumu için olay yok: /api/system bu aralıkla yeniden okunur. */
+/** There is no event for the Telegram status: /api/system is re-read at this interval. */
 const TELEGRAM_POLL_MS = 30_000
 
-// Sinyal olayları kayıpsız iletilmeli (durum olarak tutulsa art arda gelenlerin sonuncusu kalırdı): dinleyici kümesi.
+// Signal events must be delivered losslessly (held as state, only the last of consecutive ones would remain): a listener set.
 const signalListeners = new Set<(e: SignalEvent) => void>()
 
-/** `signal` ve `signalUpdate` SSE olaylarına abone ol; dönen işlev aboneliği bırakır. */
+/** Subscribe to the `signal` and `signalUpdate` SSE events; the returned function unsubscribes. */
 export function onSignalEvent(fn: (e: SignalEvent) => void): () => void {
   signalListeners.add(fn)
   return () => { signalListeners.delete(fn) }
@@ -49,12 +49,12 @@ function set(patch: Partial<StreamState>): void {
 
 function parse<T>(e: MessageEvent): T { return JSON.parse(e.data as string) as T }
 
-/** Anlık görüntü önceki yerel durumu ezer; istek sürerken olayla gelen girdiler korunur. */
+/** The snapshot overrides the previous local state; entries that arrived by event while the request was in flight are kept. */
 function overlay<T>(seeded: Record<string, T>, before: Record<string, T>, now: Record<string, T>): Record<string, T> {
   return { ...seeded, ...Object.fromEntries(Object.entries(now).filter(([k, v]) => before[k] !== v)) }
 }
 
-/** Akış durumları ve geri doldurma yalnızca değişimde yayınlanır; açılışta ve yeniden bağlanınca anlık görüntüyü /api/system'den al. */
+/** Stream statuses and backfill are published only on change; on startup and on reconnect take the snapshot from /api/system. */
 function seedFromSystem(): void {
   const before = { streams: state.streams, backfill: state.backfill }
   getSystem()
@@ -65,13 +65,13 @@ function seedFromSystem(): void {
         telegram: sys.telegram,
       })
     })
-    .catch(() => { /* sunucu yoksa banner zaten gösterilir */ })
+    .catch(() => { /* if there is no server, the banner is already shown */ })
 }
 
 function connect(): void {
   const es = new EventSource('/api/stream')
   source = es
-  // Vekil/ağ arkadan kopsa bile akışı açık tutabilir; sunucu 15 sn'de bir `ping` olayı yollar, 35 sn sessizlik = ölü bağlantı.
+  // A proxy/network can keep the stream open even if the back end drops; the server sends a `ping` event every 15 s, 35 s of silence = dead connection.
   let watchdog: ReturnType<typeof setTimeout>
   const arm = () => {
     clearTimeout(watchdog)
@@ -82,8 +82,8 @@ function connect(): void {
     set({ connected: true })
     fn(e as MessageEvent)
   })
-  // Kopukken kaçan bir `catchup` olayı olabilir: yeniden bağlanınca mumlar da yenilenir. O an süren bir yakalama varsa
-  // bitişindeki `catchup` olayı bir kez daha yeniler.
+  // A `catchup` event may have been missed while disconnected: on reconnect the candles are refreshed too. If a catch-up is
+  // running at that moment, its `catchup` event at the end refreshes once more.
   es.addEventListener('open', () => {
     arm()
     if (!state.connected) { seedFromSystem(); set({ catchupSeq: state.catchupSeq + 1 }) }
@@ -91,7 +91,7 @@ function connect(): void {
   })
   es.addEventListener('error', () => {
     set({ connected: false })
-    // Tarayıcı yalnızca ağ kopmasında kendiliğinden yeniden bağlanır; sunucu/vekil HTTP hatası verirse akış kapanır.
+    // The browser reconnects by itself only on a network drop; if the server/proxy returns an HTTP error the stream closes.
     if (es.readyState === EventSource.CLOSED) {
       clearTimeout(watchdog)
       setTimeout(connect, RETRY_MS)

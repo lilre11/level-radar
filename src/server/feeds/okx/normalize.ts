@@ -1,6 +1,6 @@
 import type { Candle, FundingSample, Liquidation, OiSample, Ticker, TradeTick } from '../../../shared/types.ts'
 
-/** OKX satırı: [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]; vol kontrat cinsindendir, kullanılmaz. */
+/** OKX row: [ts, o, h, l, c, vol, volCcy, volCcyQuote, confirm]; vol is in contracts and is not used. */
 export function parseCandleRow(row: string[]): { candle: Candle; confirm: boolean } {
   return {
     candle: {
@@ -42,13 +42,13 @@ export function parseTicker(d: Row): Ticker {
   return { symbol: d.instId!, last: Number(d.last), open24h: Number(d.open24h), ts: Number(d.ts) }
 }
 
-/** oiCcy (coin) varsa o; yoksa oi (kontrat) × ctVal. */
+/** oiCcy (coin) if present; otherwise oi (contracts) × ctVal. */
 export function parseOi(d: Row, ctVal: number): OiSample {
   const oiCcy = numOrNull(d.oiCcy)
   return { symbol: d.instId!, ts: Number(d.ts), period: '1m', oiCoin: oiCcy ?? Number(d.oi) * ctVal }
 }
 
-/** ts: mesajın kendi ts alanı; yoksa fundingTime. */
+/** ts: the message's own ts field; otherwise fundingTime. */
 export function parseFunding(d: Row): FundingSample {
   const fundingTime = Number(d.fundingTime)
   const next = numOrNull(d.nextFundingTime)

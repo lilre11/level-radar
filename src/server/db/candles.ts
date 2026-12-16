@@ -51,7 +51,7 @@ export function firstCandleTs(db: DatabaseSync, symbol: string): number | null {
   return row.ts
 }
 
-/** [fromTs, toTs) içindeki eksik dakika aralıkları; sınırlar dakikaya hizalı olmalı. */
+/** Missing minute ranges inside [fromTs, toTs); the bounds must be minute-aligned. */
 export function findMissingMinutes(db: DatabaseSync, symbol: string, fromTs: number, toTs: number): Array<{ from: number; to: number }> {
   const rows = db.prepare('SELECT ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND ts < ? ORDER BY ts')
     .all(symbol, fromTs, toTs) as unknown as Array<{ ts: number }>

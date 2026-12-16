@@ -1,18 +1,18 @@
 import type { TouchSide } from '../../shared/alerts.ts'
 import type { Zone } from '../../shared/types.ts'
 
-/** Aynı sembol + yön için bölge aralıkları kesişen (ya da üye paylaşan) iki alarm arası en az bu kadar saat. */
+/** Minimum hours between two alerts for the same symbol + direction whose zone ranges overlap (or share members). */
 export const ALERT_DEDUP_HOURS = 4
 
-/** Dokunuş sayısı/retest için bakılan pencere (saat): aynı bölgeye bu süre içindeki önceki alarmlar sayılır. */
+/** Window (hours) examined for the touch count/retest: earlier alerts on the same zone within this time are counted. */
 export const TOUCH_WINDOW_HOURS = 24
 
 export interface ZoneTouch { zone: Zone; side: TouchSide }
 
 /**
- * 1m mum [l, h] bölgeyle [low, high] kesişiyorsa dokunmuştur (her bölge sayılır, puan ≥ 1).
- * Yön önceki kapanışa göre: bölgenin altındaysa from_below, üstündeyse from_above; bölgenin içindeyse
- * fiyat zaten oradadır, yeni alarm yok.
+ * A 1m candle [l, h] has touched the zone [low, high] if they intersect (every zone counts, score ≥ 1).
+ * Direction is relative to the previous close: below the zone → from_below, above it → from_above; if inside the zone
+ * the price is already there, so no new alert.
  */
 export function detectTouches(prevClose: number, bar: { h: number; l: number }, zones: Zone[]): ZoneTouch[] {
   const out: ZoneTouch[] = []
@@ -24,10 +24,10 @@ export function detectTouches(prevClose: number, bar: { h: number; l: number }, 
   return out
 }
 
-/** Dokunma fiyatı: bölgeye en yakın uç (alttan high, üstten low). */
+/** Touch price: the extreme closest to the zone (high from below, low from above). */
 export const touchPrice = (bar: { h: number; l: number }, side: TouchSide): number => side === 'from_below' ? bar.h : bar.l
 
-/** Bölgenin üstündeki/altındaki en yakın diğer bölgenin orta fiyatı (kesin üst/alt); yoksa null. */
+/** Mid price of the nearest other zone above/below the zone (strictly above/below); null if none. */
 export function neighbourMids(zone: Zone, zones: Zone[]): { nextAbove: number | null; nextBelow: number | null } {
   let above: Zone | null = null
   let below: Zone | null = null

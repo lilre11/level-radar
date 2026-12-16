@@ -1,15 +1,15 @@
 import type { StreamStatus } from '../shared/types.ts'
 
-/** Seçili sembolün fiyatı bu süredir gelmiyorsa OKX bağlantısı yok sayılır. */
+/** If the selected symbol's price has not arrived for this long, the OKX connection counts as down. */
 export const PRICE_STALE_MS = 15_000
 
 export interface BackfillProgress { symbol: string; doneMs: number; totalMs: number }
 
 export interface StatusInput {
-  /** Yerel sunucuyla SSE bağlantısı. */
+  /** SSE connection to the local server. */
   connected: boolean
   streams: Record<string, StreamStatus>
-  /** Sembol başına son fiyatın tarayıcıya ulaştığı an (istemci saati: cihaz saat farkından etkilenmez). */
+  /** Per symbol, when the last price reached the browser (client clock: unaffected by device clock skew). */
   priceAt: Record<string, number>
   backfill: Record<string, BackfillProgress>
 }
@@ -24,7 +24,7 @@ export function backfillPct(b: { doneMs: number; totalMs: number }): number {
   return b.totalMs > 0 ? Math.min(100, Math.floor((b.doneMs / b.totalMs) * 100)) : 100
 }
 
-/** Üst çubuğun tek durum şeridi; öncelik: yerel sunucu yok > OKX yok > geri dolduruluyor. */
+/** The top bar's single status strip; priority: no local server > no OKX > backfilling. */
 export function topStatus(s: StatusInput, symbol: string, now: number): TopStatus {
   if (!s.connected) return { kind: 'sse' }
   const at = s.priceAt[symbol]
@@ -38,14 +38,14 @@ export function topStatus(s: StatusInput, symbol: string, now: number): TopStatu
 
 export interface ConnView { cls: 'ok' | 'warn' | 'bad'; txt: string }
 
-/** Telegram noktası: sunucunun `telegram` durumu ('disabled' | 'unbound' | 'running' | 'error'). */
+/** Telegram dot: the server's `telegram` status ('disabled' | 'unbound' | 'running' | 'error'). */
 export function telegramView(status: string | null, sseUp: boolean): ConnView {
-  if (!sseUp || status === null) return { cls: 'warn', txt: 'bilinmiyor' }
+  if (!sseUp || status === null) return { cls: 'warn', txt: 'unknown' }
   switch (status) {
-    case 'running': return { cls: 'ok', txt: 'bağlı' }
-    case 'error': return { cls: 'bad', txt: 'hata' }
-    case 'unbound': return { cls: 'warn', txt: 'sohbet bağlı değil' }
-    case 'disabled': return { cls: 'warn', txt: 'kapalı' }
-    default: return { cls: 'warn', txt: 'bilinmiyor' }
+    case 'running': return { cls: 'ok', txt: 'connected' }
+    case 'error': return { cls: 'bad', txt: 'error' }
+    case 'unbound': return { cls: 'warn', txt: 'no chat linked' }
+    case 'disabled': return { cls: 'warn', txt: 'off' }
+    default: return { cls: 'warn', txt: 'unknown' }
   }
 }

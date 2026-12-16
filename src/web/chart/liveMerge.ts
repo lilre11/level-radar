@@ -2,19 +2,19 @@ import type { Candle, Tf } from '../../shared/types.ts'
 import { HOUR, tfStart } from '../../shared/time.ts'
 
 /**
- * Lightweight Charts saat dilimi bilmez; zaman damgaları +3 sa kaydırılır ki eksen Türkiye saatini (UTC+3) göstersin.
- * Kaydırılmış değerler yalnızca grafiğe girer; tfStart / API her zaman gerçek UTC ms ile çalışır.
+ * Lightweight Charts has no time zone support; timestamps are shifted by +3 h so the axis shows Turkey time (UTC+3).
+ * Shifted values only go into the chart; tfStart / the API always work with real UTC ms.
  */
 export const TR_OFFSET_S = 3 * HOUR / 1000
 
-/** Grafik çubuğu; `time` TSİ'ye kaydırılmış saniye. */
+/** Chart bar; `time` is seconds shifted to TRT. */
 export interface Bar { time: number; open: number; high: number; low: number; close: number }
 
 export const toBar = (c: Candle): Bar => ({ time: c.ts / 1000 + TR_OFFSET_S, open: c.o, high: c.h, low: c.l, close: c.c })
 
 /**
- * Canlı 1m mumu seçili zaman diliminin son çubuğuna katar; yeni kova ise yeni çubuk açar.
- * Son çubuktan eski kova (ya da hiç çubuk yoksa) null. Girdi dizisi değişmez.
+ * Merges the live 1m candle into the last bar of the selected timeframe; opens a new bar if it is a new bucket.
+ * Null if the bucket is older than the last bar (or there are no bars). The input array is not mutated.
  */
 export function mergeLiveCandle(bars: readonly Bar[], c: Candle, tf: Tf): { bars: Bar[]; bar: Bar } | null {
   const last = bars[bars.length - 1]

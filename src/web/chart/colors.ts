@@ -1,21 +1,21 @@
 import type { LevelFamily } from '../../shared/types.ts'
 
 export const FAMILIES: Array<{ id: LevelFamily; name: string }> = [
-  { id: 'daily', name: 'Günlük' },
-  { id: 'weekly', name: 'Haftalık' },
-  { id: 'monthly', name: 'Aylık/Yıllık' },
+  { id: 'daily', name: 'Daily' },
+  { id: 'weekly', name: 'Weekly' },
+  { id: 'monthly', name: 'Monthly/Yearly' },
   { id: 'npoc', name: 'nPOC' },
   { id: 'vwap', name: 'VWAP' },
-  { id: 'va', name: 'Değer alanı' },
-  { id: 'manual', name: 'Manuel' },
+  { id: 'va', name: 'Value area' },
+  { id: 'manual', name: 'Manual' },
 ]
 export const familyName = (id: LevelFamily) => FAMILIES.find(f => f.id === id)!.name
 
 let ctx: CanvasRenderingContext2D | null = null
 
 /**
- * CSS ifadesini (ör. `var(--fam-daily)`, OKLCH) Lightweight Charts'ın anladığı rgb()'ye çevirir.
- * Tarayıcı çözümler, tuval rgb'ye indirger: renklerin tek kaynağı styles.css belirteçleri kalır.
+ * Converts a CSS expression (e.g. `var(--fam-daily)`, OKLCH) to the rgb() that Lightweight Charts understands.
+ * The browser resolves it and the canvas reduces it to rgb: the styles.css tokens remain the single source of colours.
  */
 export function cssColor(expr: string, alpha = 1): string {
   ctx ??= document.createElement('canvas').getContext('2d', { willReadFrequently: true })!

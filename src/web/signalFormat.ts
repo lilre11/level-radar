@@ -7,48 +7,48 @@ import { FAMILIES } from './chart/colors.ts'
 const MINUS = '−'
 
 export const STATE_LABEL: Record<SignalState, string> = {
-  open: 'Açık', tp1: 'TP1', tp2: 'TP2', be: 'Başa baş', sl: 'Stop', timeout: 'Zaman aşımı', ambiguous: 'Belirsiz',
+  open: 'Open', tp1: 'TP1', tp2: 'TP2', be: 'Breakeven', sl: 'Stop', timeout: 'Timeout', ambiguous: 'Ambiguous',
 }
 export const TRIGGER_LABEL: Record<Trigger, string> = {
-  reaction: 'Seviye tepkisi', crt: 'CRT süpürmesi', breakout: 'Kırılım kabulü',
+  reaction: 'Level reaction', crt: 'CRT sweep', breakout: 'Breakout',
 }
-/** Gönderilmeme gerekçeleri (kısa; liste satırında). */
+/** Reasons a signal was not sent (short; in the list row). */
 export const REASON_LABEL: Record<Reason, string> = {
-  filtered: 'TP1 < 1,5R', low_score: 'düşük puan', conflict: 'zıt yön çakışması', dedup: 'tekrar (4 sa)',
-  sl_too_wide: 'SL > %3', no_target: 'hedef yok', data_gap: 'veri boşluğu',
+  filtered: 'TP1 < 1.5R', low_score: 'low score', conflict: 'opposing direction conflict', dedup: 'duplicate (4 h)',
+  sl_too_wide: 'SL > 3%', no_target: 'no target', data_gap: 'data gap',
 }
 
-/** Gönderilmeme gerekçeleri (çekmecede uzun biçim). */
+/** Reasons a signal was not sent (long form in the drawer). */
 export const REASON_LONG: Record<Reason, string> = {
-  filtered: 'TP1 brüt R değeri 1,5’in altında',
-  low_score: 'Güven puanı eşiğin (50) altında',
-  conflict: 'Aynı kapanışta zıt yönde aday vardı; ikisi de gönderilmedi',
-  dedup: 'Son 4 saatte ortak seviyeli, aynı yönde gönderilmiş sinyal vardı',
-  sl_too_wide: 'Stop mesafesi %3’ten büyük',
-  no_target: 'Sinyal yönünde hedef bölge yok',
-  data_gap: 'Tetik anında veri boşluğu vardı',
+  filtered: 'TP1 gross R is below 1.5',
+  low_score: 'Confidence is below the threshold (50)',
+  conflict: 'There was a candidate in the opposite direction on the same close; neither was sent',
+  dedup: 'A signal in the same direction sharing a level was sent in the last 4 hours',
+  sl_too_wide: 'Stop distance is greater than 3%',
+  no_target: 'No target zone in the signal direction',
+  data_gap: 'There was a data gap at trigger time',
 }
 
-/** Fiyatın giriş/SL'ye göre R çarpanı (SL = −1, giriş = 0). */
+/** The price's R multiple relative to entry/SL (SL = −1, entry = 0). */
 export function priceToR(s: Pick<Signal, 'direction' | 'entry' | 'sl'>, price: number): number {
   return s.direction === 'long' ? (price - s.entry) / (s.entry - s.sl) : (s.entry - price) / (s.sl - s.entry)
 }
 
 const SCORE_LABEL: Record<string, string> = {
-  families: 'Bölgedeki ek aile',
-  htf: 'Haftalık veya aylık/yıllık aile',
-  tf4h: 'Tetik zaman dilimi 4h',
-  liq: 'Süpürülen tarafta likidasyon ≥ 1 M$ (60 dk)',
-  funding: 'Funding kalabalık aleyhine aşırı',
-  volume: 'Tetik mumunda hacim ≥ 2 × ort.',
-  taker: 'Alıcı payı yönle uyumlu (≥ %55)',
-  macro: '±30 dk makro olay',
+  families: 'Extra families in the zone',
+  htf: 'Weekly or monthly/yearly family',
+  tf4h: 'Trigger timeframe is 4h',
+  liq: 'Liquidation on the swept side ≥ 1 M$ (60 min)',
+  funding: 'Funding extreme against the crowd',
+  volume: 'Trigger candle volume ≥ 2 × avg.',
+  taker: 'Taker share aligned with the direction (≥ 55%)',
+  macro: 'Macro event within ±30 min',
 }
 
-/** Puan bileşeni etiketi (spec §10.5); bilinmeyen anahtar olduğu gibi döner. */
+/** Score component label (spec §10.5); an unknown key is returned as is. */
 export function scorePartLabel(key: string, trigger: Trigger): string {
-  if (key === 'trigger') return `Tetik: ${TRIGGER_LABEL[trigger]}`
-  if (key === 'oi') return trigger === 'breakout' ? 'OI artışı ≥ %0,5 (30 dk)' : 'OI düşüşü ≥ %0,5 (30 dk)'
+  if (key === 'trigger') return `Trigger: ${TRIGGER_LABEL[trigger]}`
+  if (key === 'oi') return trigger === 'breakout' ? 'OI increase ≥ 0.5% (30 min)' : 'OI decrease ≥ 0.5% (30 min)'
   return SCORE_LABEL[key] ?? key
 }
 
@@ -63,49 +63,47 @@ export const reasonLabel = (r: Reason): string => REASON_LABEL[r]
 /** 'BTC-USDT-SWAP' → 'BTC' */
 export const symbolShort = (instId: string): string => instId.split('-')[0] ?? instId
 
-/** '+1,80R' / '−1,00R' / '0,00R' (sıfıra yuvarlanan işaretsiz); null → '—'. */
+/** '+1.80R' / '−1.00R' / '0.00R' (unsigned when it rounds to zero); null → '—'. */
 export function formatR(x: number | null, digits = 2): string {
   if (x === null) return '—'
   const body = Math.abs(x).toFixed(digits)
-  if (Number(body) === 0) return `${body.replace('.', ',')}R`
-  return `${x < 0 ? MINUS : '+'}${body.replace('.', ',')}R`
+  if (Number(body) === 0) return `${body}R`
+  return `${x < 0 ? MINUS : '+'}${body}R`
 }
 
-/** API yüzdeleri zaten 0–100: '%11,1'; null → '—'. */
+/** API percentages are already 0–100: '11.1%'; null → '—'. */
 export function formatPercent(x: number | null, digits = 1): string {
-  return x === null ? '—' : `%${x.toFixed(digits).replace('.', ',')}`
+  return x === null ? '—' : `${x.toFixed(digits)}%`
 }
 
-/** R değerinin renk sınıfı (formatR'nin sıfıra yuvarladığı değerler nötr). */
+/** Colour class of an R value (values that formatR rounds to zero are neutral). */
 export function rClass(x: number | null, digits = 2): 'pos' | 'neg' | 'zero' | '' {
   if (x === null) return ''
   if (Number(Math.abs(x).toFixed(digits)) === 0) return 'zero'
   return x > 0 ? 'pos' : 'neg'
 }
 
-/** Türkçe girdi: '0,05', '5.000', '1.234,5'. Boş ya da geçersizse null. */
+/** English input: '0.05', '5,000', '1,234.5'. Null if empty or invalid. */
 export function parseDecimal(text: string): number | null {
   const t = text.replace(/\s/g, '')
   if (!t) return null
   let norm: string
   if (t.includes(',')) {
-    if (t.split(',').length > 2) return null
-    norm = t.replace(/\./g, '').replace(',', '.')
-  } else if (/^[1-9]\d{0,2}(\.\d{3})+$/.test(t)) {
-    norm = t.replace(/\./g, '')
+    if (!/^[1-9]\d{0,2}(,\d{3})+(\.\d+)?$/.test(t)) return null
+    norm = t.replace(/,/g, '')
   } else {
     norm = t
   }
   return /^\d+(\.\d+)?$/.test(norm) ? Number(norm) : null
 }
 
-/** Aile sayısı ortalaması: '3,1'. */
-export const formatDecimalOne = (x: number): string => x.toFixed(1).replace('.', ',')
+/** Average family count: '3.1'. */
+export const formatDecimalOne = (x: number): string => x.toFixed(1)
 
-const decimalFmt = new Intl.NumberFormat('tr-TR', { maximumFractionDigits: 8 })
+const decimalFmt = new Intl.NumberFormat('en-US', { maximumFractionDigits: 8 })
 export const formatDecimal = (x: number): string => decimalFmt.format(x)
 
-/** Wilson %95 aralığı (yüzde olarak [alt, üst]); n = 0 ise null. */
+/** Wilson 95% interval (as percent [low, high]); null if n = 0. */
 export function wilson(k: number, n: number, z = 1.96): [number, number] | null {
   if (n === 0) return null
   const p = k / n
@@ -115,16 +113,16 @@ export function wilson(k: number, n: number, z = 1.96): [number, number] | null 
   return [(100 * (c - m)) / d, (100 * (c + m)) / d]
 }
 
-/** '%0–79' */
+/** '0–79%' */
 export function formatCi(k: number, n: number): string | null {
   const w = wilson(k, n)
-  return w ? `%${Math.max(0, Math.round(w[0]))}–${Math.round(w[1])}` : null
+  return w ? `${Math.max(0, Math.round(w[0]))}–${Math.round(w[1])}%` : null
 }
 
-/** API yalnızca oran verir; sayı = oran × payda (yuvarlanınca tam). */
+/** The API only gives a rate; count = rate × denominator (exact once rounded). */
 export const hitCount = (pct: number | null, of: number): number => (pct === null ? 0 : Math.round((pct * of) / 100))
 
-/** Bölge etiketleri: üye kimlikleri sinyal anı anlık görüntüsünden etiket + aileye çevrilir. */
+/** Zone tags: member ids are mapped to label + family from the signal-time snapshot. */
 export function zoneTags(s: Signal): Array<{ label: string; family: LevelFamily }> {
   const byId = new Map(s.levelsSnapshot.map(l => [l.id, l]))
   return s.zoneMembers.flatMap(id => {
@@ -136,7 +134,7 @@ export function zoneTags(s: Signal): Array<{ label: string; family: LevelFamily 
 const TF_ORDER: readonly SignalTf[] = ['1m', '5m', '15m', '1h', '4h']
 const FAMILY_ORDER: readonly LevelFamily[] = FAMILIES.map(f => f.id)
 
-/** Dağılım tablosu: zaman dilimi, tetik (alfabetik), aile (taslak sırası). */
+/** Breakdown table: timeframe, trigger (alphabetical), family (draft order). */
 export function orderBreakdown<T extends Pick<StatsBreakdownRow, 'trigger' | 'tf' | 'family'>>(rows: T[]): T[] {
   return [...rows].sort((a, b) =>
     TF_ORDER.indexOf(a.tf) - TF_ORDER.indexOf(b.tf)
@@ -147,8 +145,8 @@ export function orderBreakdown<T extends Pick<StatsBreakdownRow, 'trigger' | 'tf
 export type DistKey = 'sl' | 'tp1be' | 'tp2' | 'timeout' | 'ambiguous' | 'open'
 
 /**
- * Sonuç çubuğu segmentleri. API toplamları durum başına sayı vermez: SL ve TP2 yüzdelerinden sayılar türetilir,
- * karar verilmişlerden kalan TP1 / başa baş tek segmentte toplanır.
+ * Outcome bar segments. The API totals give no per-state count: counts are derived from the SL and TP2 percentages,
+ * and the TP1 / breakeven remainder of the decided signals is collected in a single segment.
  */
 export function distSegments(t: StatsTotals): Array<{ key: DistKey; count: number }> {
   const sl = hitCount(t.slPct, t.decided)
@@ -165,16 +163,16 @@ export function distSegments(t: StatsTotals): Array<{ key: DistKey; count: numbe
 }
 
 export interface SignalFilter {
-  /** Girdiklerim = userAction 'taken'. */
+  /** My trades = userAction 'taken'. */
   scope: 'all' | 'mine'
   showUnsent: boolean
-  /** null = tüm sürümler. */
+  /** null = all versions. */
   version: number | null
-  /** instId ('' = hepsi). */
+  /** instId ('' = all). */
   symbol: string
   trigger: '' | Trigger
   tf: '' | SignalTf
-  /** Aile ve durum sunucuda süzülmez: yüklenen satırlarda istemci süzer. */
+  /** Family and state are not filtered on the server: the client filters the loaded rows. */
   family: '' | LevelFamily
   state: '' | SignalState
   /** [from, to) ms (UTC). */
@@ -187,8 +185,8 @@ export const DEFAULT_FILTER: SignalFilter = {
 }
 
 /**
- * /api/signals sorgusu. statsOnly: /api/signals/stats yalnızca scope, sürüm ve sent kabul eder;
- * istatistik hiçbir zaman gönderilmeyen adayları saymaz.
+ * /api/signals query. statsOnly: /api/signals/stats only accepts scope, version and sent;
+ * the statistics never count candidates that were not sent.
  */
 export function signalQuery(f: SignalFilter, statsOnly = false): URLSearchParams {
   const q = new URLSearchParams()
@@ -204,7 +202,7 @@ export function signalQuery(f: SignalFilter, statsOnly = false): URLSearchParams
   return q
 }
 
-/** Sunucunun uyguladığı süzgeçlerin istemci karşılığı (SSE olaylarını listeye uygulamak için). */
+/** Client-side counterpart of the filters the server applies (to apply SSE events to the list). */
 export function matchesServerFilter(s: Signal, f: SignalFilter): boolean {
   return (f.showUnsent || s.sent)
     && (f.scope === 'all' || s.userAction === 'taken')
@@ -225,8 +223,8 @@ export type SignalEvent =
   | { kind: 'update'; signal: Signal; update: SignalUpdate }
 
 /**
- * SSE olayını id'ye göre azalan listeye uygular: uyan satır yerinde değişir ya da sıralı girer, uymayan çıkar.
- * Sayfalama sürüyorsa (hasMore) yüklü pencerenin altına düşecek yeni satır eklenmez: sonraki sayfa onu getirir.
+ * Applies an SSE event to the list sorted by id descending: a matching row is changed in place or inserted in order, a non-matching one is removed.
+ * While paging continues (hasMore), a new row that would fall below the loaded window is not added: the next page brings it.
  */
 export function applySignalEvent(rows: Signal[], ev: SignalEvent, f: SignalFilter, hasMore: boolean): Signal[] {
   const s = ev.signal
@@ -240,8 +238,8 @@ export function applySignalEvent(rows: Signal[], ev: SignalEvent, f: SignalFilte
 }
 
 /**
- * 'YYYY-MM-DD' (Türkiye günü) → UTC ms; endOfDay ise ertesi gün 00:00 TSİ (dışlayıcı üst sınır). Geçersizse null.
- * Yıl yazılırken tarayıcı '0002-12-04' gibi ara değerler yollar: 1970 öncesi geçersiz sayılır (sunucu negatif ts'i reddeder).
+ * 'YYYY-MM-DD' (Turkey day) → UTC ms; if endOfDay, 00:00 TRT of the next day (exclusive upper bound). Null if invalid.
+ * While the year is being typed the browser sends intermediate values like '0002-12-04': anything before 1970 counts as invalid (the server rejects a negative ts).
  */
 export function dateToTs(value: string, endOfDay: boolean): number | null {
   const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(value)

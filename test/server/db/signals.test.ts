@@ -17,15 +17,15 @@ function mk(over: Partial<Omit<Signal, 'id'>> = {}): Omit<Signal, 'id'> {
     scoreParts: [{ key: 'tf', points: 20 }, { key: 'macro', points: null }],
     zoneMembers: ['a', 'b'], families: ['daily', 'vwap'],
     levelsSnapshot: [{ id: 'a', symbol: 'BTC-USDT-SWAP', kind: 'PDL', family: 'daily', price: 99, label: 'PDL' }],
-    notes: ["ayrıca 15m'de de"], paramVersion: 1, sent: true, reasons: [], primaryState: null,
+    notes: ["also on 15m"], paramVersion: 1, sent: true, reasons: [], primaryState: null,
     state: 'open', tp1Hit: false, rGross: null, rNet: null, mfeR: 0, maeR: 0,
     resolvedAt: null, lastCheckedTs: 1_000, userAction: null, telegramMsgId: null,
     ...over,
   }
 }
 
-describe('signals deposu', () => {
-  it('ekle-oku gidiş dönüşü JSON alanlar dahil', () => {
+describe('signals store', () => {
+  it('insert-read round trip including JSON fields', () => {
     const db = openDb(':memory:')
     const s = mk({ tp2: null, reasons: ['dedup'], primaryState: 'dedup', sent: false })
     const id = insertSignal(db, s)
@@ -33,7 +33,7 @@ describe('signals deposu', () => {
     expect(getSignal(db, id + 99)).toBeNull()
   })
 
-  it('listSignals süzgeçleri ve beforeId sayfalaması', () => {
+  it('listSignals filters and beforeId pagination', () => {
     const db = openDb(':memory:')
     const a = insertSignal(db, mk({ ts: 1000 }))
     const b = insertSignal(db, mk({ ts: 2000, symbol: 'ETH-USDT-SWAP', tf: '4h', trigger: 'crt', sent: false }))
@@ -54,7 +54,7 @@ describe('signals deposu', () => {
     expect(ids({ limit: 10, fromTs: 2000, toTs: 2000 })).toEqual([])
   })
 
-  it('listOpenSignals yalnızca sonuçlanmamışları döner', () => {
+  it('listOpenSignals returns only unresolved ones', () => {
     const db = openDb(':memory:')
     const open = insertSignal(db, mk())
     const tp1 = insertSignal(db, mk())
@@ -63,13 +63,13 @@ describe('signals deposu', () => {
     updateSignalOutcome(db, tp1, { state: 'tp1', tp1Hit: true })
     updateSignalOutcome(db, done, { state: 'sl', rGross: -1, rNet: -1.1, resolvedAt: 5000 })
     updateSignalOutcome(db, tp1Final, { state: 'tp1', tp1Hit: true, resolvedAt: 5000 })
-    // data_gap / no_target: sonuç takibi atlar (resolvedAt dolu, state 'open' kalır)
+    // data_gap / no_target: outcome tracking skips them (resolvedAt set, state stays 'open')
     const skipped = insertSignal(db, mk({ reasons: ['data_gap'] }))
     updateSignalOutcome(db, skipped, { resolvedAt: 1_000 })
     expect(listOpenSignals(db).map(s => s.id)).toEqual([open, tp1])
   })
 
-  it('updateSignalOutcome kısmi yama uygular', () => {
+  it('updateSignalOutcome applies a partial patch', () => {
     const db = openDb(':memory:')
     const id = insertSignal(db, mk())
     updateSignalOutcome(db, id, { mfeR: 1.5, maeR: -0.4, lastCheckedTs: 9000 })
@@ -78,7 +78,7 @@ describe('signals deposu', () => {
     expect(getSignal(db, id)).toMatchObject({ state: 'tp2', tp1Hit: true, rGross: 2, rNet: 1.9, resolvedAt: 9000, mfeR: 1.5 })
   })
 
-  it('signal_updates, userAction ve telegramMsgId', () => {
+  it('signal_updates, userAction and telegramMsgId', () => {
     const db = openDb(':memory:')
     const id = insertSignal(db, mk())
     insertSignalUpdate(db, { signalId: id, ts: 2000, state: 'tp1', price: 110, rGross: 2, rNet: 1.9 })
@@ -94,7 +94,7 @@ describe('signals deposu', () => {
     expect(getSignal(db, id)!.telegramMsgId).toBe(777)
   })
 
-  it('findSentByMember: sent=1, aynı sembol/yön, ortak üye, pencere içi', () => {
+  it('findSentByMember: sent=1, same symbol/direction, shared member, within window', () => {
     const db = openDb(':memory:')
     const hit = insertSignal(db, mk({ ts: 5000, zoneMembers: ['x', 'b'] }))
     insertSignal(db, mk({ ts: 5000, sent: false, zoneMembers: ['b'] }))
@@ -106,7 +106,7 @@ describe('signals deposu', () => {
     expect(findSentByMember(db, 'BTC-USDT-SWAP', 'long', [], 0)).toEqual([])
   })
 
-  it('upsertParamVersion: aynı JSON aynı sürüm, farklı JSON önceki+1', () => {
+  it('upsertParamVersion: same JSON same version, different JSON previous+1', () => {
     const db = openDb(':memory:')
     expect(upsertParamVersion(db, '{"a":1}', 100)).toBe(1)
     expect(upsertParamVersion(db, '{"a":1}', 200)).toBe(1)
@@ -116,7 +116,7 @@ describe('signals deposu', () => {
     expect(getParamVersion(db, 9)).toBeNull()
   })
 
-  it('openDb iki kez açılınca schema_version 1-7', () => {
+  it('openDb opened twice gives schema_version 1-7', () => {
     const dir = mkdtempSync(join(tmpdir(), 'radar-'))
     try {
       const path = join(dir, 'radar.db')

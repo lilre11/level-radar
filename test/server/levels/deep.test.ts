@@ -39,7 +39,7 @@ describe('DeepTracker', () => {
     expect(DEEP_START).toBe(U(2020, 0, 1))
   })
 
-  it('hazır değilse boş ve yazmaz', () => {
+  it('empty and does not write if not ready', () => {
     const { db, t } = fresh()
     const asOf = U(2026, 11, 4)
     upsertCandles1h(db, SYM, hourlyFlat(U(2026, 0, 1), asOf, 60000, { [U(2026, 7, 12)]: { l: 49000 } }))
@@ -50,15 +50,15 @@ describe('DeepTracker', () => {
     expect(t.levelsAt(50000, asOf, S)).toEqual([])
   })
 
-  it('ensure tek işlemdir: yarıda hata verirse hiçbir yazım kalmaz', () => {
+  it('ensure is a single transaction: if it fails midway no write remains', () => {
     const { db, t } = fresh()
     const { asOf } = seedDeep(db, SYM)
-    // Profiller uçlardan önce yazılır; uç yazımı patlayınca profiller de geri alınmalı.
+    // Profiles are written before the extremes; when the extreme write blows up, the profiles must be rolled back too.
     db.exec(`CREATE TRIGGER boz BEFORE INSERT ON deep_extremes BEGIN SELECT RAISE(ABORT, 'boz'); END`)
     expect(() => t.ensure(asOf, limits)).toThrow('boz')
     expect(db.prepare("SELECT COUNT(*) AS n FROM profiles WHERE source = '1h'").get()).toEqual({ n: 0 })
     expect(kvGet(db, deepCheckedKey(SYM))).toBeUndefined()
-    // Açık işlem kalmadı
+    // No open transaction left
     db.exec('BEGIN')
     db.exec('ROLLBACK')
     db.exec('DROP TRIGGER boz')
@@ -66,34 +66,34 @@ describe('DeepTracker', () => {
     expect(listExtremes(db, SYM).length).toBeGreaterThan(0)
   })
 
-  it('dokunulmamış ay dibi listelenir, tekrar ziyaret edilen listelenmez', () => {
+  it('an untouched month low is listed, a revisited one is not', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     t.ensure(asOf, limits)
     const ls = t.levelsAt(price, asOf, S)
     expect(byId(ls, `NML:${U(2026, 7, 1)}`)).toEqual({
-      id: `NML:${U(2026, 7, 1)}`, symbol: SYM, kind: 'NML', family: 'monthly', price: 49000, label: 'Ay D 2026-08',
+      id: `NML:${U(2026, 7, 1)}`, symbol: SYM, kind: 'NML', family: 'monthly', price: 49000, label: 'Month L 2026-08',
     })
     expect(ids(ls)).not.toContain(`NML:${U(2026, 8, 1)}`)
     expect(ls.some(l => l.kind === 'NYL' || l.kind === 'NYH')).toBe(false)
-    // Eylül dibi Ekim'deki 51.500 mumunun kapanışında dokunulmuş
+    // The September low was touched at the close of the 51,500 candle in October
     const sep = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 8, 1) && e.side === 'L')!
     expect(sep.touchedAt).toBe(U(2026, 9, 15, 7) + HOUR)
   })
 
-  it('önceki ay derin kümede yok', () => {
+  it('the previous month is not in the deep set', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     t.ensure(asOf, limits)
     const ls = t.levelsAt(price, asOf, S)
     expect(ids(ls)).not.toContain(`NML:${U(2026, 10, 1)}`)
     expect(byId(ls, `NML:${U(2026, 9, 1)}`)?.price).toBe(51500)
-    // Kasım satırı var ve dokunulmamış: yalnızca önceki ay kuralı onu dışarıda tutuyor
+    // The November row exists and is untouched: only the previous-month rule keeps it out
     const nov = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 10, 1) && e.side === 'L')!
     expect(nov).toMatchObject({ price: 53000, touchedAt: null })
   })
 
-  it('ocak kuralı', () => {
+  it('January rule', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2025, 0, 1), U(2026, 1, 10), 60000, { [U(2025, 11, 10)]: { l: 45000 } }))
     ready(db)
@@ -102,11 +102,11 @@ describe('DeepTracker', () => {
     expect(ids(jan)).not.toContain(`NYL:${U(2025, 0, 1)}`)
     expect(ids(jan)).not.toContain(`NML:${U(2025, 11, 1)}`)
     const feb = t.levelsAt(50000, U(2026, 1, 10), S)
-    expect(byId(feb, `NYL:${U(2025, 0, 1)}`)).toMatchObject({ kind: 'NYL', family: 'monthly', price: 45000, label: 'Yıl D 2025' })
+    expect(byId(feb, `NYL:${U(2025, 0, 1)}`)).toMatchObject({ kind: 'NYL', family: 'monthly', price: 45000, label: 'Year L 2025' })
     expect(ids(feb)).not.toContain(`NML:${U(2025, 11, 1)}`)
   })
 
-  it('ocak kuralı, fiyat önce kasımda görülmüş', () => {
+  it('January rule, price seen in November first', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2025, 0, 1), U(2026, 1, 10), 60000, {
       [U(2025, 10, 10)]: { l: 45000 },
@@ -121,7 +121,7 @@ describe('DeepTracker', () => {
     expect(ids(jan)).not.toContain(`NML:${U(2025, 10, 1)}`)
   })
 
-  it('yıl ucu aynı fiyattaki ay ucunu bastırır', () => {
+  it('a year extreme suppresses a month extreme at the same price', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
       [U(2024, 2, 10)]: { h: 56000 },
@@ -130,12 +130,12 @@ describe('DeepTracker', () => {
     ready(db)
     t.ensure(U(2025, 5, 1), limits)
     const ls = t.levelsAt(50000, U(2025, 5, 1), S)
-    expect(byId(ls, `NYH:${U(2024, 0, 1)}`)).toMatchObject({ kind: 'NYH', family: 'monthly', price: 56000, label: 'Yıl Y 2024' })
+    expect(byId(ls, `NYH:${U(2024, 0, 1)}`)).toMatchObject({ kind: 'NYH', family: 'monthly', price: 56000, label: 'Year H 2024' })
     expect(ids(ls)).not.toContain(`NMH:${U(2024, 2, 1)}`)
-    expect(byId(ls, `NMH:${U(2024, 8, 1)}`)).toMatchObject({ kind: 'NMH', family: 'monthly', price: 54000, label: 'Ay Y 2024-09' })
+    expect(byId(ls, `NMH:${U(2024, 8, 1)}`)).toMatchObject({ kind: 'NMH', family: 'monthly', price: 54000, label: 'Month H 2024-09' })
   })
 
-  it("dönem sonu koruması: asOf'ta bitmemiş yılın ucu ve POC'u, sonra kurulmuş olsa da görünmez", () => {
+  it("period-end guard: the extreme and POC of a year not ended at asOf are not visible, even if built later", () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
       [U(2024, 2, 10)]: { h: 56000 },
@@ -146,13 +146,13 @@ describe('DeepTracker', () => {
     expect(ids(t.levelsAt(50000, U(2025, 5, 1), S))).toContain(`NYH:${U(2024, 0, 1)}`)
     const y = listProfiles(db, SYM, 'Y', 0)
     expect(y.map(p => p.sessionStart)).toEqual([U(2024, 0, 1)])
-    expect(y[0]!.touchedAt).toBeNull() // dokunulmamış: 15 Ara'da onu yalnızca dönem sonu koruması gizler
+    expect(y[0]!.touchedAt).toBeNull() // untouched: on 15 Dec only the period-end guard hides it
     const dec = ids(t.levelsAt(50000, U(2024, 11, 15), S))
     expect(dec).not.toContain(`NYH:${U(2024, 0, 1)}`)
     expect(dec).not.toContain(`NPOC_Y:${U(2024, 0, 1)}`)
   })
 
-  it('ikili tepe tek seviye', () => {
+  it('a double top is a single level', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
       [U(2024, 2, 10)]: { h: 56000 },
@@ -164,12 +164,12 @@ describe('DeepTracker', () => {
     expect(ids(ls)).toContain(`NYH:${U(2024, 0, 1)}`)
     expect(ids(ls)).not.toContain(`NMH:${U(2024, 2, 1)}`)
     expect(ids(ls)).not.toContain(`NMH:${U(2024, 6, 1)}`)
-    // Temmuz satırı dokunulmamış: yok olması fiyat birleştirmesinden
+    // The July row is untouched: its absence is due to price merging
     const jul = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2024, 6, 1) && e.side === 'H')!
     expect(jul.touchedAt).toBeNull()
   })
 
-  it('1H dokunuşu kapanışta sayılır', () => {
+  it('a 1H touch counts at the close', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     const T = asOf
@@ -180,12 +180,12 @@ describe('DeepTracker', () => {
     expect(ids(t.levelsAt(price, T + HOUR + 1, S))).not.toContain(id)
   })
 
-  it('sentetik boşluk POC\'u emekli eder', () => {
+  it('a synthetic gap retires the POC', () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 0, 1), 95))
     upsertCandles1h(db, SYM, [
       ...makeHourlyCandles(U(2025, 0, 1), 1, () => ({ o: 100, h: 100, l: 97, c: 100 })),
-      // 01:00 ve 02:00 eksik
+      // 01:00 and 02:00 missing
       ...hourlyFlat(U(2025, 0, 1, 3), U(2025, 1, 1), 90, { [U(2025, 0, 1, 3)]: { h: 93 } }),
     ])
     ready(db)
@@ -196,12 +196,12 @@ describe('DeepTracker', () => {
     expect(y[0]!.poc).toBeCloseTo(95.05, 6)
     expect(y[0]!.touchedAt).toBe(U(2025, 0, 1, 1) + HOUR)
     expect(ids(t.levelsAt(90, U(2025, 1, 1), S))).not.toContain(`NPOC_Y:${U(2024, 0, 1)}`)
-    // Uç yalnızca gerçek mumdan: aynı 90 düşüğü sentetik 01:00 satırında daha önce görünse de at_ts gerçek 03:00 mumu
+    // The extreme comes only from a real candle: even if the same 90 low appeared earlier in the synthetic 01:00 row, at_ts is the real 03:00 candle
     const janLow = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2025, 0, 1) && e.side === 'L')!
     expect(janLow).toMatchObject({ price: 90, atTs: U(2025, 0, 1, 3) })
   })
 
-  describe('ayın son saatindeki uç kendini emekli etmez', () => {
+  describe('an extreme in the last hour of the month does not retire itself', () => {
     const lastHour = U(2026, 10, 30, 23)
     const seed = (db: DatabaseSync) => {
       upsertCandles1h(db, SYM, hourlyFlat(U(2026, 10, 1), U(2026, 11, 4), 60000, { [lastHour]: { l: 50000 } }))
@@ -210,7 +210,7 @@ describe('DeepTracker', () => {
     const novLow = (db: DatabaseSync) =>
       listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 10, 1) && e.side === 'L')!
 
-    it('yeni satır', () => {
+    it('new row', () => {
       const { db, t } = fresh()
       seed(db)
       kvSet(db, deepCheckedKey(SYM), lastHour)
@@ -219,7 +219,7 @@ describe('DeepTracker', () => {
       expect(ids(t.levelsAt(52000, U(2027, 1, 1), S))).toContain(`NML:${U(2026, 10, 1)}`)
     })
 
-    it('var olan satır: denetim dönem sonundan önce başlamaz', () => {
+    it('existing row: the check does not start before the period end', () => {
       const { db, t } = fresh()
       seed(db)
       t.ensure(U(2026, 11, 4), limits)
@@ -231,7 +231,7 @@ describe('DeepTracker', () => {
     })
   })
 
-  it('yakalanan 1m dokunuşu ensure\'da işlenir', () => {
+  it('a caught-up 1m touch is processed in ensure', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     t.ensure(asOf, limits)
@@ -243,19 +243,19 @@ describe('DeepTracker', () => {
     const aug = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 7, 1) && e.side === 'L')!
     expect(aug.touchedAt).toBe(ts)
     expect(ids(t.levelsAt(price, ts + 10 * MIN, S))).not.toContain(id)
-    expect(kvGet(db, deepCheckedKey(SYM))).toBe(asOf) // 1H kapsamının sonu
+    expect(kvGet(db, deepCheckedKey(SYM))).toBe(asOf) // end of 1H coverage
   })
 
-  it('1m boşluğu ve bayat 1H: sonradan gelen 1H mumu denetimden kaçmaz', () => {
+  it('1m gap and stale 1H: a 1H candle arriving later does not escape the check', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     const id = `NML:${U(2026, 7, 1)}`
-    // 1m deposu asOf + 2 sa'te başlar (asOf..asOf+2 sa boşluk); 1H deposu asOf'ta biter (bayat).
+    // The 1m store starts at asOf + 2 h (gap asOf..asOf+2 h); the 1H store ends at asOf (stale).
     upsertCandles(db, SYM, makeCandles(asOf + 2 * HOUR, 60, () => ({ o: 55000, h: 55000, l: 55000, c: 55000 })))
     const now = asOf + 3 * HOUR
     t.ensure(now, limits)
     expect(ids(t.levelsAt(price, now, S, true))).toContain(id)
-    // Boşluğu kapatan 1H mumu Ağustos dibini (49.000) keser.
+    // The 1H candle that closes the gap cuts the August low (49,000).
     upsertCandles1h(db, SYM, hourlyFlat(asOf, asOf + 3 * HOUR, 55000, { [asOf]: { l: 48900 } }))
     t.ensure(now, limits)
     const aug = listExtremes(db, SYM).find(e => e.period === 'M' && e.periodStart === U(2026, 7, 1) && e.side === 'L')!
@@ -263,10 +263,10 @@ describe('DeepTracker', () => {
     expect(ids(t.levelsAt(price, now, S, true))).not.toContain(id)
   })
 
-  describe('eski H oturumları', () => {
+  describe('old W sessions', () => {
     const now = U(2025, 11, 1)
-    const wA = U(2025, 3, 28) // satırı yok, 1H'den kurulur
-    const wB = U(2025, 4, 5) // 1m'den kurulmuş, yaşlanmış satır
+    const wA = U(2025, 3, 28) // no row, built from 1H
+    const wB = U(2025, 4, 5) // built from 1m, aged row
     const seed = (db: DatabaseSync) => {
       upsertCandles1h(db, SYM, hourlyFlat(wA, wB, 100))
       upsertCandles1h(db, SYM, hourlyFlat(wB, wB + 7 * DAY, 101))
@@ -277,7 +277,7 @@ describe('DeepTracker', () => {
     const source = (db: DatabaseSync, start: number) =>
       (db.prepare("SELECT source FROM profiles WHERE symbol = ? AND session = 'W' AND session_start = ?").get(SYM, start) as { source: string }).source
 
-    it('yaşlanmış 1m H oturumu yeniden kurulmaz', () => {
+    it('an aged 1m W session is not rebuilt', () => {
       const { db, t } = fresh()
       seed(db)
       t.ensure(now, limits)
@@ -288,25 +288,25 @@ describe('DeepTracker', () => {
       expect(w.get(wA)!.touchedAt).toBeNull()
       expect(source(db, wA)).toBe('1h')
       const ls = t.levelsAt(110, now, S)
-      expect(byId(ls, `NPOC_W:${wB}`)).toMatchObject({ kind: 'NPOC_W', family: 'npoc', price: 100.05, label: 'nPOC-H 2025-05-05' })
-      expect(byId(ls, `NPOC_W:${wA}`)).toMatchObject({ kind: 'NPOC_W', family: 'npoc', label: 'nPOC-H 2025-04-28' })
+      expect(byId(ls, `NPOC_W:${wB}`)).toMatchObject({ kind: 'NPOC_W', family: 'npoc', price: 100.05, label: 'nPOC-W 2025-05-05' })
+      expect(byId(ls, `NPOC_W:${wA}`)).toMatchObject({ kind: 'NPOC_W', family: 'npoc', label: 'nPOC-W 2025-04-28' })
     })
 
-    it('yaş sınırı içindeki H oturumu derin listede yok', () => {
+    it('a W session within the age limit is not in the deep list', () => {
       const { db, t } = fresh()
       seed(db)
       const cutoff = now - limits.maxAgeDays.W * DAY
       t.ensure(now, limits)
-      // ensure yaş sınırı içindeki oturumları kurmaz
+      // ensure does not build sessions within the age limit
       expect(listProfiles(db, SYM, 'W', cutoff)).toEqual([])
-      // Mevcut izleyicinin kurduğu dokunulmamış bir satır olsa da derin listeye girmez
+      // Even if there is an untouched row built by the existing tracker, it does not enter the deep list
       const wIn = U(2025, 10, 3)
       upsertProfile(db, { symbol: SYM, session: 'W', sessionStart: wIn, rowSize: 0.1, poc: 105.05, vah: 105.1, val: 105, touchedAt: null }, '1m')
       expect(ids(t.levelsAt(110, now, S))).not.toContain(`NPOC_W:${wIn}`)
     })
   })
 
-  it('yıllık POC ve geçen yıl VA', () => {
+  it("yearly POC and last year's VA", () => {
     const { db, t } = fresh()
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 0, 1), 100))
     upsertCandles1h(db, SYM, hourlyFlat(U(2025, 0, 1), U(2026, 0, 1), 120))
@@ -327,7 +327,7 @@ describe('DeepTracker', () => {
     expect(ids(ls)).not.toContain(`VAH_Y:${U(2024, 0, 1)}`)
     expect(ids(ls)).not.toContain(`VAL_Y:${U(2024, 0, 1)}`)
 
-    // Dokunulunca yıllık POC kaybolur, geçen yılın VA'sı kalır
+    // When touched the yearly POC disappears, last year's VA stays
     const ts = asOf + MIN
     t.onCandle(101, 99, ts)
     expect(listProfiles(db, SYM, 'Y', 0)[0]!.touchedAt).toBe(ts)
@@ -337,7 +337,7 @@ describe('DeepTracker', () => {
     expect(ids(after)).toContain(`VAL_Y:${U(2025, 0, 1)}`)
   })
 
-  it('±%15 sınırı', () => {
+  it('±15% limit', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     upsertCandles1h(db, SYM, [
@@ -352,7 +352,7 @@ describe('DeepTracker', () => {
     expect(ids(ls)).not.toContain(`NML:${U(2026, 2, 1)}`)
   })
 
-  it('onCandle ve live', () => {
+  it('onCandle and live', () => {
     const { db, t } = fresh()
     const { asOf, price } = seedDeep(db, SYM)
     t.ensure(asOf, limits)
@@ -365,11 +365,11 @@ describe('DeepTracker', () => {
     expect(ids(t.levelsAt(price, ts + 1, S))).not.toContain(id)
   })
 
-  describe('levelsAt salt okunur DB', () => {
+  describe('levelsAt read-only DB', () => {
     const dirs: string[] = []
     afterEach(() => { for (const d of dirs.splice(0)) rmSync(d, { recursive: true, force: true }) })
 
-    it('salt okunur DB üzerinde aynı listeyi döner', () => {
+    it('returns the same list on a read-only DB', () => {
       const dir = mkdtempSync(join(tmpdir(), 'deep-test-'))
       dirs.push(dir)
       const path = join(dir, 'deep.db')

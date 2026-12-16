@@ -1,5 +1,5 @@
 export type Tf = '1m' | '5m' | '15m' | '1h' | '4h' | '6h' | '1d' | '1w' | '1M'
-export interface Candle { ts: number; o: number; h: number; l: number; c: number; volCoin: number; volQuote: number; takerBuyCoin: number | null; takerCoverage: 0 | 1 | null } // ts = açılış, UTC ms
+export interface Candle { ts: number; o: number; h: number; l: number; c: number; volCoin: number; volQuote: number; takerBuyCoin: number | null; takerCoverage: 0 | 1 | null } // ts = open, UTC ms
 export interface Ohlc { o: number; h: number; l: number; c: number; volCoin: number }
 export interface InstrumentInfo { instId: string; ctVal: number; tickSz: number; lotSz: number }
 export interface OiSample { symbol: string; ts: number; period: '1m' | '5m' | '1h'; oiCoin: number }

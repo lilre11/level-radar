@@ -20,7 +20,7 @@ function setup(n: number, opts: Parameters<typeof fakeOkxFetch>[1] = {}, wrap?: 
 }
 
 describe('backfillCandles', () => {
-  it('1000 dakikayı 4 sayfada yazar, eksik kalmaz', async () => {
+  it('writes 1000 minutes in 4 pages, nothing is missing', async () => {
     const requests: URL[] = []
     const { rest, db } = setup(1000, { requests })
     const n = await backfillCandles(rest, db, I, t0, t0 + 1000 * MIN)
@@ -34,30 +34,30 @@ describe('backfillCandles', () => {
     expect(hist[1].searchParams.get('after')).toBe(String(t0 + 700 * MIN))
   })
 
-  it('2. sayfada bir kez 50011 -> yeniden dener, sonuç tam', async () => {
+  it('50011 once on page 2 -> retries, the result is complete', async () => {
     const { rest, db } = setup(1000, { failOnce: { path: HISTORY, page: 2, code: '50011' } })
     expect(await backfillCandles(rest, db, I, t0, t0 + 1000 * MIN)).toBe(1000)
     expect(findMissingMinutes(db, I, t0, t0 + 1000 * MIN)).toEqual([])
   })
 
-  it('confirm=0 olan son satır yazılmaz', async () => {
+  it('the last row with confirm=0 is not written', async () => {
     const { rest, db } = setup(10, { unconfirmedFrom: t0 + 9 * MIN })
     expect(await backfillCandles(rest, db, I, t0, t0 + 10 * MIN)).toBe(9)
     expect(getCandles(db, I, t0, t0 + 10 * MIN).at(-1)?.ts).toBe(t0 + 8 * MIN)
   })
 
-  it('[fromTs, toTs) dışındaki satırları yazmaz ve fromTs altında durur', async () => {
+  it('does not write rows outside [fromTs, toTs) and stops below fromTs', async () => {
     const { rest, db } = setup(1000)
     expect(await backfillCandles(rest, db, I, t0 + 100 * MIN, t0 + 400 * MIN)).toBe(300)
     expect(getCandles(db, I, 0, Infinity).length).toBe(300)
   })
 
-  it('boş sayfada sonsuz döngüye girmez', async () => {
+  it('does not loop forever on an empty page', async () => {
     const { rest, db } = setup(0)
     expect(await backfillCandles(rest, db, I, t0, t0 + 1000 * MIN)).toBe(0)
   })
 
-  it('imleci ilerletmeyen sayfada durur', async () => {
+  it('stops on a page that does not advance the cursor', async () => {
     const requests: URL[] = []
     const stuck = (async (input: string) => {
       requests.push(new URL(input))
@@ -69,7 +69,7 @@ describe('backfillCandles', () => {
     expect(requests.length).toBeLessThanOrEqual(2)
   })
 
-  it('onProgress çağrılır', async () => {
+  it('onProgress is called', async () => {
     const { rest, db } = setup(600)
     const calls: Array<[number, number]> = []
     await backfillCandles(rest, db, I, t0, t0 + 600 * MIN, (d, t) => calls.push([d, t]))
@@ -77,8 +77,8 @@ describe('backfillCandles', () => {
   })
 })
 
-describe('yeniden çalıştırma', () => {
-  it('3. sayfada kalıcı hata -> önceki sayfalar kalır; fillMissing eksikleri tamamlar', async () => {
+describe('re-run', () => {
+  it('permanent error on page 3 -> earlier pages stay; fillMissing completes the missing ones', async () => {
     let page = 0
     let broken = true
     const { rest, db } = setup(1000, {}, base => (async (input, init) => {

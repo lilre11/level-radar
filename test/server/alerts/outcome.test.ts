@@ -31,19 +31,19 @@ function setup() {
     upsertCandles(db, SYM, [c])
     return c
   }
-  /** Mumu yazar ve candle1m:stored yayınlar. */
+  /** Writes the candle and emits candle1m:stored. */
   const store = (ts: number, p: Partial<Candle>, live = true) => bus.emit('candle1m:stored', { symbol: SYM, candle: put(ts, p), live })
   return { db, bus, tracker, resolved, alert, put, store }
 }
 
 describe('planHit', () => {
-  it('long: TP high ≥ tp, SL low ≤ sl; ikisi birden → sl; uçlar dahil', () => {
+  it('long: TP high ≥ tp, SL low ≤ sl; both at once → sl; edges included', () => {
     expect(planHit(LONG, { h: 109.9, l: 77.1 })).toBeNull()
     expect(planHit(LONG, { h: 110, l: 90 })).toBe('tp')
     expect(planHit(LONG, { h: 105, l: 77 })).toBe('sl')
     expect(planHit(LONG, { h: 120, l: 70 })).toBe('sl')
   })
-  it('short: aynalı', () => {
+  it('short: mirrored', () => {
     expect(planHit(SHORT, { h: 120.9, l: 91.1 })).toBeNull()
     expect(planHit(SHORT, { h: 110, l: 91 })).toBe('tp')
     expect(planHit(SHORT, { h: 121, l: 95 })).toBe('sl')
@@ -52,10 +52,10 @@ describe('planHit', () => {
 })
 
 describe('AlertOutcomeTracker', () => {
-  it('TP: sonraki mum hedefe değince tp, net R = +0,5 − ücret R; alert:resolved yayınlanır', () => {
+  it('TP: when the next candle reaches the target, tp, net R = +0.5 − fee R; alert:resolved is emitted', () => {
     const { db, resolved, alert, store } = setup()
     const id = alert(LONG)
-    store(T0 + MIN, { h: 105, l: 95 }) // hiçbirine değmez
+    store(T0 + MIN, { h: 105, l: 95 }) // touches neither
     expect(getAlert(db, id)!.outcome).toBeNull()
     store(T0 + 2 * MIN, { h: 110.5, l: 100 })
     const a = getAlert(db, id)!
@@ -63,41 +63,41 @@ describe('AlertOutcomeTracker', () => {
     expect(resolved).toEqual([a])
   })
 
-  it('SL: net R = −1 − ücret R; aynı mum short için TP', () => {
+  it('SL: net R = −1 − fee R; the same candle is TP for the short', () => {
     const { db, resolved, alert, store } = setup()
     const l = alert(LONG)
     const s = alert(SHORT, { side: 'from_above' })
-    store(T0 + MIN, { h: 100, l: 76 }) // long SL; short için TP (low 76 ≤ 91) ama aşağıda SL yok → short TP
+    store(T0 + MIN, { h: 100, l: 76 }) // long SL; TP for the short (low 76 ≤ 91) and no SL below → short TP
     expect(getAlert(db, l)!.outcome).toEqual({ result: 'sl', ts: T0 + MIN, rNet: -1.05 })
     expect(getAlert(db, s)!.outcome).toEqual({ result: 'tp', ts: T0 + MIN, rNet: 0.45 })
     expect(resolved.map(a => a.id).sort()).toEqual([l, s].sort())
   })
 
-  it('short SL: yüksek ≥ sl', () => {
+  it('short SL: high ≥ sl', () => {
     const { db, alert, store } = setup()
     const id = alert(SHORT, { side: 'from_above' })
     store(T0 + MIN, { h: 121.5, l: 100 })
     expect(getAlert(db, id)!.outcome).toEqual({ result: 'sl', ts: T0 + MIN, rNet: -1.05 })
   })
 
-  it('aynı mumda hem TP hem SL → sl', () => {
+  it('both TP and SL on the same candle → sl', () => {
     const { db, alert, store } = setup()
     const id = alert(LONG)
     store(T0 + MIN, { h: 111, l: 70 })
     expect(getAlert(db, id)!.outcome).toMatchObject({ result: 'sl', rNet: -1.05 })
   })
 
-  it('dokunan mumda sonuçlanmaz; ondan sonraki mumda sonuçlanır', () => {
+  it('does not resolve on the touching candle; resolves on the candle after it', () => {
     const { db, resolved, alert, store } = setup()
     const id = alert(LONG)
-    store(T0, { h: 120, l: 60 }) // alarmın kendi mumu: hem TP hem SL aralığında ama sayılmaz
+    store(T0, { h: 120, l: 60 }) // the alert's own candle: within both the TP and SL range but not counted
     expect(getAlert(db, id)!.outcome).toBeNull()
     expect(resolved).toHaveLength(0)
     store(T0 + MIN, { h: 111, l: 100 })
     expect(getAlert(db, id)!.outcome).toMatchObject({ result: 'tp', ts: T0 + MIN })
   })
 
-  it('yalnızca o sembolün planları; plansız, işlem yok ve sonuçlanmış alarmlar atlanır', () => {
+  it('only that symbol\'s plans; alerts with no plan, no trade and already resolved are skipped', () => {
     const { db, resolved, alert, store } = setup()
     const other = alert(LONG, { symbol: 'ETH-USDT-SWAP' })
     const none = alert(null)
@@ -111,7 +111,7 @@ describe('AlertOutcomeTracker', () => {
     expect(resolved).toHaveLength(0)
   })
 
-  it('geri doldurulan (canlı olmayan) mum da sonuçlandırır; sonuçlanmış plan ikinci kez yayınlanmaz', () => {
+  it('a backfilled (non-live) candle resolves too; a resolved plan is not emitted a second time', () => {
     const { db, resolved, alert, store } = setup()
     const id = alert(LONG)
     store(T0 + MIN, { h: 111, l: 100 }, false)
@@ -122,24 +122,24 @@ describe('AlertOutcomeTracker', () => {
     expect(resolved).toHaveLength(1)
   })
 
-  it('açılışta ve catchup:done\'da kayıtlı mumlar sırayla taranır (olay yayınlanmadan yazılanlar dahil)', () => {
+  it('at startup and on catchup:done the stored candles are scanned in order (including those written without an event)', () => {
     const { db, bus, tracker, resolved, alert, put } = setup()
     const id = alert(LONG)
-    put(T0, { h: 200, l: 1 }) // alarmın kendi mumu
+    put(T0, { h: 200, l: 1 }) // the alert's own candle
     put(T0 + MIN, { h: 105, l: 95 })
-    put(T0 + 2 * MIN, { h: 111, l: 100 }) // önce TP
-    put(T0 + 3 * MIN, { h: 100, l: 70 }) // sonra SL: ilk olay kazanır
+    put(T0 + 2 * MIN, { h: 111, l: 100 }) // TP first
+    put(T0 + 3 * MIN, { h: 100, l: 70 }) // then SL: the first event wins
     bus.emit('catchup:done', { reason: 'test', candlesOnly: false, at: 0 })
     expect(getAlert(db, id)!.outcome).toEqual({ result: 'tp', ts: T0 + 2 * MIN, rNet: 0.45 })
     expect(resolved).toHaveLength(1)
-    // yeniden başlatma: kapalıyken oluşan mumlar start() ile taranır
+    // restart: candles formed while closed are scanned by start()
     const id2 = alert(SHORT, { ts: T0 + 4 * MIN, side: 'from_above' })
     put(T0 + 5 * MIN, { h: 125, l: 100 })
     tracker.start()
     expect(getAlert(db, id2)!.outcome).toMatchObject({ result: 'sl', ts: T0 + 5 * MIN })
   })
 
-  it('stop() sonrası olaylar işlenmez', () => {
+  it('events after stop() are not processed', () => {
     const { db, tracker, alert, store } = setup()
     const id = alert(LONG)
     tracker.stop()

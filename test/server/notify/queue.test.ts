@@ -25,17 +25,17 @@ function setup(failures: unknown[] = []) {
 }
 
 describe('SendQueue', () => {
-  it('aynı turda gelen işlerde sinyal (0) sesli/sessiz işlerin önüne geçer; eşit öncelikte sıra korunur', async () => {
+  it('for jobs arriving in the same tick a signal (0) goes ahead of audible/silent jobs; order is kept at equal priority', async () => {
     const { queue, sent } = setup()
-    queue.push(job(2, 'sessiz1'))
-    queue.push(job(1, 'sesli'))
-    queue.push(job(2, 'sessiz2'))
-    queue.push(job(0, 'sinyal'))
+    queue.push(job(2, 'silent1'))
+    queue.push(job(1, 'audible'))
+    queue.push(job(2, 'silent2'))
+    queue.push(job(0, 'signal'))
     await queue.drain()
-    expect(sent.map(s => s.text)).toEqual(['sinyal', 'sesli', 'sessiz1', 'sessiz2'])
+    expect(sent.map(s => s.text)).toEqual(['signal', 'audible', 'silent1', 'silent2'])
   })
 
-  it('sohbet başına en az 1 sn aralık; farklı sohbetler birbirini beklemez', async () => {
+  it('at least 1 s gap per chat; different chats do not wait for each other', async () => {
     const { queue, sent } = setup()
     queue.push(job(1, 'a1', 1))
     queue.push(job(1, 'a2', 1))
@@ -44,7 +44,7 @@ describe('SendQueue', () => {
     expect(sent).toEqual([{ text: 'a1', at: 0 }, { text: 'b1', at: 0 }, { text: 'a2', at: 1000 }])
   })
 
-  it('bekleme sırasında gelen sinyal bekleyen sessiz işin önüne geçer', async () => {
+  it('a signal arriving during the wait goes ahead of the waiting silent job', async () => {
     let t = 0
     const sent: string[] = []
     let late = false
@@ -53,16 +53,16 @@ describe('SendQueue', () => {
       now: () => t,
       sleep: async ms => {
         t += ms
-        if (!late) { late = true; queue.push(job(0, 'sinyal')) } // uyurken sinyal gelir
+        if (!late) { late = true; queue.push(job(0, 'signal')) } // a signal arrives while sleeping
       },
     })
     queue.push(job(2, 's1'))
     queue.push(job(2, 's2'))
     await queue.drain()
-    expect(sent).toEqual(['s1', 'sinyal', 's2'])
+    expect(sent).toEqual(['s1', 'signal', 's2'])
   })
 
-  it('429 + retry_after 3: 3 sn bekler, aynı işi yeniden gönderir', async () => {
+  it('429 + retry_after 3: waits 3 s, resends the same job', async () => {
     const { queue, sent, sleeps } = setup([{ error_code: 429, parameters: { retry_after: 3 } }])
     queue.push(job(0, 'x'))
     await queue.drain()
@@ -70,20 +70,20 @@ describe('SendQueue', () => {
     expect(sent).toEqual([{ text: 'x', at: 3000 }])
   })
 
-  it('403 ve 400: günlüğe yazılır, iş bırakılır, sonraki işe geçilir', async () => {
+  it('403 and 400: logged, the job is dropped, moves on to the next job', async () => {
     const { queue, sent, sleeps, logs } = setup([{ error_code: 403, description: 'Forbidden: bot was blocked by the user' }, { error_code: 400, description: 'Bad Request' }])
-    queue.push(job(0, 'engelli'))
-    queue.push(job(0, 'bozuk'))
-    queue.push(job(0, 'sonraki'))
+    queue.push(job(0, 'blocked'))
+    queue.push(job(0, 'broken'))
+    queue.push(job(0, 'next'))
     await queue.drain()
-    expect(sent.map(s => s.text)).toEqual(['sonraki'])
+    expect(sent.map(s => s.text)).toEqual(['next'])
     expect(logs).toHaveLength(2)
     expect(logs[0]).toContain('403')
     expect(logs[1]).toContain('400')
-    expect(sleeps).toEqual([1000, 1000]) // yalnızca sohbet aralığı; yeniden deneme yok
+    expect(sleeps).toEqual([1000, 1000]) // only the chat gap; no retry
   })
 
-  it('ağ hatası: 5 sn sonra, yine hata olursa 60 sn aralıkla yeniden dener', async () => {
+  it('network error: retries after 5 s, and if it fails again at 60 s intervals', async () => {
     const { queue, sent, sleeps } = setup([new Error('fetch failed'), new Error('fetch failed'), new Error('fetch failed')])
     queue.push(job(1, 'x'))
     await queue.drain()
@@ -91,14 +91,14 @@ describe('SendQueue', () => {
     expect(sent).toEqual([{ text: 'x', at: 125_000 }])
   })
 
-  it('ağ hatası bekleyen düşük öncelikli iş, sonradan gelen sinyali tutmaz (spec 12.2)', async () => {
+  it('a low-priority job waiting after a network error does not hold back a signal arriving later (spec 12.2)', async () => {
     let t = 0
     const timers: Array<{ at: number; resolve: () => void }> = []
     const sent: Array<{ text: string; at: number }> = []
     let failNext = true
     const queue = new SendQueue({
       send: async j => {
-        if (j.text === 'sessiz' && failNext) { failNext = false; throw new Error('fetch failed') }
+        if (j.text === 'silent' && failNext) { failNext = false; throw new Error('fetch failed') }
         sent.push({ text: j.text, at: t })
       },
       now: () => t,
@@ -118,19 +118,19 @@ describe('SendQueue', () => {
       await flush()
     }
 
-    queue.push(job(2, 'sessiz'))
-    await flush() // gönderim ağ hatasıyla düşer; iş 5 sn geri çekilmede
+    queue.push(job(2, 'silent'))
+    await flush() // the send fails with a network error; the job is backing off for 5 s
     expect(sent).toEqual([])
-    queue.push(job(0, 'sinyal')) // geri çekilme sürerken gelir
+    queue.push(job(0, 'signal')) // arrives while backing off
     await flush()
-    await advanceTo(1000) // sohbet aralığı dolar; 5 sn dolmadan sinyal gider
-    expect(sent).toEqual([{ text: 'sinyal', at: 1000 }])
+    await advanceTo(1000) // the chat gap elapses; the signal goes before the 5 s are up
+    expect(sent).toEqual([{ text: 'signal', at: 1000 }])
     await advanceTo(5000)
-    expect(sent).toEqual([{ text: 'sinyal', at: 1000 }, { text: 'sessiz', at: 5000 }])
+    expect(sent).toEqual([{ text: 'signal', at: 1000 }, { text: 'silent', at: 5000 }])
     await queue.drain()
   })
 
-  it('stop(): bekleyen işler atılır', async () => {
+  it('stop(): pending jobs are discarded', async () => {
     const { queue, sent } = setup()
     queue.push(job(0, 'x'))
     queue.stop()
@@ -140,17 +140,17 @@ describe('SendQueue', () => {
     expect(sent).toEqual([])
   })
 
-  it('boşken drain hemen biter', async () => {
+  it('drain finishes immediately when empty', async () => {
     const { queue } = setup()
     await expect(queue.drain()).resolves.toBeUndefined()
   })
 
-  // Gerçek grammy hata sınıflarıyla: duck-typing varsayımı (error_code / description / parameters.retry_after) sürümle bozulmasın.
-  describe('gerçek grammy hataları', () => {
+  // With the real grammy error classes: so the duck-typing assumption (error_code / description / parameters.retry_after) does not break with a version change.
+  describe('real grammy errors', () => {
     const apiError = (error_code: number, description: string, parameters?: { retry_after: number }) =>
       new GrammyError(`Call to 'sendMessage' failed!`, { ok: false, error_code, description, parameters }, 'sendMessage', {})
 
-    it('GrammyError 429 retry_after okunur ve beklenir', async () => {
+    it('GrammyError 429: retry_after is read and waited', async () => {
       const { queue, sent, sleeps } = setup([apiError(429, 'Too Many Requests: retry after 7', { retry_after: 7 })])
       queue.push(job(0, 'a'))
       await queue.drain()
@@ -158,15 +158,15 @@ describe('SendQueue', () => {
       expect(sent.map(x => x.text)).toEqual(['a'])
     })
 
-    it('GrammyError 403 bırakılır; günlükte yalnızca kod ve açıklama', async () => {
+    it('GrammyError 403 is dropped; only the code and description in the log', async () => {
       const { queue, sent, logs } = setup([apiError(403, 'Forbidden: bot was blocked by the user')])
       queue.push(job(0, 'a'))
       await queue.drain()
       expect(sent).toEqual([])
-      expect(logs).toEqual(['[telegram] gönderilemedi (403), iş bırakıldı: Forbidden: bot was blocked by the user'])
+      expect(logs).toEqual(['[telegram] send failed (403), job dropped: Forbidden: bot was blocked by the user'])
     })
 
-    it('HttpError (ağ) error_code taşımaz → geri çekilip yeniden denenir', async () => {
+    it('HttpError (network) carries no error_code → backs off and is retried', async () => {
       const { queue, sent, sleeps } = setup([new HttpError('Network request failed', new Error('fetch failed'))])
       queue.push(job(0, 'a'))
       await queue.drain()

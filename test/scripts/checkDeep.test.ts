@@ -24,7 +24,7 @@ function seeded() {
 }
 
 describe('independentDeepLevels / compareDeep', () => {
-  it('uyumlu tohumda fark yok', () => {
+  it('no difference on a consistent seed', () => {
     const { db, asOf, price } = seeded()
     const indep = independentDeepLevels(db, inst, price, asOf, S)
     expect(indep.map(l => l.id).sort()).toEqual([`NML:${U(2026, 7, 1)}`, `NML:${U(2026, 9, 1)}`])
@@ -32,16 +32,16 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 
-  it('hazır değilse boş', () => {
+  it('empty when not ready', () => {
     const db = openDb(':memory:')
     const { asOf, price } = seedDeep(db, SYM)
     kvSet(db, deepReadyKey(SYM), false)
     expect(independentDeepLevels(db, inst, price, asOf, S)).toEqual([])
   })
 
-  it('satır elle bozulunca fark yakalanır', () => {
+  it('a manually corrupted row is caught as a difference', () => {
     const a = seeded()
-    // Eylül dibi Ekim'de dokunulmuş; touched_at silinince DeepTracker onu yine yaşıyor sanır.
+    // The September low was touched in October; once touched_at is cleared, DeepTracker thinks it is still alive.
     a.db.prepare(`UPDATE deep_extremes SET touched_at = NULL WHERE period = 'M' AND period_start = ? AND side = 'L'`)
       .run(U(2026, 8, 1))
     const real = new DeepTracker(a.db, inst).levelsAt(a.price, a.asOf, S)
@@ -59,22 +59,22 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(diff2.extra).toEqual([])
   })
 
-  it('silinen satır eksik olarak yakalanır', () => {
+  it('a deleted row is caught as missing', () => {
     const { db, asOf, price } = seeded()
     db.prepare(`DELETE FROM deep_extremes WHERE period = 'M' AND period_start = ? AND side = 'L'`).run(U(2026, 9, 1))
     const real = new DeepTracker(db, inst).levelsAt(price, asOf, S)
     expect(compareDeep(independentDeepLevels(db, inst, price, asOf, S), real).missing).toEqual([`NML:${U(2026, 9, 1)}`])
   })
 
-  it('nearestGap pozitif: dokunulmamışlık kanıtı dönem sonundan sonra', () => {
+  it('nearestGap is positive: the untouched proof comes after the period end', () => {
     const { db, asOf, price } = seeded()
     const indep = independentDeepLevels(db, inst, price, asOf, S)
     const aug = indep.find(l => l.id === `NML:${U(2026, 7, 1)}`)!
-    // Ağustos sonundan sonra 49.000'e en çok yaklaşan: Ekim 51.500 fitili (mum kapanışı saat sonunda)
+    // Closest to 49,000 after the end of August: the October 51,500 wick (the candle closes at the end of the hour)
     expect(aug.nearestGap).toBe(2500)
     expect(aug.nearestTs).toBe(U(2026, 9, 15, 7) + HOUR)
     const oct = indep.find(l => l.id === `NML:${U(2026, 9, 1)}`)!
-    // Ekim sonundan sonra 51.500'e en çok yaklaşan: Kasım 53.000 fitili
+    // Closest to 51,500 after the end of October: the November 53,000 wick
     expect(oct.nearestGap).toBe(1500)
     expect(oct.nearestTs).toBe(U(2026, 10, 10, 0) + HOUR)
     for (const l of indep) {
@@ -83,9 +83,9 @@ describe('independentDeepLevels / compareDeep', () => {
     }
   })
 
-  it('1m mum dokunuşu seviyeyi emekli eder; fark yok kalır', () => {
+  it('a 1m candle touch retires the level; no difference remains', () => {
     const { db, asOf, price } = seeded()
-    // 1H deposu asOf'ta biter; sonrasında 1m ile 51.500'ün altına inen tek mum Ekim dibini emekli eder.
+    // The 1H store ends at asOf; afterwards the single 1m candle that drops below 51,500 retires the October low.
     const now = asOf + 10 * MIN
     upsertCandles(db, SYM, makeCandles(asOf + 3 * MIN, 1, () => ({ o: 51500, h: 51500, l: 51400, c: 51500 })))
     new DeepTracker(db, inst).ensure(now, S.npoc)
@@ -95,11 +95,11 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 
-  it('yıl uçları, yıllık nPOC ve geçen yıl VA bağımsız hesapla uyuşur', () => {
+  it('year extremes, the yearly nPOC and last year VA match the independent computation', () => {
     const db = openDb(':memory:')
     const from = U(2024, 0, 1)
     const asOf = U(2026, 1, 10)
-    // Her yıl bir öncekinden yüksek bantta dalgalanır: önceki yılların uçları ve POC'ları sonradan hiç ziyaret edilmez.
+    // Each year oscillates in a higher band than the one before: earlier years' extremes and POCs are never revisited.
     const n = (asOf - from) / HOUR
     upsertCandles1h(db, SYM, makeHourlyCandles(from, n, i => {
       const ts = from + i * HOUR
@@ -124,7 +124,7 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 
-  it("source = '1h' satırın POC'u 1H'den yeniden kurulur: bozulan POC fiyat farkı olarak yakalanır", () => {
+  it("the POC of a source = '1h' row is rebuilt from 1H: a corrupted POC is caught as a price difference", () => {
     const db = openDb(':memory:')
     const from = U(2024, 0, 1)
     const asOf = U(2026, 1, 10)
@@ -150,7 +150,7 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(diff.extra).toEqual([])
   })
 
-  it("source = '1m' satırın POC'u yeniden kurulmaz; yalnızca dokunulmamışlık denetlenir", () => {
+  it("the POC of a source = '1m' row is not rebuilt; only untouched status is checked", () => {
     const db = openDb(':memory:')
     const from = U(2024, 10, 1)
     const asOf = U(2026, 1, 10)
@@ -171,7 +171,7 @@ describe('independentDeepLevels / compareDeep', () => {
     expect(compareDeep(indep, real)).toEqual({ missing: [], extra: [], priceDiff: [] })
   })
 
-  it('ocak kuralı: ocakta yıl ucu yok, şubatta var; aynı fiyatlı kasım ucu ocakta bastırılır', () => {
+  it('January rule: no year extreme in January, present in February; a November extreme at the same price is suppressed in January', () => {
     for (const marks of [
       { [U(2025, 11, 10)]: { l: 45000 } },
       { [U(2025, 10, 10)]: { l: 45000 }, [U(2025, 11, 10)]: { l: 45000 } },
@@ -190,7 +190,7 @@ describe('independentDeepLevels / compareDeep', () => {
     }
   })
 
-  it('yıl ucu aynı fiyattaki ay ucunu bastırır', () => {
+  it('a year extreme suppresses the month extreme at the same price', () => {
     const db = openDb(':memory:')
     upsertCandles1h(db, SYM, hourlyFlat(U(2024, 0, 1), U(2025, 5, 1), 50000, {
       [U(2024, 2, 10)]: { h: 56000 },

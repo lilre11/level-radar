@@ -33,7 +33,7 @@ export function upsertProfile(db: DatabaseSync, r: ProfileRow, source: '1m' | '1
     .run(r.symbol, r.session, r.sessionStart, r.rowSize, r.poc, r.vah, r.val, r.touchedAt, source)
 }
 
-/** sessionStart ≥ sinceTs olan profiller, oturum başlangıcına göre artan. */
+/** Profiles with sessionStart ≥ sinceTs, ascending by session start. */
 export function listProfiles(db: DatabaseSync, symbol: string, session: ProfileSession, sinceTs: number): ProfileRow[] {
   const rows = db.prepare(
     `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
@@ -42,7 +42,7 @@ export function listProfiles(db: DatabaseSync, symbol: string, session: ProfileS
   return rows.map(toProfileRow)
 }
 
-/** Oturumun ts'ye kadar dokunulmamış profilleri (touched_at yok ya da ts'den sonra), oturum başlangıcına göre artan. */
+/** The session's profiles untouched up to ts (no touched_at, or after ts), ascending by session start. */
 export function listUntouchedProfiles(db: DatabaseSync, symbol: string, session: ProfileSession, ts: number): ProfileRow[] {
   const rows = db.prepare(
     `SELECT symbol, session, session_start, row_size, poc, vah, val, touched_at
@@ -56,7 +56,7 @@ export function markTouched(db: DatabaseSync, symbol: string, session: ProfileSe
     .run(ts, ts, symbol, session, sessionStart)
 }
 
-/** Günlük profilin değerlerini 1 sn profiliyle değiştirir (row_size aynı kalır); touched_at verilen değer olur. */
+/** Replaces the daily profile's values with the 1 s profile (row_size stays the same); touched_at becomes the given value. */
 export function setSecondsProfile(
   db: DatabaseSync, symbol: string, sessionStart: number, p: { poc: number; vah: number; val: number }, touchedAt: number | null,
 ): void {
@@ -65,7 +65,7 @@ export function setSecondsProfile(
     .run(p.poc, p.vah, p.val, touchedAt, symbol, sessionStart)
 }
 
-/** [sinceTs, untilTs] aralığında başlayan, hâlâ 1m'den kurulu günlük profiller; en yeni önce. */
+/** Daily profiles starting in [sinceTs, untilTs] that are still built from 1m; newest first. */
 export function listDaily1mProfiles(
   db: DatabaseSync, sinceTs: number, untilTs: number,
 ): Array<{ symbol: string; sessionStart: number; rowSize: number; poc: number }> {
@@ -76,7 +76,7 @@ export function listDaily1mProfiles(
   return rows.map(r => ({ symbol: r.symbol, sessionStart: r.session_start, rowSize: r.row_size, poc: r.poc }))
 }
 
-/** [sinceTs, untilTs] aralığında başlayan günlük profillerin kaynağa göre sayısı. */
+/** Count of daily profiles starting in [sinceTs, untilTs], by source. */
 export function countDailyProfilesBySource(db: DatabaseSync, sinceTs: number, untilTs: number): Record<string, number> {
   const rows = db.prepare(
     `SELECT source, COUNT(*) AS n FROM profiles

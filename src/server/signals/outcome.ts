@@ -12,30 +12,30 @@ import { netR, rMultiple } from './plan.ts'
 import { loadPositionSettings, loadSignalSettings } from './settings.ts'
 
 const TF_MS: Record<SignalTf, number> = { '1m': MIN, '5m': 5 * MIN, '15m': 15 * MIN, '1h': HOUR, '4h': 4 * HOUR }
-/** Anlamlı hedefi olmayan adaylar (no_target'ta tp1 = giriş yer tutucu): işlem gibi sonuçlandırılmaz. */
+/** Candidates without a meaningful target (in no_target, tp1 = entry is a placeholder): not resolved like a trade. */
 const UNRESOLVABLE: Reason[] = ['data_gap', 'no_target']
-/** Bu kadar eski (en yeni kayıtlı muma göre) 1m deliği kalıcı sayılır; daha genç delik yakalamayı bekler. */
+/** A 1m hole this old (relative to the newest stored candle) counts as permanent; a younger hole waits for catch-up. */
 const STALE_HOLE_MS = 2 * HOUR
 
 type Bar = Pick<Candle, 'h' | 'l'>
-/** after: 1 sn ile TP1 bulunduysa o dakikanın TP1 saniyesinden sonraki 1 sn mumları. */
+/** after: if TP1 was found using 1 s data, the 1 s candles after the TP1 second of that minute. */
 type First = { touch: 'sl' | 'tp1' | 'ambiguous' | null; ts: number; after?: Candle[] }
-/** Lehte fiyata değdi mi (LONG: yüksek ≥ fiyat). */
+/** Did it touch the price in the favourable direction (LONG: high ≥ price). */
 const reaches = (long: boolean, c: Bar, price: number): boolean => (long ? gte(c.h, price) : lte(c.l, price))
-/** Aleyhte fiyata değdi mi (LONG: düşük ≤ fiyat). */
+/** Did it touch the price in the adverse direction (LONG: low ≤ price). */
 const falls = (long: boolean, c: Bar, price: number): boolean => (long ? lte(c.l, price) : gte(c.h, price))
 
 interface Deps {
   db: DatabaseSync
   bus: Bus
   rest: OkxRest
-  /** Kullanılmıyor: tüm zamanlar mumlardan türetilir (tekrar oynatmada da doğru kalsın). */
+  /** Unused: all times are derived from candles (so they stay correct in a replay too). */
   now?: () => number
 }
 
 /**
- * Spec §10.7: açık sinyalleri (gönderilmemiş adaylar dahil) lastCheckedTs'den sonraki bitişik 1m mumlarla
- * sonuçlandırır. Her durum değişiminde signal_updates satırı ve 'signal:update'. Çalışmalar sıraya girer.
+ * Spec §10.7: resolves open signals (including candidates that were not sent) using the contiguous 1m candles after
+ * lastCheckedTs. Every state change writes a signal_updates row and emits 'signal:update'. Runs are queued.
  */
 export class OutcomeTracker {
   private readonly db: DatabaseSync
@@ -54,7 +54,7 @@ export class OutcomeTracker {
   start(): void {
     this.stop()
     const kick = () => {
-      this.resolveAll().catch(err => console.error('[sonuç] çözümleme başarısız:', err))
+      this.resolveAll().catch(err => console.error('[outcome] resolution failed:', err))
     }
     this.unsubs = [this.bus.on('candle1m:stored', kick), this.bus.on('catchup:done', kick)]
   }
@@ -65,8 +65,8 @@ export class OutcomeTracker {
   }
 
   /**
-   * Aynı anda tek çalışma. Çalışma sürerken gelen çağrılar, bitince başlayacak tek bir sonraki çalışmayı
-   * paylaşır (o sırada yazılmış mumlar kaçmaz; aynı mumlar iki kez taranmaz).
+   * One run at a time. Calls arriving while a run is in progress share a single next run that starts when it finishes
+   * (candles written meanwhile are not missed; the same candles are not scanned twice).
    */
   resolveAll(): Promise<void> {
     if (this.queued) return this.queued
@@ -95,7 +95,7 @@ export class OutcomeTracker {
 
   private async resolveOne(s: Signal, timeoutBars: number, feePct: number): Promise<void> {
     if (s.reasons.some(r => UNRESOLVABLE.includes(r))) {
-      updateSignalOutcome(this.db, s.id, { resolvedAt: s.ts }) // state 'open', R null kalır; bir daha listelenmez
+      updateSignalOutcome(this.db, s.id, { resolvedAt: s.ts }) // state stays 'open', R stays null; it is not listed again
       return
     }
     const long = s.direction === 'long'
@@ -106,7 +106,7 @@ export class OutcomeTracker {
 
     const record = (ts: number, state: SignalState, price: number, rGross: number | null): void => {
       const rNet = rGross === null ? null : netR(rGross, s.entry, s.sl, feePct)
-      const resolvedAt = rGross === null ? null : ts // yalnızca ara TP1'in R'si yok
+      const resolvedAt = rGross === null ? null : ts // only an intermediate TP1 has no R
       const update: SignalUpdate = { signalId: s.id, ts, state, price, rGross, rNet }
       this.db.exec('BEGIN')
       try {
@@ -121,7 +121,7 @@ export class OutcomeTracker {
     }
 
     for (const c of getCandles(this.db, s.symbol, lastCheckedTs + MIN, deadline)) {
-      if (c.ts !== lastCheckedTs + MIN) break // boşluk: sonradan dolan dakika atlanmasın
+      if (c.ts !== lastCheckedTs + MIN) break // gap: a minute that is filled in later must not be skipped
       lastCheckedTs = c.ts
       mfeR = Math.max(mfeR, r(long ? c.h : c.l))
       maeR = Math.min(maeR, r(long ? c.l : c.h))
@@ -131,19 +131,19 @@ export class OutcomeTracker {
         const tp = reaches(long, c, s.tp1)
         const first: First = sl && tp ? await this.firstTouch(s, c) : { touch: sl ? 'sl' : tp ? 'tp1' : null, ts: c.ts }
         if (first.touch === 'sl') return record(first.ts, 'sl', s.sl, -1)
-        if (first.touch === 'ambiguous') return record(first.ts, 'ambiguous', s.sl, -1) // kazanç sayılmaz
+        if (first.touch === 'ambiguous') return record(first.ts, 'ambiguous', s.sl, -1) // not counted as a win
         if (first.touch === 'tp1') {
           tp1Hit = true
           if (s.tp2 === null) return record(first.ts, 'tp1', s.tp1, r1)
-          record(first.ts, 'tp1', s.tp1, null) // SL girişe çekilmiş sayılır
-          // 1 sn verisi varsa dakikanın kalanı da taranır (önce giriş); yoksa BE ve TP2 sonraki 1m mumdan başlar.
+          record(first.ts, 'tp1', s.tp1, null) // the SL counts as moved to the entry
+          // If 1 s data exists the rest of the minute is scanned too (entry first); otherwise BE and TP2 start from the next 1m candle.
           for (const k of first.after ?? []) {
             if (falls(long, k, s.entry)) return record(k.ts, 'be', s.entry, 0.5 * r1)
             if (reaches(long, k, s.tp2)) return record(k.ts, 'tp2', s.tp2, 0.5 * r1 + 0.5 * r(s.tp2))
           }
         }
       } else {
-        if (falls(long, c, s.entry)) return record(c.ts, 'be', s.entry, 0.5 * r1) // aynı mumda TP2 de olsa BE
+        if (falls(long, c, s.entry)) return record(c.ts, 'be', s.entry, 0.5 * r1) // BE even if TP2 is also in the same candle
         if (reaches(long, c, s.tp2!)) return record(c.ts, 'tp2', s.tp2!, 0.5 * r1 + 0.5 * r(s.tp2!))
       }
 
@@ -151,14 +151,14 @@ export class OutcomeTracker {
         return record(deadline, 'timeout', c.c, tp1Hit ? 0.5 * r1 + 0.5 * r(c.c) : r(c.c))
       }
     }
-    // Kalıcı delik: sıradaki dakika yok, ondan 2 sa'ten daha yeni mumlar var → belirsiz (takılı kalmasın).
+    // Permanent hole: the next minute is missing and there are candles more than 2 h newer than it → ambiguous (so it does not get stuck).
     const hole = lastCheckedTs + MIN
     const newest = lastCandleTs(this.db, s.symbol)
     if (hole < deadline && newest !== null && newest - hole > STALE_HOLE_MS) return record(hole, 'ambiguous', s.sl, -1)
     updateSignalOutcome(this.db, s.id, { lastCheckedTs, mfeR, maeR })
   }
 
-  /** TP1 öncesi aynı 1m mumda SL ve TP1: o dakikanın 1 sn mumları (tek istek); veri yok/hata/aynı saniye → belirsiz. */
+  /** SL and TP1 in the same 1m candle before TP1: that minute's 1 s candles (single request); no data/error/same second → ambiguous. */
   private async firstTouch(s: Signal, c: Candle): Promise<First> {
     const long = s.direction === 'long'
     let rows: string[][]
@@ -167,7 +167,7 @@ export class OutcomeTracker {
         instId: s.symbol, bar: '1s', limit: 60, after: c.ts + MIN,
       })
     } catch (err) {
-      console.warn(`[sonuç] #${s.id} 1 sn mumları alınamadı, belirsiz sayılıyor:`, err)
+      console.warn(`[outcome] #${s.id} could not fetch 1 s candles, counting as ambiguous:`, err)
       return { touch: 'ambiguous', ts: c.ts }
     }
     const secs = rows.map(row => parseCandleRow(row).candle)

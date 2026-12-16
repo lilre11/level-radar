@@ -12,16 +12,16 @@ export interface NpocLimits {
 }
 
 type Session = 'D' | 'W' | 'M'
-/** Yalnızca D/W/M profil satırı (Y derin seviyedir, nPOC izleyicisine girmez). */
+/** Only a D/W/M profile row (Y is a deep level and does not enter the nPOC tracker). */
 export type NpocProfileRow = ProfileRow & { session: Session }
 const SESSIONS: Session[] = ['D', 'W', 'M']
 const TF: Record<Session, Tf> = { D: '1d', W: '1w', M: '1M' }
 const KIND: Record<Session, LevelKind> = { D: 'NPOC_D', W: 'NPOC_W', M: 'NPOC_M' }
-const LABEL: Record<Session, string> = { D: 'nPOC-G', W: 'nPOC-H', M: 'nPOC-A' }
-/** Oturum bitişinden (dahil) sonra fiyatın ilk dokunduğu 1m mum. */
+const LABEL: Record<Session, string> = { D: 'nPOC-D', W: 'nPOC-W', M: 'nPOC-M' }
+/** The first 1m candle that price touches after the session end (inclusive). */
 const FIRST_TOUCH_SQL = 'SELECT MIN(ts) AS ts FROM candles_1m WHERE symbol = ? AND ts >= ? AND l <= ? AND h >= ?'
 
-/** Oturum bazlı hacim profilleri ve dokunulmamış POC (nPOC) takibi. */
+/** Per-session volume profiles and tracking of untouched POCs (nPOC). */
 export class NpocTracker {
   private readonly db: DatabaseSync
   private readonly inst: InstrumentInfo
@@ -31,7 +31,7 @@ export class NpocTracker {
     this.inst = inst
   }
 
-  /** Yaş sınırı içindeki tamamlanmış oturumların eksik profillerini kurar; dokunulma zamanlarını işler. */
+  /** Builds the missing profiles of completed sessions within the age limit; processes touch times. */
   ensureProfiles(now: number, limits: NpocLimits): void {
     const symbol = this.inst.instId
     const touchStmt = this.db.prepare(FIRST_TOUCH_SQL)
@@ -55,7 +55,7 @@ export class NpocTracker {
           upsertProfile(this.db, row)
         }
         if (row.touchedAt !== null) {
-          // Boşluk doldurma sonradan daha erken bir dokunuş getirmiş olabilir.
+          // A backfill may have brought in an earlier touch afterwards.
           const early = earlierStmt.get(symbol, end, row.touchedAt, row.poc, row.poc) as { ts: number | null }
           if (early.ts !== null) markTouched(this.db, symbol, session, start, early.ts)
           continue
@@ -67,9 +67,9 @@ export class NpocTracker {
   }
 
   /**
-   * Biten günlük oturumun profilini 1 sn profiliyle değiştirir (source = '1s'). POC değiştiği için touched_at yeni POC'a
-   * göre sıfırdan hesaplanır (markTouched yalnızca küçülttüğü için kullanılmaz). Eski POC için yayınlanmış dokunuşlar
-   * ve kayıtlı sinyallerin anlık görüntüleri bilerek değiştirilmez.
+   * Replaces the finished daily session's profile with the 1 s profile (source = '1s'). Because the POC changes, touched_at is recomputed from scratch
+   * for the new POC (markTouched is not used because it only decreases). Touches published for the old POC
+   * and the snapshots of recorded signals are deliberately left unchanged.
    */
   applySecondsProfile(sessionStart: number, p: { poc: number; vah: number; val: number }): void {
     const symbol = this.inst.instId
@@ -77,11 +77,11 @@ export class NpocTracker {
     setSecondsProfile(this.db, symbol, sessionStart, p, hit.ts)
   }
 
-  /** Biten oturumların dokunulmamış POC'larından [l, h] içinde kalanları işaretler ve döndürür. */
+  /** Marks and returns the untouched POCs of finished sessions that fall within [l, h]. */
   onForming(h: number, l: number, ts: number): NpocProfileRow[] {
     const touched: NpocProfileRow[] = []
     for (const session of SESSIONS) {
-      // Yalnızca ts'ye kadar dokunulmamış satırlar okunur: eski dokunulmuş H/A satırları her güncellemede taranmaz.
+      // Only rows untouched up to ts are read: old touched W/M rows are not scanned on every update.
       for (const p of listUntouchedProfiles(this.db, this.inst.instId, session, ts)) {
         if (tfEnd(p.sessionStart, TF[session]) > ts) continue
         if (l <= p.poc && p.poc <= h) {
@@ -93,7 +93,7 @@ export class NpocTracker {
     return touched
   }
 
-  /** Kayıtlı 1m mumun H/L'siyle de dokunuşu işaretler (onForming ile aynı; tekrar çağrıya dayanıklı). */
+  /** Also marks the touch using the stored 1m candle's H/L (same as onForming; safe to call repeatedly). */
   onStored(h: number, l: number, ts: number): NpocProfileRow[] {
     return this.onForming(h, l, ts)
   }
@@ -112,8 +112,8 @@ export class NpocTracker {
   }
 
   /**
-   * ts anında dokunulmamış nPOC'lar: oturum ts'den önce bitmiş ve (hiç dokunulmamış ya da dokunuş ts veya sonrası).
-   * Yaş ve mesafe süzgeçleri ts'ye göre.
+   * nPOCs untouched at ts: the session ended before ts and (never touched, or the touch is at or after ts).
+   * Age and distance filters are relative to ts.
    */
   npocLevelsAt(price: number, ts: number, limits: NpocLimits): Level[] {
     const out: Level[] = []
@@ -129,7 +129,7 @@ export class NpocTracker {
     return out
   }
 
-  /** Önceki günün değer alanı (VAH/VAL); profil yoksa boş. */
+  /** The previous day's value area (VAH/VAL); empty if there is no profile. */
   prevDayValueArea(now: number): Level[] {
     const prevStart = tfStart(now, '1d') - DAY
     const p = listProfiles(this.db, this.inst.instId, 'D', prevStart).find(r => r.sessionStart === prevStart)

@@ -55,7 +55,7 @@ export function listSignals(db: DatabaseSync, q: SignalQuery): Signal[] {
   return (db.prepare(sql).all(...args, q.limit) as Row[]).map(fromRow)
 }
 
-/** Sonuç takibinin tarayacakları: çözülmemiş open/tp1 (data_gap/no_target atlanırken resolvedAt alır, state 'open' kalır). */
+/** What outcome tracking scans: unresolved open/tp1 (data_gap/no_target get resolvedAt when skipped, state stays 'open'). */
 export function listOpenSignals(db: DatabaseSync): Signal[] {
   const rows = db.prepare(
     "SELECT * FROM signals WHERE resolved_at IS NULL AND state IN ('open', 'tp1') ORDER BY id",
@@ -95,7 +95,7 @@ export function listSignalUpdates(db: DatabaseSync, signalId: number): SignalUpd
   return rows.map(r => ({ signalId: r.signal_id, ts: r.ts, state: r.state, price: r.price, rGross: r.r_gross, rNet: r.r_net }))
 }
 
-/** Sinyal yoksa false döner. */
+/** Returns false if there is no such signal. */
 export function setUserAction(db: DatabaseSync, id: number, a: 'taken' | 'skipped' | null): boolean {
   const res = db.prepare('UPDATE signals SET user_action = ? WHERE id = ?').run(a, id)
   return Number(res.changes) > 0
@@ -105,7 +105,7 @@ export function setTelegramMsgId(db: DatabaseSync, id: number, msgId: number): v
   db.prepare('UPDATE signals SET telegram_msg_id = ? WHERE id = ?').run(msgId, id)
 }
 
-/** Tekrar kuralı: gönderilmiş, aynı sembol+yön, `ts >= sinceTs` ve en az bir ortak bölge üyesi olan sinyaller. */
+/** Repeat rule: signals that were sent, same symbol+direction, `ts >= sinceTs`, and share at least one zone member. */
 export function findSentByMember(
   db: DatabaseSync, symbol: string, direction: Direction, memberIds: string[], sinceTs: number,
 ): Signal[] {

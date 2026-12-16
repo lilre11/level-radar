@@ -2,27 +2,27 @@ import type { AlertPlan, LevelAlert, PlanSkip, TouchSide } from '../shared/alert
 import { formatPrice } from '../shared/format.ts'
 import type { LevelFamily } from '../shared/types.ts'
 
-/** Liste satırında fiyat biçimi için tickSz bilinmiyorsa kullanılır. */
+/** Used for the price format in list rows when tickSz is unknown. */
 export const FALLBACK_TICK = 0.01
 
-export const SIDE_LABEL: Record<TouchSide, string> = { from_below: '▲ Aşağıdan', from_above: '▼ Yukarıdan' }
+export const SIDE_LABEL: Record<TouchSide, string> = { from_below: '▲ From below', from_above: '▼ From above' }
 
-/** '95.000,0 – 95.120,5'; alt ve üst aynı fiyatsa tek fiyat. */
+/** '95,000.0 – 95,120.5'; a single price if low and high are the same. */
 export function formatZoneRange(low: number, high: number, tickSz: number): string {
   const a = formatPrice(low, tickSz)
   const b = formatPrice(high, tickSz)
   return a === b ? a : `${a} – ${b}`
 }
 
-/** Üstteki / alttaki bir sonraki bölge: fiyat ya da '—'. */
+/** Next zone above / below: price or '—'. */
 export const formatNextZone = (p: number | null, tickSz: number): string => (p === null ? '—' : formatPrice(p, tickSz))
 
-/** Bölge üyeleri: etiket + aile (rozet rengi için). */
+/** Zone members: label + family (for the badge colour). */
 export function memberTags(a: Pick<LevelAlert, 'members'>): Array<{ label: string; family: LevelFamily }> {
   return a.members.map(m => ({ label: m.label, family: m.family }))
 }
 
-/** /api/alerts sorgusu; symbol instId ('' = hepsi). */
+/** /api/alerts query; symbol is an instId ('' = all). */
 export function alertQuery(symbol: string, limit: number): URLSearchParams {
   const q = new URLSearchParams()
   if (symbol) q.set('symbol', symbol)
@@ -30,20 +30,20 @@ export function alertQuery(symbol: string, limit: number): URLSearchParams {
   return q
 }
 
-/** İşlem yok nedenleri (Telegram mesajıyla aynı metin). */
+/** Reasons for no trade (same text as the Telegram message). */
 export const PLAN_SKIP_LABEL: Record<PlanSkip, string> = {
-  no_key_level: 'yön tarafında VWAP-dışı bölge yok',
-  tp_behind_entry: 'hedef girişin yanlış tarafında',
-  fee_over_cap: "ücret R'si sınırı aşıyor",
+  no_key_level: 'no non-VWAP zone in the trade direction',
+  tp_behind_entry: 'target is on the wrong side of the entry',
+  fee_over_cap: 'fee in R exceeds the cap',
 }
 
-/** Ücret R'si: '0,04'; null → '—'. */
-export const formatFeeR = (x: number | null): string => (x === null ? '—' : x.toFixed(2).replace('.', ','))
+/** Fee in R: '0.04'; null → '—'. */
+export const formatFeeR = (x: number | null): string => (x === null ? '—' : x.toFixed(2))
 
-/** Satırın planı açık plan mı (TP/SL var)? Plan yoksa ya da işlem yoksa false. */
+/** Is the row's plan an open plan (has TP/SL)? False if there is no plan or no trade. */
 export const isTradePlan = (p: AlertPlan | null | undefined): p is Extract<AlertPlan, { skip: null }> => !!p && p.skip === null
 
-/** Plan durumu: 'none' = eski satır (plan yok), 'skip' = işlem yok, 'open' = sonuç bekliyor, 'tp' | 'sl' = sonuçlandı. */
+/** Plan status: 'none' = old row (no plan), 'skip' = no trade, 'open' = awaiting outcome, 'tp' | 'sl' = settled. */
 export type PlanStatus = 'none' | 'skip' | 'open' | 'tp' | 'sl'
 export function planStatus(a: Pick<LevelAlert, 'plan' | 'outcome'>): PlanStatus {
   if (!a.plan) return 'none'
@@ -52,17 +52,17 @@ export function planStatus(a: Pick<LevelAlert, 'plan' | 'outcome'>): PlanStatus 
 }
 
 export interface AlertSummary {
-  planned: number // açık plan sayısı (işlem yok olanlar hariç)
+  planned: number // number of open plans (excluding no-trade rows)
   closed: number
   open: number
   wins: number
-  winPct: number | null // kapananlar içinde TP; kapanan yoksa null
-  totalR: number // kapananların net R toplamı
-  avgR: number | null // kapanan başına ortalama net R; kapanan yoksa null
-  skipped: number // işlem yok
+  winPct: number | null // TP share among closed; null if none closed
+  totalR: number // sum of net R of closed
+  avgR: number | null // average net R per closed; null if none closed
+  skipped: number // no trade
 }
 
-/** Yüklü alarmlardan özet: yalnızca planı olan satırlar sayılır (eski satırlar yok sayılır). */
+/** Summary of the loaded alerts: only rows with a plan count (old rows are ignored). */
 export function summarizeAlerts(rows: Array<Pick<LevelAlert, 'plan' | 'outcome'>>): AlertSummary {
   let planned = 0, closed = 0, wins = 0, totalR = 0, skipped = 0
   for (const a of rows) {

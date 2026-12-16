@@ -60,7 +60,7 @@ function harness(extra: { onOpen?: (s: ReconnectingSocket) => void; onMessage?: 
 }
 
 describe('ReconnectingSocket', () => {
-  it('açılışta onOpen çağırır ve durumu bağlı yapar', () => {
+  it('calls onOpen on open and marks the status connected', () => {
     let opened = 0
     const h = harness({ onOpen: () => { opened++ } })
     h.sock.start()
@@ -69,7 +69,7 @@ describe('ReconnectingSocket', () => {
     expect(h.sock.status).toMatchObject({ connected: true, connectedSince: 0, reconnects: 0 })
   })
 
-  it('20 sn mesaj yoksa ping gönderir; 20 sn daha yoksa kapatıp 1000 ms sonra yeniden bağlanır', () => {
+  it('sends a ping after 20 s without messages; after 20 s more, closes and reconnects 1000 ms later', () => {
     const h = harness()
     h.sock.start()
     const ws = h.last()
@@ -85,7 +85,7 @@ describe('ReconnectingSocket', () => {
     expect(h.sock.status.reconnects).toBe(1)
   })
 
-  it('mesaj (pong dahil) boşta zamanlayıcısını sıfırlar ve lastMessageAt günceller', () => {
+  it('a message (including pong) resets the idle timer and updates lastMessageAt', () => {
     const got: string[] = []
     const h = harness({ onMessage: (t) => got.push(t) })
     h.sock.start()
@@ -105,7 +105,7 @@ describe('ReconnectingSocket', () => {
     expect(got).toEqual([])
   })
 
-  it('art arda bağlantı hatalarında bekleme 1000, 2000, 4000 olur', () => {
+  it('on consecutive connection errors the wait is 1000, 2000, 4000', () => {
     const h = harness()
     h.sock.start()
     h.delays.length = 0
@@ -118,7 +118,7 @@ describe('ReconnectingSocket', () => {
     expect(h.delays).toEqual([1000, 2000, 4000])
   })
 
-  it('bekleme 60 sn ile sınırlanır', () => {
+  it('the wait is capped at 60 s', () => {
     const h = harness()
     h.sock.start()
     const seen: number[] = []
@@ -131,7 +131,7 @@ describe('ReconnectingSocket', () => {
     expect(seen).toEqual([1000, 2000, 4000, 8000, 16000, 32000, 60000, 60000, 60000])
   })
 
-  it('60 sn açık kalan bağlantıdan sonra bekleme 1000e döner', () => {
+  it('after a connection that stayed open for 60 s the wait returns to 1000', () => {
     const h = harness()
     h.sock.start()
     h.last().drop(); h.advance(1000)
@@ -146,7 +146,7 @@ describe('ReconnectingSocket', () => {
     expect(h.delays).toEqual([1000])
   })
 
-  it('stop tüm zamanlayıcıları temizler ve yeniden bağlanmaz', () => {
+  it('stop clears all timers and does not reconnect', () => {
     const h = harness()
     h.sock.start()
     const ws = h.last()
@@ -160,7 +160,7 @@ describe('ReconnectingSocket', () => {
     expect(h.sock.status.connected).toBe(false)
   })
 
-  it('stop sonrası bekleyen yeniden bağlanma da iptal edilir', () => {
+  it('a pending reconnect is also cancelled after stop', () => {
     const h = harness()
     h.sock.start()
     h.last().drop()
@@ -170,7 +170,7 @@ describe('ReconnectingSocket', () => {
     expect(h.count()).toBe(1)
   })
 
-  it('reconnect() hemen yeni bağlantı açar', () => {
+  it('reconnect() opens a new connection right away', () => {
     const h = harness()
     h.sock.start()
     const first = h.last()
@@ -181,7 +181,7 @@ describe('ReconnectingSocket', () => {
     expect(h.sock.status.reconnects).toBe(1)
   })
 
-  it('her durum değişiminde onStatus çağrılır', () => {
+  it('onStatus is called on every status change', () => {
     const h = harness()
     h.sock.start()
     h.last().open()
@@ -189,7 +189,7 @@ describe('ReconnectingSocket', () => {
     expect(h.statuses.map((s) => s.connected)).toEqual([true, false])
   })
 
-  it('send: bağlanırken false (fırlatmaz), kopukken false, açıkken true', () => {
+  it('send: false while connecting (does not throw), false when disconnected, true when open', () => {
     const h = harness()
     h.sock.start()
     expect(h.sock.send('x')).toBe(false)
@@ -202,35 +202,35 @@ describe('ReconnectingSocket', () => {
     expect(h.last().sent).toEqual(['hello'])
   })
 
-  it('onMessage fırlatırsa hata loglanır, soket açık kalır ve sonraki mesajlar işlenir', () => {
+  it('if onMessage throws, the error is logged, the socket stays open and later messages are processed', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const got: string[] = []
-      const h = harness({ onMessage: (t) => { if (t === 'bozuk') throw new TypeError('x'); got.push(t) } })
+      const h = harness({ onMessage: (t) => { if (t === 'broken') throw new TypeError('x'); got.push(t) } })
       h.sock.start()
       const ws = h.last()
       ws.open()
-      expect(() => ws.message('bozuk')).not.toThrow()
-      ws.message('iyi')
-      expect(got).toEqual(['iyi'])
+      expect(() => ws.message('broken')).not.toThrow()
+      ws.message('good')
+      expect(got).toEqual(['good'])
       expect(h.sock.status.connected).toBe(true)
       expect(ws.closed).toBe(false)
       expect(h.count()).toBe(1)
-      expect(errors).toHaveBeenCalledWith('[okx-public] mesaj işlenemedi', expect.any(TypeError))
+      expect(errors).toHaveBeenCalledWith('[okx-public] failed to process message', expect.any(TypeError))
     } finally { errors.mockRestore() }
   })
 
-  it('onOpen fırlatırsa hata loglanır, bağlantı ve mesajlar sürer', () => {
+  it('if onOpen throws, the error is logged, the connection and messages continue', () => {
     const errors = vi.spyOn(console, 'error').mockImplementation(() => {})
     try {
       const got: string[] = []
-      const h = harness({ onOpen: () => { throw new Error('abone olunamadı') }, onMessage: (t) => got.push(t) })
+      const h = harness({ onOpen: () => { throw new Error('could not subscribe') }, onMessage: (t) => got.push(t) })
       h.sock.start()
       expect(() => h.last().open()).not.toThrow()
       h.last().message('a')
       expect(got).toEqual(['a'])
       expect(h.sock.status.connected).toBe(true)
-      expect(errors).toHaveBeenCalledWith('[okx-public] açılış işlenemedi', expect.any(Error))
+      expect(errors).toHaveBeenCalledWith('[okx-public] failed to process open', expect.any(Error))
     } finally { errors.mockRestore() }
   })
 })

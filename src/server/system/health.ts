@@ -15,7 +15,7 @@ export interface SystemStatus {
   dbSizeBytes: number
   licenceNotice: string
   telegram: string // 'disabled' | 'unbound' | 'running' | 'error'
-  /** Kapanmış günlerin 1 sn profil yeniden kurulumu. */
+  /** Rebuild of the 1 s profiles of closed days. */
   profiles1s: ProfileRebuildStatus
 }
 
@@ -35,7 +35,7 @@ function fileSize(path: string): number {
   try { return statSync(path).size } catch { return 0 }
 }
 
-/** Sistem sayfası için akış, gap, backfill ve veri bütünlüğü özeti. */
+/** Summary of feeds, gaps, backfill and data integrity for the System page. */
 export class Health {
   private readonly d: Deps
   private readonly now: () => number

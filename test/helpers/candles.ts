@@ -1,7 +1,7 @@
 import type { Candle } from '../../src/shared/types.ts'
 import { HOUR, MIN } from '../../src/shared/time.ts'
 
-/** 1m aralıklı mumlar; varsayılan o=h=l=c=100, volCoin=1, volQuote=1. */
+/** Candles at 1m intervals; defaults o=h=l=c=100, volCoin=1, volQuote=1. */
 export function makeCandles(startTs: number, n: number, f?: (i: number) => Partial<Candle>): Candle[] {
   return Array.from({ length: n }, (_, i) => ({
     ts: startTs + i * MIN,
@@ -12,7 +12,7 @@ export function makeCandles(startTs: number, n: number, f?: (i: number) => Parti
   }))
 }
 
-/** Deterministik rastgele yürüyüş (mulberry32); geçerli OHLC: h ≥ max(o,c), l ≤ min(o,c). */
+/** Deterministic random walk (mulberry32); valid OHLC: h ≥ max(o,c), l ≤ min(o,c). */
 export function seededCandles(startTs: number, n: number, seed: number): Candle[] {
   let s = seed >>> 0
   const rand = () => {
@@ -38,7 +38,7 @@ export function seededCandles(startTs: number, n: number, seed: number): Candle[
   })
 }
 
-/** 1H aralıklı mumlar; varsayılan o=h=l=c=100, volCoin=1, volQuote=1. */
+/** Candles at 1H intervals; defaults o=h=l=c=100, volCoin=1, volQuote=1. */
 export function makeHourlyCandles(startTs: number, n: number, f?: (i: number) => Partial<Candle>): Candle[] {
   return Array.from({ length: n }, (_, i) => ({
     ts: startTs + i * HOUR,

@@ -4,14 +4,14 @@ import { gte, lte } from './num.ts'
 import type { TriggerHit } from './triggers.ts'
 
 export interface BreakoutSetup {
-  key: string // bölge üye kimlikleri (sıralı, '|' ile)
+  key: string // zone member IDs (sorted, joined with '|')
   direction: Direction
   low: number
-  high: number // kırılım mumunda dondurulmuş
+  high: number // frozen at the breakout candle
   breakIdx: number
-  members: Level[] // kırılım mumunda dondurulmuş (spec §10.2(c)); gün/hafta dönünce kimlikler değişse de korunur
+  members: Level[] // frozen at the breakout candle (spec §10.2(c)); kept even if the IDs change when the day/week rolls over
 }
-/** barIdx: bir sonraki işlenecek mumun sırası (başlangıç 0). */
+/** barIdx: index of the next candle to process (starts at 0). */
 export interface BreakoutBook { setups: BreakoutSetup[]; barIdx: number }
 
 const BREAK_PCT = 0.001
@@ -20,14 +20,14 @@ const LAST_RETEST_BAR = 14
 
 const keyOf = (z: Zone): string => z.members.map(m => m.id).sort().join('|')
 
-/** Kırılım mumunda dondurulmuş sınır ve üyelerden bölge; puan = farklı aile sayısı (buildZones ile aynı). */
+/** Zone built from the bounds and members frozen at the breakout candle; score = number of distinct families (same as buildZones). */
 function frozenZone(s: BreakoutSetup): Zone {
   return { low: s.low, high: s.high, mid: (s.low + s.high) / 2, score: new Set(s.members.map(m => m.family)).size, members: s.members }
 }
 
 /**
- * Spec §10.2(c): kırılım kabulü. Kırılım eşiği bu mumda geçilmiş olmalı (mum eşiğin öbür yanında açılıp ötesinde kapanır);
- * aksi halde fiyatın hiç aşmadığı her bölge için kurulum açılırdı.
+ * Spec §10.2(c): breakout acceptance. The breakout threshold must be crossed on this candle (it opens on the near side of the
+ * threshold and closes beyond it); otherwise a setup would be opened for every zone the price never crossed.
  */
 export function breakoutStep(book: BreakoutBook, bar: Candle, staticZones: Zone[], tolTf: number): { book: BreakoutBook; hits: TriggerHit[] } {
   const idx = book.barIdx
@@ -36,7 +36,7 @@ export function breakoutStep(book: BreakoutBook, bar: Candle, staticZones: Zone[
   const signaled = new Set<string>()
 
   for (const s of book.setups) {
-    const k = idx - s.breakIdx // kırılımdan sonraki mum sırası (1 tabanlı)
+    const k = idx - s.breakIdx // candle index after the breakout (1-based)
     if (k > LAST_RETEST_BAR) continue
     const long = s.direction === 'long'
     const backClose = long ? lte(bar.c, s.high) : gte(bar.c, s.low)

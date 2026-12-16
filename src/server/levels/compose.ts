@@ -11,8 +11,8 @@ import type { NpocTracker } from './npoc.ts'
 import { computeStaticLevels } from './sources.ts'
 
 /**
- * Seviye listesi: sabit seviyeler ve önceki-gün VA `asOf`'a göre, nPOC çağıranın verdiği listeden,
- * VWAP_D/VWAP_W gün/hafta başından `vwapTo`'ya (hariç) kadar; kaynak anahtarlarıyla süzülür.
+ * Level list: fixed levels and the previous-day VA relative to `asOf`, nPOC from the list the caller supplies,
+ * VWAP_D/VWAP_W from the start of the day/week up to `vwapTo` (exclusive); filtered by source keys.
  */
 export function composeLevels(
   d: { db: DatabaseSync; symbol: string; tracker: NpocTracker; settings: LevelSettings },
@@ -25,16 +25,16 @@ export function composeLevels(
   const dayStart = tfStart(asOf, '1d')
   const weekStart = tfStart(asOf, '1w')
   const vd = vwapSince(db, symbol, dayStart, vwapTo)
-  if (vd !== null) all.push({ id: `VWAP_D:${dayStart}`, symbol, kind: 'VWAP_D', family: 'vwap', price: vd, label: 'VWAP-G' })
+  if (vd !== null) all.push({ id: `VWAP_D:${dayStart}`, symbol, kind: 'VWAP_D', family: 'vwap', price: vd, label: 'VWAP-D' })
   const vw = vwapSince(db, symbol, weekStart, vwapTo)
-  if (vw !== null) all.push({ id: `VWAP_W:${weekStart}`, symbol, kind: 'VWAP_W', family: 'vwap', price: vw, label: 'VWAP-H' })
+  if (vw !== null) all.push({ id: `VWAP_W:${weekStart}`, symbol, kind: 'VWAP_W', family: 'vwap', price: vw, label: 'VWAP-W' })
   for (const m of listManualLevels(db, symbol)) {
     all.push({ id: `MANUAL:${m.id}`, symbol, kind: 'MANUAL', family: 'manual', price: m.price, label: m.label })
   }
   return all.filter(l => d.settings.sources[l.family])
 }
 
-/** Son 100 tamamlanmış 1h mumdan ATR14; lastClosed1mTs = son kapanmış 1m mumun başlangıcı. */
+/** ATR14 over the last 100 completed 1h candles; lastClosed1mTs = start of the last closed 1m candle. */
 export function atr1hAt(db: DatabaseSync, symbol: string, lastClosed1mTs: number): number | null {
   const bars = queryTfCandles(db, symbol, '1h', lastClosed1mTs - 101 * HOUR, lastClosed1mTs + MIN)
     .filter(c => isBucketComplete(c.ts, '1h', lastClosed1mTs)).slice(-100)

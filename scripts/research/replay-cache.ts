@@ -1,23 +1,24 @@
-// S15 alarm üreticisi için davranışı değiştirmeyen önbellek (S12 s12-cache.ts'in güncel uygulamaya uyarlanması).
-// Uygulama koduna dokunmaz: yalnızca oynatmanın bellek içi DB nesnesinin prepare/exec'ini sarar. Üç parça:
-//  1) Deyim önbelleği: aynı SQL metni bir kez derlenir. Her prepare çağrısı kendi sarmalayıcısını alır; sarmalayıcı kendi
-//     setReturnArrays bayrağını her çağrıdan önce gerçek deyime yazar. Uygulama yolunda bir deyim, kendi iterate döngüsü
-//     içinde aynı SQL'i yeniden çalıştırmaz.
-//  2) Sonuç önbelleği: yalnızca profiles ya da deep_extremes tablosunu okuyan SELECT'lerin all() sonucu (SQL + argümanlar),
-//     o tabloya her yazımda (INSERT/UPDATE/DELETE deyiminin run()'ı) ve her ROLLBACK'te geçersizlenir. Çağıranlar satırları
-//     yalnızca okuyup yeni nesnelere eşler; dizi değiştirilmez.
-//  3) 1m ayna: candles_1m'e yazılan satırların JS kopyası (sembol başına, ts artan). queryTfCandles SQL'inin
-//     setReturnArrays(true) ile iterate'i (atr1hAt'in 101 saatlik taraması) aynadan, SQLite'ın döndüreceği aynı dizilerle
-//     karşılanır. Aynanın tam olduğu an (completeFrom) bilinmiyorsa ya da yazım sırası artan değilse gerçek DB'ye düşülür.
-//  4) Kapanmış aralık: ohlcRange deyiminin get() sonucu, aralık en az 1 saatse ve sonu (t) o sembolün son yazılan mumunun
-//     kapanışını geçmiyorsa saklanır.
-// Kanıt: önbellekli ve önbelleksiz yolların alarm listeleri birebir aynı olmalı (s15.ts cache-check).
+// Behaviour-preserving cache for the S15 alert generator (adaptation of S12's s12-cache.ts to the current app).
+// Does not touch application code: it only wraps prepare/exec of the replay's in-memory DB object. Three parts:
+//  1) Statement cache: the same SQL text is compiled once. Each prepare call gets its own wrapper; the wrapper writes its
+//     own setReturnArrays flag to the real statement before every call. On the application path, a statement does not
+//     re-run the same SQL inside its own iterate loop.
+//  2) Result cache: the all() result (SQL + arguments) of SELECTs that read only the profiles or deep_extremes table is
+//     invalidated on every write to that table (the run() of an INSERT/UPDATE/DELETE statement) and on every ROLLBACK.
+//     Callers only read the rows and map them to new objects; the array is never modified.
+//  3) 1m mirror: a JS copy of the rows written to candles_1m (per symbol, ts ascending). The iterate of the queryTfCandles
+//     SQL with setReturnArrays(true) (atr1hAt's 101-hour scan) is served from the mirror, with the same arrays SQLite
+//     would return. If the point where the mirror is complete (completeFrom) is unknown, or the write order is not
+//     ascending, it falls back to the real DB.
+//  4) Closed range: the get() result of the ohlcRange statement is stored if the range is at least 1 hour and its end (t)
+//     does not pass the close of that symbol's last written candle.
+// Proof: the alert lists of the cached and uncached paths must be identical (s15.ts cache-check).
 import type { DatabaseSync, SQLInputValue, StatementSync } from 'node:sqlite'
 import { HOUR, MIN } from '../../src/shared/time.ts'
 
 type Row = [ts: number, o: number, h: number, l: number, c: number, vc: number, vq: number, tb: number | null, tc: number | null]
 
-/** Aynada tutulan geçmiş (atr1hAt 101 saat + pay); daha eskisi istenirse DB'ye düşülür. */
+/** History kept in the mirror (atr1hAt 101 hours + margin); if anything older is requested, it falls back to the DB. */
 const MIRROR_KEEP_MS = 200 * HOUR
 const CACHED_TABLES = ['profiles', 'deep_extremes'] as const
 const RESULT_CAP = 5000
@@ -28,7 +29,7 @@ const isOhlcRange = (n: string): boolean =>
   n.includes('MAX(h) AS h, MIN(l) AS l,') && n.includes('SUM(vol_coin) AS volCoin, COUNT(*) AS n') && n.endsWith('FROM candles_1m WHERE symbol = @s AND ts >= @f AND ts < @t')
 const CANDLE_UPSERT_HEAD = 'INSERT INTO candles_1m (symbol, ts, o, h, l, c, vol_coin, vol_quote, taker_buy_coin, taker_coverage) VALUES'
 
-/** Yalnızca CACHED_TABLES'tan birini okuyan SELECT ise o tablo; değilse null. */
+/** The table if this is a SELECT reading only one of CACHED_TABLES; otherwise null. */
 function cachedTableOf(n: string): string | null {
   if (!n.startsWith('SELECT ')) return null
   const froms = [...n.matchAll(/\b(?:FROM|JOIN)\s+([a-z_0-9]+)/gi)].map((m) => m[1])
@@ -36,7 +37,7 @@ function cachedTableOf(n: string): string | null {
   return (CACHED_TABLES as readonly string[]).includes(froms[0]!) ? froms[0]! : null
 }
 
-/** Yazım deyimiyse etkilediği önbellekli tablolar. */
+/** The cached tables affected, if this is a write statement. */
 function writtenTables(n: string): string[] {
   if (!/^(INSERT|UPDATE|DELETE|REPLACE)\b/i.test(n)) return []
   return CACHED_TABLES.filter((t) => new RegExp(`\\b${t}\\b`).test(n))
@@ -45,12 +46,12 @@ function writtenTables(n: string): string[] {
 export interface ReplayCacheStats { stmtHits: number; resultHits: number; mirrorHits: number; mirrorMisses: number; rangeHits: number }
 
 /**
- * db boş bir oynatma DB'si olmalı (candles_1m'de satır yok): ayna ilk yazımdan itibaren tamdır.
- * İstatistik nesnesini döndürür.
+ * db must be an empty replay DB (no rows in candles_1m): the mirror is complete from the first write.
+ * Returns the stats object.
  */
 export function installReplayCache(db: DatabaseSync): ReplayCacheStats {
   const n0 = (db.prepare('SELECT COUNT(*) AS n FROM candles_1m').get() as { n: number }).n
-  if (n0 !== 0) throw new Error('installReplayCache: candles_1m boş olmalı')
+  if (n0 !== 0) throw new Error('installReplayCache: candles_1m must be empty')
   const origPrepare = db.prepare.bind(db)
   const origExec = db.exec.bind(db)
   const stats: ReplayCacheStats = { stmtHits: 0, resultHits: 0, mirrorHits: 0, mirrorMisses: 0, rangeHits: 0 }
@@ -119,7 +120,7 @@ export function installReplayCache(db: DatabaseSync): ReplayCacheStats {
           let m = mirror.get(symbol)
           if (!m) { m = { rows: [], completeFrom: -Infinity, broken: false }; mirror.set(symbol, m) }
           const last = m.rows[m.rows.length - 1]
-          if (last && ts <= last[0]) m.broken = true // sıra dışı/yeniden yazım: ayna bir daha kullanılmaz
+          if (last && ts <= last[0]) m.broken = true // out-of-order/rewrite: the mirror is never used again
           else {
             m.rows.push([ts, o, h, l, c, vc, vq, tb ?? null, tc ?? null])
             if (m.rows.length > 2 * (MIRROR_KEEP_MS / MIN)) {

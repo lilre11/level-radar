@@ -15,30 +15,30 @@ const base = (p: Partial<StatusInput> = {}): StatusInput => ({
 })
 
 describe('topStatus', () => {
-  it('her şey yolunda → canlı', () => {
+  it('all fine → live', () => {
     expect(topStatus(base(), BTC, NOW)).toEqual({ kind: 'live' })
   })
 
-  it('SSE kopuksa yerel sunucu şeridi diğerlerinden önce gelir', () => {
+  it('when SSE is down the local-server strip comes before the others', () => {
     const s = base({ connected: false, streams: { 'okx:public': st('okx:public', false) }, backfill: { [BTC]: { symbol: BTC, doneMs: 1, totalMs: 10 } } })
     expect(topStatus(s, BTC, NOW)).toEqual({ kind: 'sse' })
   })
 
-  it('okx:public kopuk → çevrimdışı', () => {
+  it('okx:public down → offline', () => {
     expect(topStatus(base({ streams: { 'okx:public': st('okx:public', false) } }), BTC, NOW)).toEqual({ kind: 'offline' })
   })
 
-  it('seçili sembolün son fiyatı 15 sn\'den eskiyse → çevrimdışı; tam 15 sn değil', () => {
+  it('selected symbol\'s last price older than 15 s → offline; exactly 15 s is not', () => {
     expect(topStatus(base({ priceAt: { [BTC]: NOW - PRICE_STALE_MS - 1 } }), BTC, NOW)).toEqual({ kind: 'offline' })
     expect(topStatus(base({ priceAt: { [BTC]: NOW - PRICE_STALE_MS } }), BTC, NOW)).toEqual({ kind: 'live' })
     expect(topStatus(base({ priceAt: { [BTC]: NOW - 60_000, [ETH]: NOW } }), ETH, NOW)).toEqual({ kind: 'live' })
   })
 
-  it('akış durumu ya da fiyat henüz yoksa çevrimdışı sayılmaz', () => {
+  it('no stream status or price yet is not counted as offline', () => {
     expect(topStatus(base({ streams: {}, priceAt: {} }), BTC, NOW)).toEqual({ kind: 'live' })
   })
 
-  it('geri doldurma %100 altındaysa şerit; %100 olunca kalkar; çevrimdışı önce gelir', () => {
+  it('strip while backfill is under 100%; gone at 100%; offline comes first', () => {
     const half = { [BTC]: { symbol: BTC, doneMs: 100, totalMs: 100 }, [ETH]: { symbol: ETH, doneMs: 62, totalMs: 100 } }
     expect(topStatus(base({ backfill: half }), BTC, NOW)).toEqual({ kind: 'backfill', symbol: ETH, pct: 62 })
     const done = { [BTC]: { symbol: BTC, doneMs: 100, totalMs: 100 }, [ETH]: { symbol: ETH, doneMs: 100, totalMs: 100 } }
@@ -48,22 +48,22 @@ describe('topStatus', () => {
 })
 
 describe('backfillPct', () => {
-  it('aşağı yuvarlar; toplam 0 ise %100', () => {
+  it('rounds down; 100% if the total is 0', () => {
     expect(backfillPct({ doneMs: 999, totalMs: 1000 })).toBe(99)
     expect(backfillPct({ doneMs: 5, totalMs: 0 })).toBe(100)
   })
 })
 
 describe('telegramView', () => {
-  it('sunucu durumuna göre nokta', () => {
-    expect(telegramView('running', true)).toEqual({ cls: 'ok', txt: 'bağlı' })
-    expect(telegramView('error', true)).toEqual({ cls: 'bad', txt: 'hata' })
-    expect(telegramView('unbound', true)).toEqual({ cls: 'warn', txt: 'sohbet bağlı değil' })
-    expect(telegramView('disabled', true)).toEqual({ cls: 'warn', txt: 'kapalı' })
+  it('dot follows the server status', () => {
+    expect(telegramView('running', true)).toEqual({ cls: 'ok', txt: 'connected' })
+    expect(telegramView('error', true)).toEqual({ cls: 'bad', txt: 'error' })
+    expect(telegramView('unbound', true)).toEqual({ cls: 'warn', txt: 'no chat linked' })
+    expect(telegramView('disabled', true)).toEqual({ cls: 'warn', txt: 'off' })
   })
-  it('SSE yok ya da durum okunmadı → bilinmiyor', () => {
-    expect(telegramView('running', false)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
-    expect(telegramView(null, true)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
-    expect(telegramView('yeni', true)).toEqual({ cls: 'warn', txt: 'bilinmiyor' })
+  it('no SSE or status not read → unknown', () => {
+    expect(telegramView('running', false)).toEqual({ cls: 'warn', txt: 'unknown' })
+    expect(telegramView(null, true)).toEqual({ cls: 'warn', txt: 'unknown' })
+    expect(telegramView('new', true)).toEqual({ cls: 'warn', txt: 'unknown' })
   })
 })

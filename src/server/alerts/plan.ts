@@ -1,15 +1,15 @@
 import type { AlertPlan, PlanDir, TouchSide } from '../../shared/alerts.ts'
 import type { Zone } from '../../shared/types.ts'
 
-/** SL uzaklığı = bu kat × |TP − giriş| (kazanç:risk = 1 : SL_MULT). docs/alarm-ileri-test.md */
+/** SL distance = this multiple × |TP − entry| (reward:risk = 1 : SL_MULT). docs/alert-forward-test.md */
 export const PLAN_SL_MULT = 2
-/** Ücret R'si bu sınırı aşarsa işlem yok. */
+/** If the fee in R exceeds this cap there is no trade. */
 export const PLAN_FEE_CAP = 0.1
-/** Brüt R: TP → +1/SL_MULT, SL → −1. */
+/** Gross R: TP → +1/SL_MULT, SL → −1. */
 export const PLAN_R_TP = 1 / PLAN_SL_MULT
 export const PLAN_R_SL = -1
 
-/** Yön ipucu: normal dokunuşta aşağıdan → long, yukarıdan → short; retest yönü çevirir. */
+/** Direction hint: on a normal touch from below → long, from above → short; a retest flips the direction. */
 export function planDir(side: TouchSide, retest: boolean): PlanDir {
   return (side === 'from_above') !== retest ? 'short' : 'long'
 }
@@ -17,20 +17,20 @@ export function planDir(side: TouchSide, retest: boolean): PlanDir {
 interface PlanInput {
   side: TouchSide
   retest: boolean
-  /** Dokunan 1m mumun kapanışı. */
+  /** Close of the touching 1m candle. */
   entry: number
   zoneLow: number
   zoneHigh: number
-  /** VWAP ailesi hariç bölgeler (snapshot.staticZones). */
+  /** Zones excluding the VWAP family (snapshot.staticZones). */
   staticZones: Zone[]
-  /** Ücret yüzdesi (kayıtlı pozisyon ayarı; 0,05 = %0,05). */
+  /** Fee percentage (stored position setting; 0.05 = 0.05%). */
   feePct: number
 }
 
 /**
- * Alarm işlem planı. TP: yön tarafındaki, dokunulan bölgenin kesin üstündeki (long) / altındaki (short) en yakın
- * VWAP-dışı bölgenin orta fiyatı; SL = giriş ∓ SL_MULT × |TP − giriş|. İşlem yok: bölge yok, TP yanlış tarafta,
- * ya da ücret R'si > PLAN_FEE_CAP.
+ * Alert trade plan. TP: the mid price of the nearest non-VWAP zone on the trade-direction side, strictly above (long) /
+ * below (short) the touched zone; SL = entry ∓ SL_MULT × |TP − entry|. No trade: no zone, TP on the wrong side,
+ * or fee in R > PLAN_FEE_CAP.
  */
 export function alertPlan(i: PlanInput): AlertPlan {
   const dir = planDir(i.side, i.retest)

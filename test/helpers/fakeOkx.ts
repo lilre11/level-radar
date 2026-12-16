@@ -2,29 +2,29 @@ import type { Candle, InstrumentInfo } from '../../src/shared/types.ts'
 import { MIN } from '../../src/shared/time.ts'
 
 export interface FakeOkxOpts {
-  /** `path` için `page`'inci (1'den başlar) istek bir kez `code` ile reddedilir. */
+  /** The `page`-th (starting from 1) request for `path` is rejected once with `code`. */
   failOnce?: { path: string; page: number; code: string }
-  /** ts >= bu değer olan satırlar confirm='0' döner. */
+  /** Rows with ts >= this value return confirm='0'. */
   unconfirmedFrom?: number
-  /** Gelen isteklerin URL'leri buraya eklenir. */
+  /** The URLs of incoming requests are appended here. */
   requests?: URL[]
-  /** open-interest-history satırları (instId -> ts, period '5m'|'1H', coin cinsinden OI). */
+  /** open-interest-history rows (instId -> ts, period '5m'|'1H', OI in coin terms). */
   oiHistory?: Map<string, Array<{ ts: number; period: '5m' | '1H'; oiCoin: number }>>
-  /** funding-rate-history satırları (instId -> fundingTime, fundingRate). */
+  /** funding-rate-history rows (instId -> fundingTime, fundingRate). */
   funding?: Map<string, Array<{ fundingTime: number; rate: number }>>
-  /** /public/instruments yanıtı (instId ile süzülür). */
+  /** /public/instruments response (filtered by instId). */
   instruments?: InstrumentInfo[]
-  /** `bar=1s` istekleri için 1 sn mumlar (instId -> mumlar); yoksa boş yanıt. */
+  /** 1 s candles for `bar=1s` requests (instId -> candles); an empty response if absent. */
   seconds?: Map<string, Candle[]>
-  /** `bar=1H` istekleri için 1 saatlik mumlar (instId -> mumlar); yoksa boş yanıt. Sayfa sayacına ve failOnce'a girmez. */
+  /** 1 hour candles for `bar=1H` requests (instId -> candles); an empty response if absent. Not counted in the page counter or failOnce. */
   hourly?: Map<string, Candle[]>
 }
 
 /**
- * OKX history-candles / candles biçimi (doğrulandı):
- * `after` = ts'den KESİN eski kayıtlar, `before` = ts'den KESİN yeni kayıtlar,
- * satırlar yeniden eskiye, limit varsayılan 100 / en çok 300, alanlar string.
- * `candles` yalnızca son 1440 dakikayı verir.
+ * OKX history-candles / candles format (verified):
+ * `after` = records STRICTLY older than ts, `before` = records STRICTLY newer than ts,
+ * rows newest to oldest, limit defaults to 100 / at most 300, fields are strings.
+ * `candles` only returns the last 1440 minutes.
  */
 export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {}): typeof fetch {
   const counts = new Map<string, number>()
@@ -36,7 +36,7 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
     const url = new URL(typeof input === 'string' ? input : input instanceof URL ? input.href : input.url)
     opts.requests?.push(url)
     const path = url.pathname
-    const is1H = url.searchParams.get('bar') === '1H' // saatlik eşitleme (HourlySync) 1m sayfalarının sırasını bozmaz
+    const is1H = url.searchParams.get('bar') === '1H' // hourly sync (HourlySync) does not disturb the order of the 1m pages
     const page = (counts.get(path) ?? 0) + 1
     if (!is1H) counts.set(path, page)
     if (!is1H && opts.failOnce && !failed && opts.failOnce.path === path && opts.failOnce.page === page) {
@@ -44,7 +44,7 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
       return reply(opts.failOnce.code, [], 'fake error')
     }
     if (path.endsWith('/public/instruments')) {
-      // Nesne satırları, alanlar string.
+      // Object rows, fields are strings.
       const instId = url.searchParams.get('instId')
       return new Response(JSON.stringify({
         code: '0', msg: '', data: (opts.instruments ?? []).filter(i => !instId || i.instId === instId).map(i => ({
@@ -53,8 +53,8 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
       }), { status: 200 })
     }
     if (path.endsWith('/rubik/stat/contracts/open-interest-history')) {
-      // Doğrulandı (canlı): satır = [ts, oi(kontrat), oiCcy(coin), oiUsd]; end = ts'den KESİN eski;
-      // yeniden eskiye; limit en çok 100.
+      // Verified (live): row = [ts, oi(contracts), oiCcy(coin), oiUsd]; end = STRICTLY older than ts;
+      // newest to oldest; limit at most 100.
       const q = url.searchParams
       let rows = (opts.oiHistory?.get(q.get('instId') ?? '') ?? [])
         .filter(r => r.period === q.get('period')).sort((a, b) => b.ts - a.ts)
@@ -66,7 +66,7 @@ export function fakeOkxFetch(store: Map<string, Candle[]>, opts: FakeOkxOpts = {
       ]))
     }
     if (path.endsWith('/public/funding-rate-history')) {
-      // Doğrulandı (canlı): nesne satırları; after = fundingTime'dan KESİN eski; yeniden eskiye; limit en çok 400.
+      // Verified (live): object rows; after = STRICTLY older than fundingTime; newest to oldest; limit at most 400.
       const q = url.searchParams
       let rows = [...(opts.funding?.get(q.get('instId') ?? '') ?? [])].sort((a, b) => b.fundingTime - a.fundingTime)
       const after = q.get('after')

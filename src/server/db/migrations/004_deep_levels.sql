@@ -1,4 +1,4 @@
--- 1 saatlik mumlar (2020'den bu yana). synthetic = 1: borsada olmayan saat için boşluk doldurma satırı.
+-- 1-hour candles (since 2020). synthetic = 1: gap-fill row for an hour the exchange has no data for.
 CREATE TABLE candles_1h (
   symbol TEXT NOT NULL,
   ts INTEGER NOT NULL,
@@ -11,7 +11,7 @@ CREATE TABLE candles_1h (
   PRIMARY KEY (symbol, ts)
 ) WITHOUT ROWID;
 
--- Eski ay ('M') / yıl ('Y') uçları; side: 'H' yüksek, 'L' düşük.
+-- Old month ('M') / year ('Y') extremes; side: 'H' high, 'L' low.
 CREATE TABLE deep_extremes (
   symbol TEXT NOT NULL,
   period TEXT NOT NULL,

@@ -8,7 +8,7 @@ import {
 } from '../alertFormat.ts'
 import { formatPercent, formatR, rClass, symbolShort } from '../signalFormat.ts'
 
-export const ALERT_SYMBOLS = [{ v: '', label: 'Hepsi' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
+export const ALERT_SYMBOLS = [{ v: '', label: 'All' }, { v: 'BTC-USDT-SWAP', label: 'BTC' }, { v: 'ETH-USDT-SWAP', label: 'ETH' }]
 
 interface Props {
   rows: LevelAlert[]
@@ -19,18 +19,18 @@ interface Props {
   failed: boolean
 }
 
-/** Özet şeridi: yüklü alarmlar üzerinden hesaplanır (sembol süzgeci geçerli). İleri test: kenar kanıtlanmamıştır. */
+/** Summary strip: computed from the loaded alerts (the symbol filter applies). Forward test: the edge is unproven. */
 export function AlertSummaryStrip({ rows }: { rows: LevelAlert[] }) {
   const t = summarizeAlerts(rows)
   const cells = [
-    { label: 'Planlı işlem', big: String(t.planned), sub: `${t.closed} kapandı · ${t.open} açık` },
-    { label: 'Kazanç %', big: formatPercent(t.winPct), sub: `${t.wins} / ${t.closed}` },
-    { label: 'Toplam net R', big: formatR(t.totalR), cls: rClass(t.totalR), sub: 'kapananlar' },
-    { label: 'Ortalama net R', big: formatR(t.avgR), cls: rClass(t.avgR), sub: 'işlem başına' },
-    { label: 'İşlem yok', big: String(t.skipped), sub: 'plan çıkmadı' },
+    { label: 'Planned trades', big: String(t.planned), sub: `${t.closed} closed · ${t.open} open` },
+    { label: 'Win rate', big: formatPercent(t.winPct), sub: `${t.wins} / ${t.closed}` },
+    { label: 'Total net R', big: formatR(t.totalR), cls: rClass(t.totalR), sub: 'closed trades' },
+    { label: 'Average net R', big: formatR(t.avgR), cls: rClass(t.avgR), sub: 'per trade' },
+    { label: 'No trade', big: String(t.skipped), sub: 'no plan produced' },
   ]
   return (
-    <section className="sg-stats" aria-label="Özet">
+    <section className="sg-stats" aria-label="Summary">
       <dl className="sg-stats-row">
         {cells.map(c => (
           <div className="sg-stat" key={c.label}>
@@ -40,13 +40,13 @@ export function AlertSummaryStrip({ rows }: { rows: LevelAlert[] }) {
         ))}
       </dl>
       <p className="sg-stats-note">
-        İleri test — kanıtlanmış kenar yok. Yalnızca planı olan alarmlar sayılır; gerçek dolum, kayma ve funding hesaba katılmaz.
+        Forward test — no proven edge. Only alerts with a plan are counted; real fills, slippage and funding are not accounted for.
       </p>
     </section>
   )
 }
 
-/** Seviye dokunma alarmları listesi: en yeni başta; sembol süzgeci Sinyaller sayfasındakiyle aynı. */
+/** List of level touch alerts: newest first; the symbol filter is the same as on the Signals page. */
 export function AlertTable({ rows, tickSzOf, symbol, onSymbol, loading, failed }: Props) {
   const arrow = (e: KeyboardEvent) => {
     const i = ALERT_SYMBOLS.findIndex(o => o.v === symbol)
@@ -59,9 +59,9 @@ export function AlertTable({ rows, tickSzOf, symbol, onSymbol, loading, failed }
   }
   return (
     <section className="sec" aria-labelledby="h-alerts">
-      <h2 id="h-alerts">Liste</h2>
-      <div className="sg-filters" role="group" aria-label="Süzgeçler">
-        <div className="field"><span id="a-sym" className="lbl">Sembol</span>
+      <h2 id="h-alerts">List</h2>
+      <div className="sg-filters" role="group" aria-label="Filters">
+        <div className="field"><span id="a-sym" className="lbl">Symbol</span>
           <div className="seg" role="radiogroup" aria-labelledby="a-sym" onKeyDown={arrow}>
             {ALERT_SYMBOLS.map(o => (
               <button key={o.v} type="button" role="radio" aria-checked={symbol === o.v} tabIndex={symbol === o.v ? 0 : -1}
@@ -69,25 +69,25 @@ export function AlertTable({ rows, tickSzOf, symbol, onSymbol, loading, failed }
             ))}
           </div>
         </div>
-        <span className="count num" role="status">{rows.length} alarm</span>
+        <span className="count num" role="status">{rows.length} {rows.length === 1 ? 'alert' : 'alerts'}</span>
       </div>
-      {failed && <p className="sg-note" role="status">Liste alınamadı. Sunucu çalışıyor mu?</p>}
+      {failed && <p className="sg-note" role="status">Could not load the list. Is the server running?</p>}
       <div className="table-wrap">
-        <table className="sg-table list" aria-label="Alarm listesi">
+        <table className="sg-table list" aria-label="Alert list">
           <thead>
             <tr>
-              <th>Tarih</th><th>Sembol</th><th>Dokunuş</th><th className="r">Bölge</th><th>Üyeler</th>
-              <th className="r">Üstteki bölge</th><th className="r">Alttaki bölge</th>
-              <th>Yön</th><th className="r">Giriş</th><th className="r">TP</th><th className="r">SL</th><th className="r">Ücret R</th>
-              <th>Sonuç</th><th className="r">Net R</th><th>Telegram</th>
+              <th>Date</th><th>Symbol</th><th>Touch</th><th className="r">Zone</th><th>Members</th>
+              <th className="r">Zone above</th><th className="r">Zone below</th>
+              <th>Direction</th><th className="r">Entry</th><th className="r">TP</th><th className="r">SL</th><th className="r">Fee R</th>
+              <th>Outcome</th><th className="r">Net R</th><th>Telegram</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 && !failed && (
               <tr><td colSpan={15} className="empty">
                 {loading
-                  ? 'Yükleniyor…'
-                  : <><strong>Alarm yok</strong>Fiyat bir seviye bölgesine dokununca alarm burada görünür.</>}
+                  ? 'Loading…'
+                  : <><strong>No alerts</strong>An alert appears here when price touches a level zone.</>}
               </td></tr>
             )}
             {rows.map(a => {
@@ -117,8 +117,8 @@ export function AlertTable({ rows, tickSzOf, symbol, onSymbol, loading, failed }
                       : trade
                         ? <span className={`dir ${trade.dir}`}>{trade.dir === 'long' ? 'Long' : 'Short'}</span>
                         : plan.skip !== null && (
-                          <span className="mk" title={`${PLAN_SKIP_LABEL[plan.skip]}${plan.feeR !== null ? ` (ücret ${formatFeeR(plan.feeR)}R)` : ''}`}>
-                            İşlem yok · {PLAN_SKIP_LABEL[plan.skip]}
+                          <span className="mk" title={`${PLAN_SKIP_LABEL[plan.skip]}${plan.feeR !== null ? ` (fee ${formatFeeR(plan.feeR)}R)` : ''}`}>
+                            No trade · {PLAN_SKIP_LABEL[plan.skip]}
                           </span>
                         )}
                   </td>
@@ -126,9 +126,9 @@ export function AlertTable({ rows, tickSzOf, symbol, onSymbol, loading, failed }
                   <td className="r num">{trade ? formatPrice(trade.tp, tick) : '—'}</td>
                   <td className="r num">{trade ? formatPrice(trade.sl, tick) : '—'}</td>
                   <td className="r num">{trade ? formatFeeR(trade.feeR) : '—'}</td>
-                  <td>{st === 'tp' ? 'TP' : st === 'sl' ? 'Stop' : st === 'open' ? 'Açık' : '—'}</td>
+                  <td>{st === 'tp' ? 'TP' : st === 'sl' ? 'Stop' : st === 'open' ? 'Open' : '—'}</td>
                   <td className={`r num rv ${rClass(a.outcome?.rNet ?? null)}`}>{formatR(a.outcome?.rNet ?? null)}</td>
-                  <td>{a.sent ? <span className="mk in">Gönderildi</span> : <span className="mk">—</span>}</td>
+                  <td>{a.sent ? <span className="mk in">Sent</span> : <span className="mk">—</span>}</td>
                 </tr>
               )
             })}

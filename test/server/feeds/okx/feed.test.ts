@@ -42,7 +42,7 @@ const candleMsg = (instId: string, ts: number, c: string, confirm: '0' | '1', vo
   JSON.stringify({ arg: { channel: 'candle1m', instId }, data: [[String(ts), '10', '12', '9', c, '5', vol, '100', confirm]] })
 
 describe('OkxFeed', () => {
-  it('soket adları ve URL', () => {
+  it('socket names and URL', () => {
     const { socks } = setup()
     expect(Object.keys(socks).sort()).toEqual(['okx:business', 'okx:public'])
     expect(socks['okx:public'].o.url).toBe('wss://ws.okx.com/ws/v5/public')
@@ -52,7 +52,7 @@ describe('OkxFeed', () => {
     expect(socks['okx:public'].o.idlePingMs).toBe(20_000)
   })
 
-  it('onOpen: business 2, public 8+1 abonelik argümanı', () => {
+  it('onOpen: business 2, public 8+1 subscription arguments', () => {
     const { socks } = setup()
     const args = (s: FakeSocket) => s.sent.flatMap((t) => JSON.parse(t).args as unknown[])
     socks['okx:business'].o.onOpen(socks['okx:business'] as unknown as ReconnectingSocket)
@@ -63,7 +63,7 @@ describe('OkxFeed', () => {
     expect(pub.filter((a) => a.channel === 'liquidation-orders')).toEqual([{ channel: 'liquidation-orders', instType: 'SWAP' }])
   })
 
-  it('aynı confirm=1 mumu iki kez → closed bir kez, receivedAt soketten', () => {
+  it('the same confirm=1 candle twice → closed once, receivedAt from the socket', () => {
     const { socks, events } = setup()
     const m = candleMsg('BTC-USDT-SWAP', 60_000, '11', '1')
     socks['okx:business'].o.onMessage(m, 5)
@@ -72,14 +72,14 @@ describe('OkxFeed', () => {
     expect(events['candle1m:closed'][0]).toMatchObject({ symbol: 'BTC-USDT-SWAP', receivedAt: 5 })
   })
 
-  it('kapanmış T sonrası T için confirm=0 → forming yok', () => {
+  it('confirm=0 for T after T closed → no forming', () => {
     const { socks, events } = setup()
     socks['okx:business'].o.onMessage(candleMsg('BTC-USDT-SWAP', 60_000, '11', '1'), 1)
     socks['okx:business'].o.onMessage(candleMsg('BTC-USDT-SWAP', 60_000, '12', '0'), 2)
     expect(events['candle1m:forming']).toHaveLength(0)
   })
 
-  it('forming yalnızca h/l/c/vol değişince', () => {
+  it('forming only when h/l/c/vol change', () => {
     const { socks, events } = setup()
     const b = socks['okx:business']
     b.o.onMessage(candleMsg('BTC-USDT-SWAP', 120_000, '11', '0'), 1)
@@ -88,14 +88,14 @@ describe('OkxFeed', () => {
     expect(events['candle1m:forming']).toHaveLength(2)
   })
 
-  it('notice 64008 → ilgili soket reconnect', () => {
+  it('notice 64008 → the related socket reconnects', () => {
     const { socks } = setup()
     socks['okx:public'].o.onMessage('{"event":"notice","code":"64008","msg":"x"}', 1)
     expect(socks['okx:public'].reconnect).toHaveBeenCalledTimes(1)
     expect(socks['okx:business'].reconnect).not.toHaveBeenCalled()
   })
 
-  it('event:error konsola yazılır ve stream:status yayılır', () => {
+  it('event:error is written to the console and stream:status is emitted', () => {
     const { socks, events } = setup()
     const spy = vi.spyOn(console, 'error').mockImplementation(() => {})
     socks['okx:public'].o.onMessage('{"event":"error","code":"60012","msg":"bad"}', 1)
@@ -104,14 +104,14 @@ describe('OkxFeed', () => {
     expect(events['stream:status']).toHaveLength(1)
   })
 
-  it('onStatus → stream:status; statuses() iki soketi verir', () => {
+  it('onStatus → stream:status; statuses() returns both sockets', () => {
     const { socks, events, feed } = setup()
     socks['okx:public'].o.onStatus!({ ...socks['okx:public'].status, connected: true })
     expect(events['stream:status']).toHaveLength(1)
     expect(feed.statuses().map((s) => s.name)).toEqual(['okx:public', 'okx:business'])
   })
 
-  it('ticker/oi/funding/trade/liquidation veri mesajları yayılır', () => {
+  it('ticker/oi/funding/trade/liquidation data messages are emitted', () => {
     const { socks, events } = setup()
     const p = socks['okx:public']
     p.o.onMessage(JSON.stringify({ arg: { channel: 'tickers', instId: 'BTC-USDT-SWAP' }, data: [{ instId: 'BTC-USDT-SWAP', last: '5', open24h: '4', ts: '9' }] }), 1)
@@ -126,8 +126,8 @@ describe('OkxFeed', () => {
     expect(events['liquidation']).toHaveLength(1)
   })
 
-  it('bozuk mesaj fırlatmaz', () => {
+  it('a malformed message does not throw', () => {
     const { socks } = setup()
-    expect(() => socks['okx:public'].o.onMessage('{bozuk', 1)).not.toThrow()
+    expect(() => socks['okx:public'].o.onMessage('{broken', 1)).not.toThrow()
   })
 })

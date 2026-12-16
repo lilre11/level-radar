@@ -20,7 +20,7 @@ export function Alerts({ stream, instruments }: Props) {
   const [loading, setLoading] = useState(true)
   const [failed, setFailed] = useState(false)
 
-  // Sembol değişince / SSE yeniden bağlanınca yüklenir; alarmlar için canlı olay yok, 30 sn'de bir yenilenir.
+  // Loaded when the symbol changes / SSE reconnects; there is no live event for alerts, so it is refreshed every 30 s.
   useEffect(() => {
     let off = false
     setLoading(true)
@@ -33,12 +33,12 @@ export function Alerts({ stream, instruments }: Props) {
   }, [symbol, stream.catchupSeq])
 
   return (
-    <section className="page sg" role="tabpanel" id="page-alarmlar" aria-labelledby="tab-alarmlar">
+    <section className="page sg" role="tabpanel" id="page-alerts" aria-labelledby="tab-alerts">
       <div className="sg-main">
         <div className="sg-head">
           <div className="sg-title">
-            <h1>Alarmlar</h1>
-            <p>Fiyat bir seviye bölgesine dokununca üretilir; her alarma sabit kurallı bir işlem planı (ya da işlem yok nedeni) yazılır. Saatler Türkiye saati (TSİ).</p>
+            <h1>Alerts</h1>
+            <p>Generated when price touches a level zone; every alert gets a fixed-rule trade plan (or a no-trade reason). Times are Turkey time (TRT).</p>
           </div>
         </div>
         <AlertSummaryStrip rows={rows} />

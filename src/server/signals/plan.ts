@@ -3,7 +3,7 @@ import type { Direction, Reason, SignalTf, Trigger } from '../../shared/signals.
 import type { TriggerHit } from './triggers.ts'
 import { gte, lte } from './num.ts'
 
-/** Spec §10.3: yöndeki bölgelerin yakın kenarı; tetik bölgesi ve girişe tolTf'den yakın olanlar hariç. */
+/** Spec §10.3: the near edge of the zones in the trade direction; excludes the trigger zone and edges closer than tolTf to the entry. */
 export function selectTargets(hit: TriggerHit, zones: Zone[], tolTf: number): { tp1: number; tp2: number | null } | null {
   if (hit.targetsOverride) return hit.targetsOverride
   const trigIds = new Set(hit.zone.members.map(m => m.id))
@@ -18,7 +18,7 @@ export function selectTargets(hit: TriggerHit, zones: Zone[], tolTf: number): { 
   return { tp1: edges[0]!, tp2: edges[1] ?? null }
 }
 
-/** Spec §10.4: SL = slBase ± ATR tamponu; en az minAtr×ATR, en çok maxPct×giriş. */
+/** Spec §10.4: SL = slBase ± ATR buffer; at least minAtr×ATR, at most maxPct×entry. */
 export function applyStops(
   hit: TriggerHit, atr: number, bufferMult = 0.25, minAtr = 0.3, maxPct = 0.03,
 ): { sl: number } | { reason: 'sl_too_wide' } {
@@ -34,7 +34,7 @@ export function rMultiple(direction: Direction, entry: number, sl: number, price
   return (direction === 'long' ? price - entry : entry - price) / risk
 }
 
-/** Brüt R'den gidiş-dönüş ücreti (taraf başına feePct %) düşülmüş net R. */
+/** Net R: gross R minus the round-trip fee (feePct % per side). */
 export function netR(rGross: number, entry: number, sl: number, feePct: number): number {
   return rGross - (2 * feePct / 100 * entry) / Math.abs(entry - sl)
 }
@@ -42,7 +42,7 @@ export function netR(rGross: number, entry: number, sl: number, feePct: number):
 const TF_RANK: Record<SignalTf, number> = { '1m': 0, '5m': 1, '15m': 2, '1h': 3, '4h': 4 }
 const rankOf = (c: { tf: SignalTf; trigger: Trigger }): number => TF_RANK[c.tf] * 2 + (c.trigger === 'crt' ? 1 : 0)
 
-/** Spec §10.4: yön başına tek aday (en yüksek TF, sonra CRT); zıt yönlerin kazananları conflict. */
+/** Spec §10.4: one candidate per direction (highest timeframe, then CRT); the winners of opposite directions are a conflict. */
 export function resolveConflicts(
   cands: Array<{ tf: SignalTf; trigger: Trigger; direction: Direction }>,
 ): { keep: number[]; conflict: number[]; superseded: number[] } {
@@ -67,13 +67,13 @@ export function primaryState(reasons: Reason[]): Reason | null {
   return STATE_ORDER.find(r => reasons.includes(r)) ?? null
 }
 
-/** Spec §10.6: kontrat = floor(risk_usd / (|giriş−SL| × ctVal) / lotSz) × lotSz; minLeverage = notional / bakiye. */
+/** Spec §10.6: contracts = floor(risk_usd / (|entry−SL| × ctVal) / lotSz) × lotSz; minLeverage = notional / balance. */
 export function positionSize(
   entry: number, sl: number, inst: InstrumentInfo, pos: { balance: number | null; riskPct: number },
 ): { contracts: number; coin: number; notional: number; minLeverage: number } | null {
   if (pos.balance === null || pos.balance <= 0 || entry === sl) return null
   const riskUsd = pos.balance * pos.riskPct / 100
-  const lots = Math.floor(riskUsd / (Math.abs(entry - sl) * inst.ctVal) / inst.lotSz + 1e-9) // 1e-9: 0,3/0,1 gibi kayan nokta kaybı
+  const lots = Math.floor(riskUsd / (Math.abs(entry - sl) * inst.ctVal) / inst.lotSz + 1e-9) // 1e-9: floating-point loss such as 0.3/0.1
   if (!(lots >= 1)) return null
   const contracts = Number((lots * inst.lotSz).toPrecision(12))
   const coin = contracts * inst.ctVal

@@ -1,7 +1,7 @@
 import type { IPrimitivePaneRenderer, ISeriesApi, ISeriesPrimitive, SeriesAttachedParameter, SeriesType, Time } from 'lightweight-charts'
 import type { Band } from './levelsToLines.ts'
 
-/** Bölgeleri iki kesikli sınırın arasında hafif dolgulu yatay bant olarak, mumların arkasına çizen seri ilkeli. */
+/** Series primitive that draws zones behind the candles as lightly filled horizontal bands between the two dashed borders. */
 export class ZoneBands implements ISeriesPrimitive<Time> {
   private bands: Band[] = []
   private fill = 'rgba(128,128,128,0.16)'
@@ -39,7 +39,7 @@ export class ZoneBands implements ISeriesPrimitive<Time> {
               const y1 = series.priceToCoordinate(b.high)
               const y2 = series.priceToCoordinate(b.low)
               if (y1 === null || y2 === null) continue
-              // Tek fiyatlı bölge de görünsün diye ±2 px pay.
+              // ±2 px margin so a single-price zone is visible too.
               const top = Math.round(Math.min(y1, y2) * vr) - Math.round(2 * vr)
               const h = Math.round(Math.abs(y2 - y1) * vr) + Math.round(4 * vr)
               ctx.fillRect(0, top, bitmapSize.width, h)
